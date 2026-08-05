@@ -1,0 +1,94 @@
+import { useEffect, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import * as Haptics from 'expo-haptics';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { ROLE_LABELS, type EventRole } from '../lib/events';
+import { joinEventWithRole, previewEventJoin, type EventJoinPreview } from '../lib/invites';
+import type { RootStackParamList } from '../navigation/types';
+import { colors, fonts } from '../theme';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'JoinRole'>;
+const ROLES: Array<{ role: EventRole; icon: keyof typeof Ionicons.glyphMap; caption: string }> = [
+  { role: 'host', icon: 'sparkles-outline', caption: 'Help run the event' },
+  { role: 'bartender', icon: 'wine-outline', caption: 'Serve drinks and manage the room' },
+  { role: 'guest', icon: 'people-outline', caption: 'Join the dashboard and gallery' },
+];
+
+export function JoinRoleScreen({ navigation, route }: Props) {
+  const { token, code, role: invitedRole, autoJoin } = route.params;
+  const [preview, setPreview] = useState<EventJoinPreview | null>(null);
+  const [selectedRole, setSelectedRole] = useState<EventRole | null>(invitedRole ?? null);
+  const [loading, setLoading] = useState(true);
+  const [joining, setJoining] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void previewEventJoin({ token, code }).then(async (result) => {
+      if (!active) return;
+      setPreview(result);
+      if (autoJoin && invitedRole) {
+        const joined = await joinEventWithRole({ token, code, role: invitedRole });
+        if (!active) return;
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        navigation.replace('EventDetails', { eventId: joined.event_id });
+      }
+    }).catch(() => {
+      Alert.alert('Invitation unavailable', 'This event invitation is invalid.', [{ text: 'Back home', onPress: () => navigation.popToTop() }]);
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [autoJoin, code, invitedRole, navigation, token]);
+
+  const join = async () => {
+    if (!selectedRole) return;
+    setJoining(true);
+    try {
+      const result = await joinEventWithRole({ token, code, role: selectedRole });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      navigation.replace('EventDetails', { eventId: result.event_id });
+    } catch {
+      Alert.alert('Could not join', 'Check your connection and try again.');
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
+
+  return (
+    <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
+      <View style={styles.header}>
+        <Pressable accessibilityLabel="Go back" onPress={() => navigation.goBack()} style={styles.headerButton}><Ionicons color={colors.ink} name="arrow-back" size={21} /></Pressable>
+        <Text style={styles.wordmark}>JOIN EVENT</Text><View style={styles.headerButton} />
+      </View>
+      <View style={styles.content}>
+        <Text style={styles.eyebrow}>YOU’RE INVITED</Text>
+        <Text accessibilityRole="header" style={styles.title}>{preview?.title ?? 'Event'}</Text>
+        <Text style={styles.intro}>Choose how you’re showing up. You’ll stay connected to this event, even after it ends.</Text>
+        <View style={styles.roles}>{ROLES.map(({ role, icon, caption }) => {
+          const selected = selectedRole === role;
+          return (
+            <Pressable accessibilityRole="radio" accessibilityState={{ selected }} key={role} onPress={() => setSelectedRole(role)} style={[styles.roleCard, selected && styles.roleCardSelected]}>
+              <View style={[styles.roleIcon, selected && styles.roleIconSelected]}><Ionicons color={selected ? colors.ink : colors.inverse} name={icon} size={21} /></View>
+              <View style={styles.roleCopy}><Text style={[styles.roleTitle, selected && styles.roleTitleSelected]}>{ROLE_LABELS[role].singular}</Text><Text style={[styles.roleCaption, selected && styles.roleCaptionSelected]}>{caption}</Text></View>
+              <Ionicons color={selected ? colors.inverse : colors.faint} name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} />
+            </Pressable>
+          );
+        })}</View>
+        <Pressable disabled={!selectedRole || joining} onPress={() => void join()} style={[styles.joinButton, (!selectedRole || joining) && styles.joinDisabled]}>
+          <Text style={styles.joinText}>{joining ? 'Joining' : 'Enter event'}</Text>{joining ? <ActivityIndicator color={colors.inverse} /> : <Ionicons color={colors.inverse} name="arrow-forward" size={20} />}
+        </Pressable>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas }, screen: { flex: 1, backgroundColor: colors.canvas },
+  header: { height: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }, wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 2.2 },
+  content: { flex: 1, paddingHorizontal: 24, paddingTop: 38 }, eyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.5 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 42, lineHeight: 48, letterSpacing: -1.9, marginTop: 13 }, intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, marginTop: 12, maxWidth: 320 },
+  roles: { gap: 10, marginTop: 30 }, roleCard: { minHeight: 82, borderRadius: 23, backgroundColor: colors.surface, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' }, roleCardSelected: { backgroundColor: colors.ink }, roleIcon: { width: 50, height: 50, borderRadius: 17, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, roleIconSelected: { backgroundColor: colors.inverse }, roleCopy: { flex: 1, marginLeft: 14 }, roleTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 }, roleTitleSelected: { color: colors.inverse }, roleCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, marginTop: 3 }, roleCaptionSelected: { color: '#A9AAA5' },
+  joinButton: { height: 60, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto', marginBottom: 20 }, joinDisabled: { opacity: 0.35 }, joinText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
+});
