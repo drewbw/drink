@@ -48,13 +48,17 @@ export async function uploadEventPhoto(eventId: string, uri: string) {
   });
   if (uploadError) throw uploadError;
 
-  const { error: rowError } = await client.from('event_photos').insert({
+  const { data: row, error: rowError } = await client.from('event_photos').insert({
     event_id: eventId,
     uploader_id: userData.user.id,
     storage_path: path,
-  });
+  }).select('id,event_id,uploader_id,storage_path,created_at').single();
   if (rowError) {
     await client.storage.from('event-photos').remove([path]);
     throw rowError;
   }
+
+  const { data: signed, error: signedError } = await client.storage.from('event-photos').createSignedUrl(path, 60 * 60 * 24);
+  if (signedError || !signed?.signedUrl) throw signedError ?? new Error('Photo URL unavailable.');
+  return { ...row, signed_url: signed.signedUrl } as EventPhoto;
 }

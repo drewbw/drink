@@ -20,7 +20,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { getMyProfile, isHandleAvailable, isValidHandle, normalizeHandle, uploadProfilePhoto, type Profile, type ProfileEvent } from '../lib/profile';
+import { getMyProfile, isHandleAvailable, isValidHandle, normalizeHandle, uploadProfilePhoto, type Profile } from '../lib/profile';
 import { getFriends } from '../lib/friends';
 import { getProfileDivision, type ProfileDivision } from '../lib/drinks';
 import { supabase } from '../lib/supabase';
@@ -31,7 +31,6 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Profile'>;
 
 export function ProfileScreen({ navigation }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [events, setEvents] = useState<ProfileEvent[]>([]);
   const [eventCount, setEventCount] = useState(0);
   const [completedCount, setCompletedCount] = useState(0);
   const [friendCount, setFriendCount] = useState(0);
@@ -53,14 +52,12 @@ export function ProfileScreen({ navigation }: Props) {
     setBio(nextProfile?.bio ?? '');
 
     if (supabase && nextProfile) {
-      const [recent, all, completed, friendList, nextDivision] = await Promise.all([
-        supabase.from('events').select('id,title,starts_at,status').eq('owner_id', nextProfile.id).order('starts_at', { ascending: false }).limit(3),
+      const [all, completed, friendList, nextDivision] = await Promise.all([
         supabase.from('events').select('id', { count: 'exact', head: true }).eq('owner_id', nextProfile.id),
         supabase.from('events').select('id', { count: 'exact', head: true }).eq('owner_id', nextProfile.id).eq('status', 'completed'),
         getFriends(),
         getProfileDivision(nextProfile.id),
       ]);
-      setEvents((recent.data as ProfileEvent[] | null) ?? []);
       setEventCount(all.count ?? 0);
       setCompletedCount(completed.count ?? 0);
       setFriendCount(friendList.length);
@@ -217,17 +214,11 @@ export function ProfileScreen({ navigation }: Props) {
             <Text style={styles.friendsCount}>{friendCount}</Text>
             <Ionicons color={colors.muted} name="chevron-forward" size={17} />
           </Pressable>
-
-          <View style={styles.eventsHeader}>
-            <Text style={styles.sectionLabel}>YOUR EVENTS</Text>
-            <Text style={styles.eventTotal}>{eventCount} total</Text>
-          </View>
-          {events.length ? events.map((event) => <EventRow event={event} key={event.id} />) : (
-            <View style={styles.emptyState}>
-              <Ionicons color={colors.ink} name="calendar-outline" size={21} />
-              <View style={styles.emptyCopy}><Text style={styles.emptyTitle}>No events yet</Text><Text style={styles.emptyText}>Your hosted events will appear here.</Text></View>
-            </View>
-          )}
+          <Pressable onPress={() => navigation.navigate('EventHistory')} style={({ pressed }) => [styles.friendsButton, pressed && styles.pressed]}>
+            <View style={styles.historyIcon}><Ionicons color={colors.ink} name="time-outline" size={18} /></View>
+            <View style={styles.friendsCopy}><Text style={styles.friendsTitle}>Events</Text><Text style={styles.friendsCaption}>Upcoming and past events</Text></View>
+            <Ionicons color={colors.muted} name="chevron-forward" size={17} />
+          </Pressable>
 
           <Pressable onPress={logout} style={({ pressed }) => [styles.logout, pressed && styles.pressed]}>
             <Text style={styles.logoutText}>Log out</Text>
@@ -246,13 +237,7 @@ function Stat({ label, value }: { label: string; value: number }) {
 function DivisionCard({ division }: { division: ProfileDivision }) {
   const previousAt = division.division_name === 'Headliner' ? 100 : division.division_name === 'Pour Pro' ? 50 : division.division_name === 'Mixer' ? 25 : division.division_name === 'Shaker' ? 10 : 0;
   const progress = division.division_name === 'Elite' ? 1 : Math.max(0, Math.min(1, (division.serves - previousAt) / Math.max(1, division.next_at - previousAt)));
-  const elite = division.division_name === 'Elite';
-  return <View style={[styles.divisionCard, elite && styles.divisionElite]}><View style={styles.divisionTop}><View><Text style={[styles.divisionKicker, elite && styles.divisionKickerElite]}>BARTENDER DIVISION</Text><Text style={[styles.divisionName, elite && styles.divisionNameElite]}>{division.division_name}</Text></View><View style={[styles.divisionMark, elite && styles.divisionMarkElite]}><Ionicons color={elite ? '#B7FF00' : colors.inverse} name={elite ? 'diamond' : 'trophy-outline'} size={19} /></View></View><View style={[styles.progressTrack, elite && styles.progressTrackElite]}><View style={[styles.progressFill, { width: `${Math.max(4, progress * 100)}%` }, elite && styles.progressFillElite]} /></View><Text style={[styles.divisionCaption, elite && styles.divisionCaptionElite]}>{elite ? `${division.serves} serves · highest division` : `${division.serves} serves · ${division.next_at - division.serves} to ${division.next_division}`}</Text></View>;
-}
-
-function EventRow({ event }: { event: ProfileEvent }) {
-  const date = new Intl.DateTimeFormat('en-NZ', { day: '2-digit', month: 'short' }).format(new Date(event.starts_at)).toUpperCase();
-  return <View style={styles.eventRow}><View style={styles.eventDate}><Text style={styles.eventDateText}>{date}</Text></View><View style={styles.eventCopy}><Text numberOfLines={1} style={styles.eventTitle}>{event.title}</Text><Text style={styles.eventStatus}>{event.status.toUpperCase()}</Text></View><Ionicons color={colors.faint} name="chevron-forward" size={17} /></View>;
+  return <View style={styles.divisionRow}><Text style={styles.divisionLabel}>BARTENDER</Text><Text style={styles.divisionName}>{division.division_name}</Text><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(4, progress * 100)}%` }]} /></View><Text style={styles.divisionCount}>{division.serves}</Text></View>;
 }
 
 const styles = StyleSheet.create({
@@ -270,7 +255,7 @@ const styles = StyleSheet.create({
   avatarImage: { width: '100%', height: '100%' },
   avatarEditOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' },
   avatarInitial: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 30, lineHeight: 40 },
-  divisionCard: { minHeight: 130, borderRadius: 24, backgroundColor: colors.surface, padding: 17, marginBottom: 11 }, divisionElite: { backgroundColor: colors.ink }, divisionTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, divisionKicker: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 }, divisionKickerElite: { color: '#92938E' }, divisionName: { color: colors.ink, fontFamily: fonts.bold, fontSize: 23, letterSpacing: -.7, marginTop: 5 }, divisionNameElite: { color: '#B7FF00' }, divisionMark: { width: 43, height: 43, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, divisionMarkElite: { backgroundColor: '#2D2D29' }, progressTrack: { height: 5, borderRadius: 3, backgroundColor: colors.canvas, marginTop: 17, overflow: 'hidden' }, progressTrackElite: { backgroundColor: '#343430' }, progressFill: { height: '100%', borderRadius: 3, backgroundColor: colors.ink }, progressFillElite: { backgroundColor: '#B7FF00' }, divisionCaption: { color: colors.muted, fontFamily: fonts.medium, fontSize: 8, marginTop: 8 }, divisionCaptionElite: { color: '#A9AAA5' },
+  divisionRow: { height: 42, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center' }, divisionLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1 }, divisionName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, marginLeft: 9 }, progressTrack: { flex: 1, height: 2, borderRadius: 1, backgroundColor: colors.line, marginHorizontal: 12, overflow: 'hidden' }, progressFill: { height: '100%', backgroundColor: colors.ink }, divisionCount: { color: colors.muted, fontFamily: fonts.medium, fontSize: 8 },
   name: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 38, letterSpacing: -1.2 },
   handle: { color: colors.muted, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, marginTop: 2 },
   bio: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, textAlign: 'center', maxWidth: 290, marginTop: 13 },
@@ -286,6 +271,7 @@ const styles = StyleSheet.create({
   stats: { height: 89, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center' },
   friendsButton: { minHeight: 76, borderBottomWidth: 1, borderBottomColor: colors.line, flexDirection: 'row', alignItems: 'center' },
   friendsIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  historyIcon: { width: 42, height: 42, borderRadius: 14, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   friendsCopy: { flex: 1, marginLeft: 13 },
   friendsTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   friendsCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, marginTop: 2 },

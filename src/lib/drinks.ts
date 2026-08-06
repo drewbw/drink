@@ -16,7 +16,7 @@ export type DrinkRequest = {
   request_id: string;
   requester_id: string;
   requester_name: string;
-  assigned_bartender_id: string;
+  assigned_bartender_id: string | null;
   assigned_bartender_name: string;
   drink_name: string;
   alcohol: string | null;
@@ -77,7 +77,7 @@ export async function createDrinkRequest(eventId: string, preset: Pick<DrinkPres
   const request = Array.isArray(data) ? data[0] : data;
   if (!request?.request_id) throw new Error('Drink request was not created.');
   void client.functions.invoke('notify-drink-request', { body: { request_id: request.request_id } });
-  return request as { request_id: string; assigned_bartender_id: string; assigned_bartender_name: string };
+  return request as { request_id: string; assigned_bartender_id: string | null; assigned_bartender_name: string };
 }
 
 export async function getEventDrinkRequests(eventId: string) {

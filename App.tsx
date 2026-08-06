@@ -17,6 +17,7 @@ import {
 import { HomeScreen } from './src/screens/HomeScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { FriendsScreen } from './src/screens/FriendsScreen';
+import { EventHistoryScreen } from './src/screens/EventHistoryScreen';
 import { SignInScreen, SignUpScreen } from './src/screens/AuthScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import { CreateEventScreen } from './src/screens/CreateEventScreen';
@@ -137,6 +138,7 @@ export default function App() {
               <Stack.Screen name="Home" component={HomeScreen} />
               <Stack.Screen name="Profile" component={ProfileScreen} />
               <Stack.Screen name="Friends" component={FriendsScreen} />
+              <Stack.Screen name="EventHistory" component={EventHistoryScreen} />
               <Stack.Screen name="CreateEvent" component={CreateEventScreen} />
               <Stack.Screen name="JoinEvent" component={JoinEventScreen} />
               <Stack.Screen name="JoinRole" component={JoinRoleScreen} />

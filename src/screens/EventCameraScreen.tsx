@@ -6,6 +6,7 @@ import * as Haptics from 'expo-haptics';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Entrance } from '../components/Motion';
 import { uploadEventPhoto } from '../lib/gallery';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -18,6 +19,7 @@ export function EventCameraScreen({ navigation, route }: Props) {
   const [facing, setFacing] = useState<CameraType>('back');
   const [saving, setSaving] = useState(false);
   const [flash, setFlash] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   const takePhoto = async () => {
     if (!cameraRef.current || saving) return;
@@ -30,7 +32,12 @@ export function EventCameraScreen({ navigation, route }: Props) {
       if (!photo?.uri) throw new Error('No photo was captured.');
       await uploadEventPhoto(route.params.eventId, photo.uri);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      navigation.goBack();
+      setSaved(true);
+      setTimeout(() => navigation.popTo('EventDetails', {
+          eventId: route.params.eventId,
+          openTab: 'gallery',
+          galleryRefreshKey: Date.now(),
+        }), 620);
     } catch {
       Alert.alert('Photo not saved', 'The photo could not be added to the event gallery. Try again.');
       setSaving(false);
@@ -46,7 +53,7 @@ export function EventCameraScreen({ navigation, route }: Props) {
       <SafeAreaView style={styles.permission}>
         <Ionicons color={colors.ink} name="camera-outline" size={32} />
         <Text accessibilityRole="header" style={styles.permissionTitle}>Use the DRINK camera.</Text>
-        <Text style={styles.permissionText}>Camera access lets hosts and bartenders add photos directly to the shared gallery.</Text>
+        <Text style={styles.permissionText}>Camera access lets everyone at the event add photos directly to the shared gallery.</Text>
         <Pressable onPress={() => void requestPermission()} style={styles.permissionButton}><Text style={styles.permissionButtonText}>Allow camera</Text></Pressable>
         <Pressable onPress={() => navigation.goBack()} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable>
       </SafeAreaView>
@@ -57,6 +64,7 @@ export function EventCameraScreen({ navigation, route }: Props) {
     <View style={styles.screen}>
       <CameraView facing={facing} mode="picture" ref={cameraRef} style={StyleSheet.absoluteFill} />
       {flash ? <View pointerEvents="none" style={styles.flash} /> : null}
+      {saved ? <View pointerEvents="none" style={styles.savedLayer}><Entrance distance={18} duration={300} style={styles.savedPill}><View style={styles.savedCheck}><Ionicons color={colors.ink} name="checkmark" size={18} /></View><View><Text style={styles.savedTitle}>Added to gallery</Text><Text style={styles.savedCaption}>Everyone can see it now</Text></View></Entrance></View> : null}
       <SafeAreaView edges={['top', 'bottom']} style={styles.controls}>
         <View style={styles.topRow}>
           <Pressable accessibilityLabel="Close camera" onPress={() => navigation.goBack()} style={styles.roundButton}>
@@ -82,6 +90,11 @@ export function EventCameraScreen({ navigation, route }: Props) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#000' },
   flash: { ...StyleSheet.absoluteFillObject, backgroundColor: '#FFFFFF', zIndex: 2 },
+  savedLayer: { ...StyleSheet.absoluteFillObject, zIndex: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000044' },
+  savedPill: { minWidth: 238, minHeight: 78, borderRadius: 24, backgroundColor: colors.inverse, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
+  savedCheck: { width: 46, height: 46, borderRadius: 16, backgroundColor: '#B7FF00', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  savedTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
+  savedCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 8, marginTop: 3 },
   controls: { flex: 1, justifyContent: 'space-between', backgroundColor: 'transparent' },
   topRow: { paddingHorizontal: 18, paddingTop: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   roundButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' },
