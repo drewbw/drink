@@ -18,7 +18,7 @@ Deno.serve(async (request) => {
   const { data: callerData, error: callerError } = await callerClient.auth.getUser();
   if (callerError || !callerData.user) return new Response(JSON.stringify({ error: "Authentication required" }), { status: 401, headers: jsonHeaders });
 
-  const body = await request.json().catch(() => ({})) as { request_id?: string };
+  const body = await request.json().catch(() => ({})) as { request_id?: string; nudge?: boolean };
   if (!body.request_id) return new Response(JSON.stringify({ error: "request_id is required" }), { status: 400, headers: jsonHeaders });
 
   const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
@@ -44,8 +44,10 @@ Deno.serve(async (request) => {
     sound: "default",
     priority: "high",
     channelId: "drink-orders",
-    title: `New order - ${eventRelation?.title ?? "Event"}`,
-    body: `${requester?.display_name ?? "A guest"} requested ${drinkRequest.drink_name}`,
+    title: body.nudge ? `Still waiting - ${eventRelation?.title ?? "Event"}` : `New order - ${eventRelation?.title ?? "Event"}`,
+    body: body.nudge
+      ? `${requester?.display_name ?? "A guest"} is still waiting on their ${drinkRequest.drink_name}`
+      : `${requester?.display_name ?? "A guest"} requested ${drinkRequest.drink_name}`,
     data: { eventId: drinkRequest.event_id, requestId: drinkRequest.id, screen: "EventDetails" },
   }));
 

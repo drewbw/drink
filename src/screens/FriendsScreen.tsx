@@ -26,6 +26,7 @@ import {
   type FriendSearchResult,
   type IncomingFriendRequest,
 } from '../lib/friends';
+import { IconButton, WiggleIcon, WigglePressable } from '../components/Motion';
 import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -111,17 +112,16 @@ export function FriendsScreen({ navigation }: Props) {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
-        <Pressable accessibilityLabel="Go back" hitSlop={12} onPress={() => navigation.goBack()} style={styles.headerButton}>
-          <Ionicons color={colors.ink} name="arrow-back" size={21} />
-        </Pressable>
+        <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
         <Text style={styles.wordmark}>FRIENDS</Text>
-        <Pressable
+        <IconButton
           accessibilityLabel={addMode ? 'Close add friends' : 'Add friends'}
+          color={colors.inverse}
+          name={addMode ? 'close' : 'add'}
           onPress={() => { setAddMode((current) => !current); setQuery(''); }}
+          size={20}
           style={[styles.headerButton, styles.headerAdd]}
-        >
-          <Ionicons color={colors.inverse} name={addMode ? 'close' : 'add'} size={20} />
-        </Pressable>
+        />
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -171,12 +171,10 @@ export function FriendsScreen({ navigation }: Props) {
             {requests.map((request) => (
               <View key={request.friendship_id} style={styles.requestRow}>
                 <PersonIdentity avatarUrl={request.avatar_url} handle={request.handle} name={request.display_name} />
-                <Pressable accessibilityLabel={`Decline ${request.display_name}`} onPress={() => void answer(request, false)} style={styles.smallAction}>
-                  <Ionicons color={colors.muted} name="close" size={17} />
-                </Pressable>
-                <Pressable accessibilityLabel={`Accept ${request.display_name}`} onPress={() => void answer(request, true)} style={styles.acceptAction}>
-                  {workingId === request.profile_id ? <ActivityIndicator color={colors.inverse} size="small" /> : <Ionicons color={colors.inverse} name="checkmark" size={18} />}
-                </Pressable>
+                <IconButton accessibilityLabel={`Decline ${request.display_name}`} color={colors.muted} name="close" onPress={() => void answer(request, false)} size={17} style={styles.smallAction} />
+                <WigglePressable accessibilityLabel={`Accept ${request.display_name}`} onPress={() => void answer(request, true)} style={styles.acceptAction}>
+                  {workingId === request.profile_id ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="checkmark" size={18} />}
+                </WigglePressable>
               </View>
             ))}
           </View>

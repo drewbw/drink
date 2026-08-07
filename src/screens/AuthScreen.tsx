@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IconButton, SpringPressable, WiggleIcon } from '../components/Motion';
 import { supabase } from '../lib/supabase';
 import { isHandleAvailable, isValidHandle, normalizeHandle } from '../lib/profile';
 import type { RootStackParamList } from '../navigation/types';
@@ -138,15 +139,15 @@ function AuthScreen({ navigation, mode }: AuthProps) {
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.header}>
-              <Pressable
+              <IconButton
                 accessibilityLabel="Go back"
-                accessibilityRole="button"
+                color={colors.ink}
                 hitSlop={14}
+                name="arrow-back"
                 onPress={() => navigation.goBack()}
-                style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-              >
-                <Ionicons color={colors.ink} name="arrow-back" size={21} />
-              </Pressable>
+                size={21}
+                style={styles.backButton}
+              />
               <Text style={styles.wordmark}>DRINK</Text>
               <View style={styles.headerBalance} />
             </View>
@@ -205,19 +206,14 @@ function AuthScreen({ navigation, mode }: AuthProps) {
                 onChangeText={setPassword}
                 placeholder="Minimum 8 characters"
                 rightAction={
-                  <Pressable
+                  <IconButton
                     accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                    accessibilityRole="button"
+                    color={colors.muted}
                     hitSlop={12}
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
                     onPress={() => setShowPassword((visible) => !visible)}
-                    style={({ pressed }) => pressed && styles.iconPressed}
-                  >
-                    <Ionicons
-                      color={colors.muted}
-                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                      size={19}
-                    />
-                  </Pressable>
+                    size={19}
+                  />
                 }
                 secureTextEntry={!showPassword}
                 textContentType={isSignUp ? 'newPassword' : 'password'}
@@ -340,21 +336,21 @@ type SubmitButtonProps = {
 
 function SubmitButton({ label, loading, onPress }: SubmitButtonProps) {
   return (
-    <Pressable
+    <SpringPressable
       accessibilityRole="button"
       disabled={loading}
       onPress={onPress}
-      style={({ pressed }) => [styles.submit, (pressed || loading) && styles.pressed]}
+      style={[styles.submit, loading && styles.pressed]}
     >
       <Text style={styles.submitLabel}>{label}</Text>
       <View style={styles.submitArrow}>
         {loading ? (
           <ActivityIndicator color={colors.ink} size="small" />
         ) : (
-          <Ionicons color={colors.ink} name="arrow-forward" size={18} />
+          <WiggleIcon color={colors.ink} name="arrow-forward" size={18} />
         )}
       </View>
-    </Pressable>
+    </SpringPressable>
   );
 }
 

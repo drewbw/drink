@@ -1,12 +1,10 @@
 import { useState } from 'react';
-import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -14,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IconButton, SpringPressable, WiggleIcon } from '../components/Motion';
 import { extractJoinCode } from '../lib/events';
 import { extractInviteRole, extractInviteToken } from '../lib/invites';
 import type { RootStackParamList } from '../navigation/types';
@@ -55,9 +54,7 @@ export function JoinEventScreen({ navigation }: Props) {
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
         <View style={styles.header}>
-          <Pressable accessibilityLabel="Go back" hitSlop={12} onPress={() => navigation.goBack()} style={styles.headerButton}>
-            <Ionicons color={colors.ink} name="arrow-back" size={21} />
-          </Pressable>
+          <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
           <Text style={styles.wordmark}>JOIN EVENT</Text>
           <View style={styles.headerButton} />
         </View>
@@ -87,26 +84,30 @@ export function JoinEventScreen({ navigation }: Props) {
                 style={styles.camera}
               />
               <View pointerEvents="none" style={styles.scanFrame} />
-              <Pressable accessibilityLabel="Close scanner" onPress={() => setScannerOpen(false)} style={styles.closeScanner}>
-                <Ionicons color={colors.inverse} name="close" size={21} />
-              </Pressable>
+              <IconButton accessibilityLabel="Close scanner" color={colors.inverse} name="close" onPress={() => setScannerOpen(false)} size={21} style={styles.closeScanner} />
             </View>
           ) : (
-            <Pressable onPress={() => void openScanner()} style={({ pressed }) => [styles.scanButton, pressed && styles.pressed]}>
-              <View style={styles.scanIcon}><Ionicons color={colors.inverse} name="qr-code-outline" size={24} /></View>
+            <SpringPressable onPress={() => void openScanner()} style={styles.scanButton}>
+              <View style={styles.scanIcon}><WiggleIcon color={colors.inverse} name="qr-code-outline" size={24} /></View>
               <View style={styles.scanCopy}>
                 <Text style={styles.scanTitle}>Scan QR code</Text>
                 <Text style={styles.scanCaption}>Use your camera</Text>
               </View>
-              <Ionicons color={colors.ink} name="arrow-forward" size={18} />
-            </Pressable>
+              <WiggleIcon color={colors.ink} name="arrow-forward" size={18} />
+            </SpringPressable>
           )}
 
           <View style={styles.dividerRow}><View style={styles.divider} /><Text style={styles.or}>OR ENTER CODE</Text><View style={styles.divider} /></View>
 
           <TextInput
             autoCapitalize="characters"
+            autoComplete="sms-otp"
             autoCorrect={false}
+            enablesReturnKeyAutomatically
+            importantForAutofill="yes"
+            inputMode="text"
+            keyboardAppearance="light"
+            keyboardType={Platform.OS === 'ios' ? 'ascii-capable' : 'visible-password'}
             maxLength={8}
             onChangeText={(value) => setCode(value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())}
             onSubmitEditing={() => join()}
@@ -114,14 +115,16 @@ export function JoinEventScreen({ navigation }: Props) {
             placeholderTextColor={colors.faint}
             returnKeyType="go"
             selectionColor={colors.ink}
+            spellCheck={false}
             style={styles.codeInput}
+            textContentType="oneTimeCode"
             value={code}
           />
 
-          <Pressable onPress={() => join()} style={({ pressed }) => [styles.joinButton, pressed && styles.pressed]}>
+          <SpringPressable containerStyle={styles.joinWrap} onPress={() => join()} style={styles.joinButton}>
             <Text style={styles.joinText}>Choose your role</Text>
-            <Ionicons color={colors.inverse} name="arrow-forward" size={20} />
-          </Pressable>
+            <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />
+          </SpringPressable>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -151,7 +154,7 @@ const styles = StyleSheet.create({
   divider: { flex: 1, height: 1, backgroundColor: colors.line },
   or: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.2 },
   codeInput: { height: 68, borderRadius: 20, backgroundColor: colors.surface, color: colors.ink, textAlign: 'center', fontFamily: fonts.extraBold, fontSize: 22, letterSpacing: 5 },
-  joinButton: { height: 60, marginTop: 14, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  joinWrap: { marginTop: 14 },
+  joinButton: { height: 60, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   joinText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
-  pressed: { opacity: 0.64, transform: [{ scale: 0.994 }] },
 });

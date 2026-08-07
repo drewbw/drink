@@ -76,8 +76,15 @@ export async function createDrinkRequest(eventId: string, preset: Pick<DrinkPres
   if (error) throw error;
   const request = Array.isArray(data) ? data[0] : data;
   if (!request?.request_id) throw new Error('Drink request was not created.');
-  void client.functions.invoke('notify-drink-request', { body: { request_id: request.request_id } });
+  // Fire and forget: a bartender push failing must never break the guest's order.
+  void Promise.resolve(client.functions.invoke('notify-drink-request', { body: { request_id: request.request_id } })).catch(() => undefined);
   return request as { request_id: string; assigned_bartender_id: string | null; assigned_bartender_name: string };
+}
+
+/** Re-pings the assigned bartender. The edge function only lets the requester do this. */
+export async function nudgeDrinkRequest(requestId: string) {
+  const { error } = await requireClient().functions.invoke('notify-drink-request', { body: { request_id: requestId, nudge: true } });
+  if (error) throw error;
 }
 
 export async function getEventDrinkRequests(eventId: string) {

@@ -131,6 +131,22 @@ export async function getMyEvents() {
   return (data ?? []) as DrinkEvent[];
 }
 
+/** Events the viewer can still walk back into: live first, then the soonest upcoming. */
+export async function getActiveEvents() {
+  const { data, error } = await requireClient()
+    .from('events')
+    .select('*')
+    .in('status', ['live', 'upcoming'])
+    .order('starts_at', { ascending: false })
+    .limit(8);
+  if (error) throw error;
+  const events = (data ?? []) as DrinkEvent[];
+  return events.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
+    return Math.abs(Date.now() - new Date(a.starts_at).getTime()) - Math.abs(Date.now() - new Date(b.starts_at).getTime());
+  });
+}
+
 export async function getEvent(eventId: string) {
   const client = requireClient();
   const [{ data: event, error: eventError }, { data: people, error: peopleError }, { data: userData }] =
@@ -206,6 +222,13 @@ export async function endEvent(eventId: string) {
   const { data, error } = await requireClient().rpc('end_event', { target_event_id: eventId });
   if (error) throw error;
   return (Array.isArray(data) ? data[0] : data) as { event_id: string; event_status: 'completed'; ended_at: string };
+}
+
+/** Steps the viewer out of an event. The owner is refused: ending it is the only way out for them. */
+export async function leaveEvent(eventId: string) {
+  const { data, error } = await requireClient().rpc('leave_event', { target_event_id: eventId });
+  if (error) throw error;
+  return (Array.isArray(data) ? data[0] : data) as { event_id: string; left_role: EventRole };
 }
 
 export async function removeEventPerson(personId: string) {

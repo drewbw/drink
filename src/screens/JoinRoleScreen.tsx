@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import { ROLE_LABELS, type EventRole } from '../lib/events';
 import { joinEventWithRole, previewEventJoin, type EventJoinPreview } from '../lib/invites';
 import type { RootStackParamList } from '../navigation/types';
@@ -60,7 +61,7 @@ export function JoinRoleScreen({ navigation, route }: Props) {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
-        <Pressable accessibilityLabel="Go back" onPress={() => navigation.goBack()} style={styles.headerButton}><Ionicons color={colors.ink} name="arrow-back" size={21} /></Pressable>
+        <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
         <Text style={styles.wordmark}>JOIN EVENT</Text><View style={styles.headerButton} />
       </View>
       <View style={styles.content}>
@@ -70,16 +71,16 @@ export function JoinRoleScreen({ navigation, route }: Props) {
         <View style={styles.roles}>{ROLES.map(({ role, icon, caption }) => {
           const selected = selectedRole === role;
           return (
-            <Pressable accessibilityRole="radio" accessibilityState={{ selected }} key={role} onPress={() => setSelectedRole(role)} style={[styles.roleCard, selected && styles.roleCardSelected]}>
-              <View style={[styles.roleIcon, selected && styles.roleIconSelected]}><Ionicons color={selected ? colors.ink : colors.inverse} name={icon} size={21} /></View>
+            <WigglePressable accessibilityRole="radio" accessibilityState={{ selected }} key={role} onPress={() => setSelectedRole(role)} style={[styles.roleCard, selected && styles.roleCardSelected]}>
+              <View style={[styles.roleIcon, selected && styles.roleIconSelected]}><WiggleIcon color={selected ? colors.ink : colors.inverse} name={icon} size={21} /></View>
               <View style={styles.roleCopy}><Text style={[styles.roleTitle, selected && styles.roleTitleSelected]}>{ROLE_LABELS[role].singular}</Text><Text style={[styles.roleCaption, selected && styles.roleCaptionSelected]}>{caption}</Text></View>
-              <Ionicons color={selected ? colors.inverse : colors.faint} name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} />
-            </Pressable>
+              <WiggleIcon color={selected ? colors.inverse : colors.faint} name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} />
+            </WigglePressable>
           );
         })}</View>
-        <Pressable disabled={!selectedRole || joining} onPress={() => void join()} style={[styles.joinButton, (!selectedRole || joining) && styles.joinDisabled]}>
-          <Text style={styles.joinText}>{joining ? 'Joining' : 'Enter event'}</Text>{joining ? <ActivityIndicator color={colors.inverse} /> : <Ionicons color={colors.inverse} name="arrow-forward" size={20} />}
-        </Pressable>
+        <SpringPressable disabled={!selectedRole || joining} onPress={() => void join()} style={[styles.joinButton, (!selectedRole || joining) && styles.joinDisabled]}>
+          <Text style={styles.joinText}>{joining ? 'Joining' : 'Enter event'}</Text>{joining ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
+        </SpringPressable>
       </View>
     </SafeAreaView>
   );

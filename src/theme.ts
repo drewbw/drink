@@ -7,6 +7,11 @@ export const colors = {
   surface: '#F5F5F2',
   surfacePressed: '#ECECE7',
   inverse: '#FFFFFF',
+  // Content sitting on an ink surface.
+  onInk: '#A9AAA5',
+  onInkFaint: '#7C7D77',
+  onInkLine: '#FFFFFF1A',
+  scrim: '#11110FA8',
 };
 
 export const fonts = {

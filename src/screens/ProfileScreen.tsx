@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
@@ -20,6 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import { getMyProfile, isHandleAvailable, isValidHandle, normalizeHandle, uploadProfilePhoto, type Profile } from '../lib/profile';
 import { getFriends } from '../lib/friends';
 import { getProfileDivision, type ProfileDivision } from '../lib/drinks';
@@ -155,9 +155,7 @@ export function ProfileScreen({ navigation }: Props) {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.header}>
-            <Pressable accessibilityLabel="Go back" hitSlop={12} onPress={() => navigation.goBack()} style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}>
-              <Ionicons color={colors.ink} name="arrow-back" size={21} />
-            </Pressable>
+            <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
             <Text style={styles.wordmark}>PROFILE</Text>
             <Pressable accessibilityLabel={editing ? 'Cancel editing' : 'Edit profile'} hitSlop={12} onPress={() => setEditing((value) => !value)} style={({ pressed }) => [styles.headerButton, styles.headerButtonRight, pressed && styles.pressed]}>
               <Text style={styles.editText}>{editing ? 'Cancel' : 'Edit'}</Text>
@@ -174,7 +172,7 @@ export function ProfileScreen({ navigation }: Props) {
               {profile?.avatar_url ? <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} /> : <Text style={styles.avatarInitial}>{initial}</Text>}
               {editing ? (
                 <View style={styles.avatarEditOverlay}>
-                  {uploadingAvatar ? <ActivityIndicator color={colors.inverse} size="small" /> : <Ionicons color={colors.inverse} name="camera" size={20} />}
+                  {uploadingAvatar ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="camera" size={20} />}
                 </View>
               ) : null}
             </Pressable>
@@ -183,10 +181,10 @@ export function ProfileScreen({ navigation }: Props) {
                 <TextInput onChangeText={setName} placeholder="Display name" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.nameInput} value={name} />
                 <View style={styles.handleInputRow}><Text style={styles.at}>@</Text><TextInput autoCapitalize="none" autoCorrect={false} maxLength={20} onChangeText={(value) => setHandle(normalizeHandle(value))} placeholder="handle" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.handleInput} value={handle} /></View>
                 <TextInput maxLength={160} multiline onChangeText={setBio} placeholder="A short bio" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.bioInput} value={bio} />
-                <Pressable disabled={saving} onPress={save} style={({ pressed }) => [styles.saveButton, (pressed || saving) && styles.pressed]}>
+                <SpringPressable disabled={saving} onPress={save} style={[styles.saveButton, saving && styles.pressed]}>
                   <Text style={styles.saveText}>{saving ? 'Saving' : 'Save profile'}</Text>
-                  {saving ? <ActivityIndicator color={colors.inverse} size="small" /> : <Ionicons color={colors.inverse} name="arrow-forward" size={18} />}
-                </Pressable>
+                  {saving ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={18} />}
+                </SpringPressable>
               </View>
             ) : (
               <>
@@ -198,32 +196,22 @@ export function ProfileScreen({ navigation }: Props) {
             )}
           </View>
 
-          {division ? <DivisionCard division={division} /> : null}
-
           <View style={styles.stats}>
             <Stat label="EVENTS" value={eventCount} />
-            <View style={styles.statDivider} />
             <Stat label="COMPLETED" value={completedCount} />
-            <View style={styles.statDivider} />
             <Stat label="UPCOMING" value={Math.max(0, eventCount - completedCount)} />
           </View>
 
-          <Pressable onPress={() => navigation.navigate('Friends')} style={({ pressed }) => [styles.friendsButton, pressed && styles.pressed]}>
-            <View style={styles.friendsIcon}><Ionicons color={colors.inverse} name="people-outline" size={19} /></View>
-            <View style={styles.friendsCopy}><Text style={styles.friendsTitle}>Friends</Text><Text style={styles.friendsCaption}>View friends and add people</Text></View>
-            <Text style={styles.friendsCount}>{friendCount}</Text>
-            <Ionicons color={colors.muted} name="chevron-forward" size={17} />
-          </Pressable>
-          <Pressable onPress={() => navigation.navigate('EventHistory')} style={({ pressed }) => [styles.friendsButton, pressed && styles.pressed]}>
-            <View style={styles.historyIcon}><Ionicons color={colors.ink} name="time-outline" size={18} /></View>
-            <View style={styles.friendsCopy}><Text style={styles.friendsTitle}>Events</Text><Text style={styles.friendsCaption}>Upcoming and past events</Text></View>
-            <Ionicons color={colors.muted} name="chevron-forward" size={17} />
-          </Pressable>
+          {division ? <DivisionCard division={division} /> : null}
 
-          <Pressable onPress={logout} style={({ pressed }) => [styles.logout, pressed && styles.pressed]}>
+          <View style={styles.menu}>
+            <MenuRow caption="Add people and see your list" label="Friends" onPress={() => navigation.navigate('Friends')} value={friendCount ? String(friendCount) : undefined} />
+            <MenuRow caption="Everything upcoming and past" label="Events" onPress={() => navigation.navigate('EventHistory')} />
+          </View>
+
+          <WigglePressable onPress={logout} style={styles.logout}>
             <Text style={styles.logoutText}>Log out</Text>
-            <Ionicons color={colors.muted} name="log-out-outline" size={18} />
-          </Pressable>
+          </WigglePressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -234,10 +222,25 @@ function Stat({ label, value }: { label: string; value: number }) {
   return <View style={styles.stat}><Text style={styles.statValue}>{value.toString().padStart(2, '0')}</Text><Text style={styles.statLabel}>{label}</Text></View>;
 }
 
+function MenuRow({ caption, label, onPress, value }: { caption: string; label: string; onPress: () => void; value?: string }) {
+  return <WigglePressable onPress={onPress} style={styles.menuRow}>
+    <View style={styles.menuCopy}><Text style={styles.menuLabel}>{label}</Text><Text style={styles.menuCaption}>{caption}</Text></View>
+    {value ? <Text style={styles.menuValue}>{value}</Text> : null}
+    <WiggleIcon color={colors.faint} name="chevron-forward" size={16} />
+  </WigglePressable>;
+}
+
 function DivisionCard({ division }: { division: ProfileDivision }) {
   const previousAt = division.division_name === 'Headliner' ? 100 : division.division_name === 'Pour Pro' ? 50 : division.division_name === 'Mixer' ? 25 : division.division_name === 'Shaker' ? 10 : 0;
   const progress = division.division_name === 'Elite' ? 1 : Math.max(0, Math.min(1, (division.serves - previousAt) / Math.max(1, division.next_at - previousAt)));
-  return <View style={styles.divisionRow}><Text style={styles.divisionLabel}>BARTENDER</Text><Text style={styles.divisionName}>{division.division_name}</Text><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(4, progress * 100)}%` }]} /></View><Text style={styles.divisionCount}>{division.serves}</Text></View>;
+  return <View style={styles.division}>
+    <View style={styles.divisionHead}>
+      <Text style={styles.divisionName}>{division.division_name}</Text>
+      <Text style={styles.divisionCount}>{division.division_name === 'Elite' ? `${division.serves} poured` : `${division.serves} / ${division.next_at}`}</Text>
+    </View>
+    <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(3, progress * 100)}%` }]} /></View>
+    <Text style={styles.divisionCaption}>{division.division_name === 'Elite' ? 'Top of the bar' : `Next up: ${division.next_division}`}</Text>
+  </View>;
 }
 
 const styles = StyleSheet.create({
@@ -250,12 +253,18 @@ const styles = StyleSheet.create({
   headerButtonRight: { alignItems: 'flex-end' },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 2.3 },
   editText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  identity: { alignItems: 'center', paddingTop: 38, paddingBottom: 31 },
+  identity: { alignItems: 'center', paddingTop: 40, paddingBottom: 40 },
   avatar: { width: 84, height: 84, borderRadius: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, marginBottom: 20, overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%' },
   avatarEditOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' },
   avatarInitial: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 30, lineHeight: 40 },
-  divisionRow: { height: 42, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center' }, divisionLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1 }, divisionName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, marginLeft: 9 }, progressTrack: { flex: 1, height: 2, borderRadius: 1, backgroundColor: colors.line, marginHorizontal: 12, overflow: 'hidden' }, progressFill: { height: '100%', backgroundColor: colors.ink }, divisionCount: { color: colors.muted, fontFamily: fonts.medium, fontSize: 8 },
+  division: { marginTop: 34 },
+  divisionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  divisionName: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, letterSpacing: -.4 },
+  divisionCount: { color: colors.faint, fontFamily: fonts.medium, fontSize: 10 },
+  progressTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 12, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: colors.ink },
+  divisionCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 10 },
   name: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 38, letterSpacing: -1.2 },
   handle: { color: colors.muted, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, marginTop: 2 },
   bio: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, textAlign: 'center', maxWidth: 290, marginTop: 13 },
@@ -268,32 +277,30 @@ const styles = StyleSheet.create({
   bioInput: { minHeight: 70, color: colors.ink, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, borderRadius: 17, paddingHorizontal: 17, paddingVertical: 14, textAlignVertical: 'top', backgroundColor: colors.surface },
   saveButton: { height: 56, borderRadius: 28, paddingHorizontal: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.ink, marginTop: 3 },
   saveText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
-  stats: { height: 89, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center' },
-  friendsButton: { minHeight: 76, borderBottomWidth: 1, borderBottomColor: colors.line, flexDirection: 'row', alignItems: 'center' },
-  friendsIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  historyIcon: { width: 42, height: 42, borderRadius: 14, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  friendsCopy: { flex: 1, marginLeft: 13 },
-  friendsTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  friendsCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, marginTop: 2 },
-  friendsCount: { color: colors.ink, fontFamily: fonts.medium, fontSize: 12, marginRight: 10 },
-  stat: { flex: 1, alignItems: 'center' },
-  statValue: { color: colors.ink, fontFamily: fonts.regular, fontSize: 23, lineHeight: 30, letterSpacing: -0.8 },
-  statLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, lineHeight: 11, letterSpacing: 1, marginTop: 3 },
-  statDivider: { width: 1, height: 30, backgroundColor: colors.line },
-  eventsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 29, marginBottom: 10 },
-  sectionLabel: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.3 },
-  eventTotal: { color: colors.faint, fontFamily: fonts.medium, fontSize: 10 },
-  emptyState: { minHeight: 78, borderRadius: 20, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface },
-  emptyCopy: { paddingLeft: 14 },
-  emptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 17 },
-  emptyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 15, marginTop: 2 },
-  eventRow: { minHeight: 70, borderBottomWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center' },
-  eventDate: { width: 45 },
-  eventDateText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: .5 },
-  eventCopy: { flex: 1 },
-  eventTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  eventStatus: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: .8, marginTop: 4 },
-  logout: { height: 58, marginTop: 26, borderTopWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  logoutText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12 },
+  stats: { flexDirection: 'row' },
+  stat: { flex: 1 },
+  statValue: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 36, letterSpacing: -1.4 },
+  statLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.2, marginTop: 4 },
+  menu: { marginTop: 40 },
+  menuRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center' },
+  menuCopy: { flex: 1 },
+  menuLabel: { color: colors.ink, fontFamily: fonts.medium, fontSize: 16, letterSpacing: -.4 },
+  menuCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 4 },
+  menuValue: { color: colors.faint, fontFamily: fonts.medium, fontSize: 12, marginRight: 10 },
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  logout: { height: 56, marginTop: 'auto', paddingTop: 22, alignItems: 'center', justifyContent: 'center' },
+  logoutText: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 11 },
   pressed: { opacity: .55 },
 });

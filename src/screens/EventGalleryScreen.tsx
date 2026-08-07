@@ -5,7 +5,6 @@ import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
   ActivityIndicator,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IconButton, SpringPressable, WiggleIcon } from '../components/Motion';
 import { getEventPhotos, type EventPhoto } from '../lib/gallery';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -40,15 +40,11 @@ export function EventGalleryScreen({ navigation, route }: Props) {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
-        <Pressable accessibilityLabel="Go back" hitSlop={12} onPress={() => navigation.goBack()} style={styles.headerButton}>
-          <Ionicons color={colors.ink} name="arrow-back" size={21} />
-        </Pressable>
+        <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
         <Text style={styles.wordmark}>GALLERY</Text>
-        {canUpload ? (
-          <Pressable accessibilityLabel="Open event camera" hitSlop={12} onPress={() => navigation.navigate('EventCamera', { eventId })} style={styles.headerButton}>
-            <Ionicons color={colors.ink} name="camera-outline" size={22} />
-          </Pressable>
-        ) : <View style={styles.headerButton} />}
+        {canUpload
+          ? <IconButton accessibilityLabel="Open event camera" color={colors.ink} hitSlop={12} name="camera-outline" onPress={() => navigation.navigate('EventCamera', { eventId })} size={22} style={styles.headerButton} />
+          : <View style={styles.headerButton} />}
       </View>
 
       <ScrollView
@@ -88,10 +84,10 @@ export function EventGalleryScreen({ navigation, route }: Props) {
 
       {canUpload ? (
         <View style={styles.footer}>
-          <Pressable onPress={() => navigation.navigate('EventCamera', { eventId })} style={({ pressed }) => [styles.cameraButton, pressed && styles.pressed]}>
-            <Ionicons color={colors.inverse} name="camera" size={20} />
+          <SpringPressable onPress={() => navigation.navigate('EventCamera', { eventId })} style={styles.cameraButton}>
+            <WiggleIcon color={colors.inverse} name="camera" size={20} />
             <Text style={styles.cameraText}>Take a photo</Text>
-          </Pressable>
+          </SpringPressable>
         </View>
       ) : null}
     </SafeAreaView>

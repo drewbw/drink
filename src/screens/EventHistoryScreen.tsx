@@ -1,10 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IconButton, WiggleIcon, WigglePressable } from '../components/Motion';
 import { getMyEvents, type DrinkEvent } from '../lib/events';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -22,9 +22,9 @@ export function EventHistoryScreen({ navigation }: Props) {
     .sort((a, b) => filter === 'past' ? new Date(b.starts_at).getTime() - new Date(a.starts_at).getTime() : new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()), [events, filter]);
 
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-    <View style={styles.header}><Pressable accessibilityLabel="Go back" onPress={() => navigation.goBack()} style={styles.headerButton}><Ionicons color={colors.ink} name="arrow-back" size={21} /></Pressable><Text style={styles.wordmark}>EVENTS</Text><View style={styles.headerButton} /></View>
+    <View style={styles.header}><IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} /><Text style={styles.wordmark}>EVENTS</Text><View style={styles.headerButton} /></View>
     <View style={styles.titleWrap}><Text accessibilityRole="header" style={styles.title}>Your events.</Text><View style={styles.filter}><Pressable onPress={() => setFilter('upcoming')} style={[styles.filterItem, filter === 'upcoming' && styles.filterActive]}><Text style={[styles.filterText, filter === 'upcoming' && styles.filterTextActive]}>Upcoming</Text></Pressable><Pressable onPress={() => setFilter('past')} style={[styles.filterItem, filter === 'past' && styles.filterActive]}><Text style={[styles.filterText, filter === 'past' && styles.filterTextActive]}>Past</Text></Pressable></View></View>
-    {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>{visible.length ? visible.map((event) => <Pressable key={event.id} onPress={() => navigation.navigate('EventDetails', { eventId: event.id })} style={styles.row}><View style={styles.date}><Text style={styles.day}>{new Intl.DateTimeFormat('en-NZ', { day: '2-digit' }).format(new Date(event.starts_at))}</Text><Text style={styles.month}>{new Intl.DateTimeFormat('en-NZ', { month: 'short' }).format(new Date(event.starts_at)).toUpperCase()}</Text></View><View style={styles.copy}><Text numberOfLines={1} style={styles.eventTitle}>{event.title}</Text><Text style={styles.meta}>{event.status.toUpperCase()}</Text></View><Ionicons color={colors.faint} name="chevron-forward" size={16} /></Pressable>) : <View style={styles.empty}><Text style={styles.emptyTitle}>Nothing here yet.</Text><Text style={styles.emptyText}>{filter === 'past' ? 'Completed events will stay here.' : 'Your next event will appear here.'}</Text></View>}</ScrollView>}
+    {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>{visible.length ? visible.map((event) => <WigglePressable key={event.id} onPress={() => navigation.navigate('EventDetails', { eventId: event.id })} style={styles.row}><View style={styles.date}><Text style={styles.day}>{new Intl.DateTimeFormat('en-NZ', { day: '2-digit' }).format(new Date(event.starts_at))}</Text><Text style={styles.month}>{new Intl.DateTimeFormat('en-NZ', { month: 'short' }).format(new Date(event.starts_at)).toUpperCase()}</Text></View><View style={styles.copy}><Text numberOfLines={1} style={styles.eventTitle}>{event.title}</Text><Text style={styles.meta}>{event.status.toUpperCase()}</Text></View><WiggleIcon color={colors.faint} name="chevron-forward" size={16} /></WigglePressable>) : <View style={styles.empty}><Text style={styles.emptyTitle}>Nothing here yet.</Text><Text style={styles.emptyText}>{filter === 'past' ? 'Completed events will stay here.' : 'Your next event will appear here.'}</Text></View>}</ScrollView>}
   </SafeAreaView>;
 }
 

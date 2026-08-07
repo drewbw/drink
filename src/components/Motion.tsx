@@ -1,4 +1,5 @@
-import { useEffect, useRef, type PropsWithChildren, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, type PropsWithChildren, type ReactNode } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import {
   AccessibilityInfo,
   Animated,
@@ -11,6 +12,7 @@ import {
 } from 'react-native';
 
 const reducedMotionPreference = AccessibilityInfo.isReduceMotionEnabled();
+const PressPulse = createContext<Animated.Value | null>(null);
 
 type EntranceProps = PropsWithChildren<{
   delay?: number;
@@ -62,6 +64,79 @@ export function Entrance({ children, delay = 0, distance = 18, duration = 460, s
   );
 }
 
+/** Shakes an icon awake on touch. Values live between -1 and 1 so a single node drives rotation and lift. */
+export function runWiggle(value: Animated.Value) {
+  value.stopAnimation();
+  Animated.sequence([
+    Animated.timing(value, { toValue: 1, duration: 80, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+    Animated.timing(value, { toValue: -1, duration: 115, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+    Animated.timing(value, { toValue: .5, duration: 95, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+    Animated.spring(value, { toValue: 0, damping: 7, stiffness: 250, mass: .5, useNativeDriver: true }),
+  ]).start();
+}
+
+function wiggleStyle(value: Animated.Value) {
+  return {
+    transform: [
+      { rotate: value.interpolate({ inputRange: [-1, 1], outputRange: ['-14deg', '14deg'] }) },
+      { scale: value.interpolate({ inputRange: [-1, 0, 1], outputRange: [1.12, 1, 1.12] }) },
+    ],
+  };
+}
+
+type IconName = keyof typeof Ionicons.glyphMap;
+
+/** An icon that wiggles with the nearest SpringPressable / WigglePressable, or on its own if there is none. */
+export function WiggleIcon({ color, name, size, style }: { color: string; name: IconName; size: number; style?: StyleProp<ViewStyle> }) {
+  const shared = useContext(PressPulse);
+  const own = useRef(new Animated.Value(0)).current;
+  return <Animated.View style={[style, wiggleStyle(shared ?? own)]}><Ionicons color={color} name={name} size={size} /></Animated.View>;
+}
+
+type IconButtonProps = {
+  accessibilityLabel: string;
+  color: string;
+  hitSlop?: number;
+  name: IconName;
+  onPress: () => void;
+  size?: number;
+  style?: StyleProp<ViewStyle>;
+};
+
+export function IconButton({ accessibilityLabel, color, hitSlop = 10, name, onPress, size = 20, style }: IconButtonProps) {
+  const pulse = useRef(new Animated.Value(0)).current;
+  return (
+    <Pressable
+      accessibilityLabel={accessibilityLabel}
+      accessibilityRole="button"
+      hitSlop={hitSlop}
+      onPress={onPress}
+      onPressIn={() => runWiggle(pulse)}
+      style={style}
+    >
+      <Animated.View style={wiggleStyle(pulse)}><Ionicons color={color} name={name} size={size} /></Animated.View>
+    </Pressable>
+  );
+}
+
+type WigglePressableProps = Omit<PressableProps, 'children'> & { children: ReactNode };
+
+/** A plain Pressable that lets any WiggleIcon inside it react to the touch. */
+export function WigglePressable({ children, onPressIn, ...props }: WigglePressableProps) {
+  const pulse = useRef(new Animated.Value(0)).current;
+  return (
+    <Pressable
+      {...props}
+      onPressIn={(event) => {
+        runWiggle(pulse);
+        onPressIn?.(event);
+      }}
+    >
+      <PressPulse.Provider value={pulse}>{children}</PressPulse.Provider>
+    </Pressable>
+  );
+}
+
 type SpringPressableProps = Omit<PressableProps, 'children' | 'style'> & {
   children: ReactNode;
   containerStyle?: StyleProp<ViewStyle>;
@@ -71,6 +146,7 @@ type SpringPressableProps = Omit<PressableProps, 'children' | 'style'> & {
 
 export function SpringPressable({ children, containerStyle, onPressIn, onPressOut, scaleTo = .975, style, ...props }: SpringPressableProps) {
   const scale = useRef(new Animated.Value(1)).current;
+  const pulse = useRef(new Animated.Value(0)).current;
 
   const spring = (toValue: number) => {
     Animated.spring(scale, {
@@ -88,6 +164,7 @@ export function SpringPressable({ children, containerStyle, onPressIn, onPressOu
         {...props}
         onPressIn={(event) => {
           spring(scaleTo);
+          runWiggle(pulse);
           onPressIn?.(event);
         }}
         onPressOut={(event) => {
@@ -96,7 +173,7 @@ export function SpringPressable({ children, containerStyle, onPressIn, onPressOu
         }}
         style={style}
       >
-        {children}
+        <PressPulse.Provider value={pulse}>{children}</PressPulse.Provider>
       </Pressable>
     </Animated.View>
   );

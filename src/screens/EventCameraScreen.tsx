@@ -6,7 +6,7 @@ import * as Haptics from 'expo-haptics';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Entrance } from '../components/Motion';
+import { Entrance, IconButton } from '../components/Motion';
 import { uploadEventPhoto } from '../lib/gallery';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -64,16 +64,12 @@ export function EventCameraScreen({ navigation, route }: Props) {
     <View style={styles.screen}>
       <CameraView facing={facing} mode="picture" ref={cameraRef} style={StyleSheet.absoluteFill} />
       {flash ? <View pointerEvents="none" style={styles.flash} /> : null}
-      {saved ? <View pointerEvents="none" style={styles.savedLayer}><Entrance distance={18} duration={300} style={styles.savedPill}><View style={styles.savedCheck}><Ionicons color={colors.ink} name="checkmark" size={18} /></View><View><Text style={styles.savedTitle}>Added to gallery</Text><Text style={styles.savedCaption}>Everyone can see it now</Text></View></Entrance></View> : null}
+      {saved ? <View pointerEvents="none" style={styles.savedLayer}><Entrance distance={18} duration={300} style={styles.savedPill}><View style={styles.savedCheck}><Ionicons color={colors.inverse} name="checkmark" size={18} /></View><View><Text style={styles.savedTitle}>Added to gallery</Text><Text style={styles.savedCaption}>Everyone can see it now</Text></View></Entrance></View> : null}
       <SafeAreaView edges={['top', 'bottom']} style={styles.controls}>
         <View style={styles.topRow}>
-          <Pressable accessibilityLabel="Close camera" onPress={() => navigation.goBack()} style={styles.roundButton}>
-            <Ionicons color={colors.inverse} name="close" size={24} />
-          </Pressable>
+          <IconButton accessibilityLabel="Close camera" color={colors.inverse} name="close" onPress={() => navigation.goBack()} size={24} style={styles.roundButton} />
           <Text style={styles.wordmark}>DRINK CAMERA</Text>
-          <Pressable accessibilityLabel="Switch camera" onPress={() => setFacing((value) => value === 'back' ? 'front' : 'back')} style={styles.roundButton}>
-            <Ionicons color={colors.inverse} name="camera-reverse-outline" size={23} />
-          </Pressable>
+          <IconButton accessibilityLabel="Switch camera" color={colors.inverse} name="camera-reverse-outline" onPress={() => setFacing((value) => value === 'back' ? 'front' : 'back')} size={23} style={styles.roundButton} />
         </View>
         <View style={styles.bottomRow}>
           <Text style={styles.caption}>Photos go straight to the shared gallery.</Text>
@@ -92,7 +88,7 @@ const styles = StyleSheet.create({
   flash: { ...StyleSheet.absoluteFillObject, backgroundColor: '#FFFFFF', zIndex: 2 },
   savedLayer: { ...StyleSheet.absoluteFillObject, zIndex: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000044' },
   savedPill: { minWidth: 238, minHeight: 78, borderRadius: 24, backgroundColor: colors.inverse, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
-  savedCheck: { width: 46, height: 46, borderRadius: 16, backgroundColor: '#B7FF00', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  savedCheck: { width: 46, height: 46, borderRadius: 23, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   savedTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   savedCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 8, marginTop: 3 },
   controls: { flex: 1, justifyContent: 'space-between', backgroundColor: 'transparent' },
