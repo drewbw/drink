@@ -30,11 +30,27 @@ Deno.serve(async (request) => {
   if (requestError || !drinkRequest || drinkRequest.requester_id !== callerData.user.id) {
     return new Response(JSON.stringify({ error: "Drink request not found" }), { status: 404, headers: jsonHeaders });
   }
-  if (!drinkRequest.assigned_bartender_id) return new Response(JSON.stringify({ sent: 0 }), { headers: jsonHeaders });
+  // Orders belong to the whole bar, so an unassigned ticket rings everyone working it. Falling back
+  // to a single recipient keeps any older, already-assigned ticket behaving the way it used to.
+  let recipients: string[] = [];
+  if (drinkRequest.assigned_bartender_id) {
+    recipients = [drinkRequest.assigned_bartender_id];
+  } else {
+    const { data: team } = await admin
+      .from("event_people")
+      .select("user_id")
+      .eq("event_id", drinkRequest.event_id)
+      .in("role", ["bartender", "host"])
+      .not("user_id", "is", null);
+    recipients = (team ?? []).map((member) => member.user_id as string);
+  }
+  // Nobody needs their own order pushed back at them.
+  recipients = [...new Set(recipients)].filter((id) => id && id !== drinkRequest.requester_id);
+  if (!recipients.length) return new Response(JSON.stringify({ sent: 0 }), { headers: jsonHeaders });
 
   const [{ data: requester }, { data: tokens }] = await Promise.all([
     admin.from("profiles").select("display_name").eq("id", drinkRequest.requester_id).single(),
-    admin.from("device_push_tokens").select("expo_push_token").eq("user_id", drinkRequest.assigned_bartender_id),
+    admin.from("device_push_tokens").select("expo_push_token").in("user_id", recipients),
   ]);
   if (!tokens?.length) return new Response(JSON.stringify({ sent: 0 }), { headers: jsonHeaders });
 

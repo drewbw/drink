@@ -1,0 +1,119 @@
+import { useEffect, useRef } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import { Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+
+import { colors, fonts } from '../theme';
+
+export type DrumItem = {
+  key: string;
+  label: string;
+  note: string;
+  /** Null draws the swatch as an outline, which is how "nothing added" reads. */
+  tint: string | null;
+  icon?: keyof typeof Ionicons.glyphMap;
+};
+
+type Props = {
+  index: number;
+  items: DrumItem[];
+  onConfirm: () => void;
+  onIndex: (index: number) => void;
+};
+
+const GAP = 12;
+
+/**
+ * A drum rather than a grid of pills: you spin through the bar's stock, it clicks under your thumb,
+ * and whatever is centred is what you are pouring. Tapping the centred card locks it in.
+ */
+export function OptionDrum({ index, items, onConfirm, onIndex }: Props) {
+  const { width } = useWindowDimensions();
+  const card = Math.round(Math.min(172, Math.max(132, width * .43)));
+  const snap = card + GAP;
+  const side = Math.round((width - card) / 2);
+
+  const scroll = useRef<ScrollView>(null);
+  const offset = useRef(new Animated.Value(index * snap)).current;
+  const settled = useRef(index);
+  const report = useRef(onIndex);
+  report.current = onIndex;
+
+  // The parent can jump the selection (loading a saved combo); follow it without fighting the user.
+  useEffect(() => {
+    if (index === settled.current) return;
+    settled.current = index;
+    scroll.current?.scrollTo({ x: index * snap, animated: true });
+  }, [index, snap]);
+
+  const track = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const next = Math.round(event.nativeEvent.contentOffset.x / snap);
+    if (next === settled.current || next < 0 || next >= items.length) return;
+    settled.current = next;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    report.current(next);
+  };
+
+  const press = (at: number) => {
+    if (at === settled.current) {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      onConfirm();
+      return;
+    }
+    scroll.current?.scrollTo({ x: at * snap, animated: true });
+  };
+
+  return (
+    <Animated.ScrollView
+      contentContainerStyle={[styles.track, { paddingHorizontal: side, gap: GAP }]}
+      contentOffset={{ x: index * snap, y: 0 }}
+      decelerationRate="fast"
+      horizontal
+      onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: offset } } }], { useNativeDriver: true, listener: track })}
+      ref={scroll}
+      scrollEventThrottle={16}
+      showsHorizontalScrollIndicator={false}
+      snapToInterval={snap}
+      style={styles.drum}
+    >
+      {items.map((item, at) => {
+        const range = [(at - 1) * snap, at * snap, (at + 1) * snap];
+        const scale = offset.interpolate({ inputRange: range, outputRange: [.82, 1, .82], extrapolate: 'clamp' });
+        const fade = offset.interpolate({ inputRange: range, outputRange: [.4, 1, .4], extrapolate: 'clamp' });
+        const on = at === index;
+        return (
+          <Animated.View key={item.key} style={{ opacity: fade, transform: [{ scale }] }}>
+            <Pressable
+              accessibilityLabel={item.label}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              onPress={() => press(at)}
+              style={[styles.card, { width: card }, on && styles.cardOn]}
+            >
+              <View style={[styles.swatch, item.tint ? { backgroundColor: item.tint } : styles.swatchEmpty, on && styles.swatchOn]}>
+                {/* Over a poured colour the icon always stays ink; only the bare outline flips. */}
+                {item.icon ? <Ionicons color={item.tint ? colors.ink : on ? colors.inverse : colors.ink} name={item.icon} size={19} /> : null}
+              </View>
+              <Text numberOfLines={2} style={[styles.label, on && styles.labelOn]}>{item.label}</Text>
+              <Text numberOfLines={1} style={[styles.note, on && styles.noteOn]}>{item.note}</Text>
+            </Pressable>
+          </Animated.View>
+        );
+      })}
+    </Animated.ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  drum: { flexGrow: 0 },
+  track: { alignItems: 'center', paddingVertical: 4 },
+  card: { height: 132, borderRadius: 26, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 17, justifyContent: 'center' },
+  cardOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  swatch: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  swatchEmpty: { borderWidth: 1, borderColor: colors.line, borderStyle: 'dashed' },
+  swatchOn: { borderColor: colors.onInkLine },
+  label: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 15, letterSpacing: -.4, marginTop: 15 },
+  labelOn: { color: colors.inverse },
+  note: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 4 },
+  noteOn: { color: colors.onInk },
+});

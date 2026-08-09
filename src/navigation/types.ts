@@ -13,6 +13,7 @@ export type RootStackParamList = {
   JoinRole: { token?: string; code?: string; role?: EventRole; autoJoin?: boolean };
   EventDetails: { eventId: string; showInviteRole?: EventRole; openTab?: 'overview' | 'orders' | 'gallery' | 'top'; galleryRefreshKey?: number };
   DrinkRequest: { eventId: string; eventTitle: string };
+  BarStock: { eventId: string; eventTitle: string };
   EventWrapped: { eventId: string };
   EventGallery: { eventId: string; eventTitle: string; canUpload: boolean };
   EventCamera: { eventId: string };

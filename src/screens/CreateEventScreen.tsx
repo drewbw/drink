@@ -31,10 +31,15 @@ type Props = NativeStackScreenProps<RootStackParamList, 'CreateEvent'>;
 type Schedule = 'now' | 'tonight' | 'tomorrow' | 'weekend';
 
 const ROLES: EventRole[] = ['host', 'bartender', 'guest'];
-const SCHEDULES: Array<{ value: Schedule; label: string; caption: string; icon: keyof typeof Ionicons.glyphMap }> = [
-  { value: 'tonight', label: 'Tonight', caption: '7:00 PM', icon: 'moon-outline' },
-  { value: 'tomorrow', label: 'Tomorrow', caption: '6:00 PM', icon: 'sunny-outline' },
-  { value: 'weekend', label: 'Weekend', caption: 'Saturday', icon: 'calendar-outline' },
+/** Three ways to answer "when": right now, later tonight, or pick a day. */
+const SCHEDULES: Array<{ value: Schedule | 'later'; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
+  { value: 'now', label: 'Now', icon: 'flash-outline' },
+  { value: 'tonight', label: 'Tonight', icon: 'moon-outline' },
+  { value: 'later', label: 'Schedule', icon: 'calendar-outline' },
+];
+const LATER: Array<{ value: Schedule; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
+  { value: 'tomorrow', label: 'Tomorrow', icon: 'sunny-outline' },
+  { value: 'weekend', label: 'Weekend', icon: 'calendar-outline' },
 ];
 const ROLE_OPTIONS: Array<{ value: EventRole; caption: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { value: 'host', caption: 'Run the room', icon: 'sparkles-outline' },
@@ -180,7 +185,7 @@ export function CreateEventScreen({ navigation }: Props) {
         </View></Entrance>
 
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <Entrance delay={60}><Text style={styles.eyebrow}>THE OCCASION</Text><Text accessibilityRole="header" style={styles.title}>Make it yours.</Text><Text style={styles.optional}>Everything below is optional. DRINK will choose clean defaults.</Text></Entrance>
+          <Entrance delay={60}><Text style={styles.eyebrow}>THE OCCASION</Text><Text accessibilityRole="header" style={styles.title}>Make it yours.</Text></Entrance>
 
           <Entrance delay={105}><Text style={styles.label}>EVENT NAME</Text><TextInput maxLength={80} onChangeText={setTitle} placeholder="Untitled event" placeholderTextColor={colors.faint} style={styles.titleInput} value={title} /></Entrance>
 
@@ -197,21 +202,34 @@ export function CreateEventScreen({ navigation }: Props) {
           </View></Entrance>
 
           <Entrance delay={190}>
-            <View style={styles.selectionHead}><Text style={styles.label}>WHEN</Text><Text style={styles.selectionHint}>{schedule === 'now' ? 'Starts the moment you create it' : 'Scheduled'}</Text></View>
-            {schedule === 'now' && !scheduling ? <SpringPressable onPress={() => { void Haptics.selectionAsync(); setScheduling(true); }} style={styles.scheduleToggle}>
-              <View style={styles.nowMark}><WiggleIcon color={colors.inverse} name="flash" size={17} /></View>
-              <View style={styles.scheduleCopy}><Text style={styles.scheduleTitle}>Starting now</Text><Text style={styles.scheduleCaption}>Doors open as soon as you hit create</Text></View>
-              <Text style={styles.scheduleLink}>Schedule</Text>
-            </SpringPressable> : <>
-              <View style={styles.choiceGrid}>{SCHEDULES.map((option) => <ChoiceCard caption={option.caption} icon={option.icon} key={option.value} label={option.label} onPress={() => setSchedule(option.value)} selected={schedule === option.value} />)}</View>
-              <WigglePressable onPress={() => { void Haptics.selectionAsync(); setSchedule('now'); setScheduling(false); }} style={styles.scheduleBack}><WiggleIcon color={colors.muted} name="flash-outline" size={14} /><Text style={styles.scheduleBackText}>Start it now instead</Text></WigglePressable>
-            </>}
+            <Text style={styles.label}>WHEN</Text>
+            <View style={styles.choiceGrid}>{SCHEDULES.map((option) => {
+              const on = option.value === 'later' ? scheduling : !scheduling && schedule === option.value;
+              return <ChoiceCard
+                icon={option.icon}
+                key={option.value}
+                label={option.label}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setScheduling(option.value === 'later');
+                  setSchedule(option.value === 'later' ? 'tomorrow' : (option.value as Schedule));
+                }}
+                selected={on}
+              />;
+            })}</View>
+            {scheduling ? <View style={styles.laterGrid}>{LATER.map((option) => <ChoiceCard
+              icon={option.icon}
+              key={option.value}
+              label={option.label}
+              onPress={() => { void Haptics.selectionAsync(); setSchedule(option.value); }}
+              selected={schedule === option.value}
+            />)}</View> : null}
           </Entrance>
 
-          <Entrance delay={235}><View style={styles.selectionHead}><Text style={styles.label}>YOUR ROLE</Text><Text style={styles.selectionHint}>How you show up</Text></View><View style={styles.choiceGrid}>{ROLE_OPTIONS.map((role) => <ChoiceCard caption={role.caption} icon={role.icon} key={role.value} label={ROLE_LABELS[role.value].singular} onPress={() => setOwnRole(role.value)} selected={ownRole === role.value} />)}</View></Entrance>
+          <Entrance delay={235}><Text style={styles.label}>YOUR ROLE</Text><View style={styles.choiceGrid}>{ROLE_OPTIONS.map((role) => <ChoiceCard icon={role.icon} key={role.value} label={ROLE_LABELS[role.value].singular} onPress={() => setOwnRole(role.value)} selected={ownRole === role.value} />)}</View></Entrance>
 
           <View style={styles.peopleHeading}>
-            <View><Text style={styles.label}>YOUR PEOPLE</Text><Text style={styles.peopleHint}>Choose friends now, or add everyone later.</Text></View>
+            <Text style={styles.label}>YOUR PEOPLE</Text>
             <Text style={styles.peopleCount}>{people.length}</Text>
           </View>
 
@@ -253,11 +271,10 @@ function InstantInviteSheet({ invite, onClose }: { invite: { eventId: string; ev
   </View></View></Modal>;
 }
 
-function ChoiceCard({ caption, icon, label, onPress, selected }: { caption: string; icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; selected: boolean }) {
+function ChoiceCard({ icon, label, onPress, selected }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; selected: boolean }) {
   return <SpringPressable accessibilityRole="radio" accessibilityState={{ selected }} containerStyle={styles.choiceContainer} onPress={() => { void Haptics.selectionAsync(); onPress(); }} scaleTo={.95} style={[styles.choiceCard, selected && styles.choiceCardSelected]}>
     <View style={[styles.choiceIcon, selected && styles.choiceIconSelected]}><WiggleIcon color={selected ? colors.ink : colors.inverse} name={icon} size={17} /></View>
     <Text numberOfLines={1} style={[styles.choiceTitle, selected && styles.choiceTitleSelected]}>{label}</Text>
-    <Text numberOfLines={1} style={[styles.choiceCaption, selected && styles.choiceCaptionSelected]}>{caption}</Text>
     {selected ? <Entrance distance={5} duration={220} style={styles.choiceCheck}><WiggleIcon color={colors.ink} name="checkmark" size={11} /></Entrance> : null}
   </SpringPressable>;
 }
@@ -266,8 +283,8 @@ function RolePeople({ onAdd, onRemove, people, role }: { onAdd: () => void; onRe
   return (
     <View style={styles.roleBlock}>
       <View style={styles.roleHeader}>
-        <View><Text style={styles.roleTitle}>{ROLE_LABELS[role].plural}</Text><Text style={styles.roleCaption}>{role === 'bartender' ? 'Friends receive an approval request.' : 'Selected friends can open the event anytime.'}</Text></View>
-        <WigglePressable accessibilityLabel={`Add ${ROLE_LABELS[role].plural.toLowerCase()}`} onPress={onAdd} style={styles.plusButton}><WiggleIcon color={colors.inverse} name="add" size={20} /><WiggleIcon color="#A9AAA5" name="qr-code-outline" size={9} style={styles.plusQr} /></WigglePressable>
+        <Text style={styles.roleTitle}>{ROLE_LABELS[role].plural}</Text>
+        <WigglePressable accessibilityLabel={`Add ${ROLE_LABELS[role].plural.toLowerCase()}`} onPress={onAdd} style={styles.plusButton}><WiggleIcon color={colors.inverse} name="add" size={20} /></WigglePressable>
       </View>
       {people.length ? <View style={styles.selectedList}>{people.map((person) => <WigglePressable key={person.id} onPress={() => onRemove(person.id)} style={styles.personChip}><Text style={styles.personChipText}>{person.name}</Text><WiggleIcon color={colors.muted} name="close" size={14} /></WigglePressable>)}</View> : null}
     </View>
@@ -326,7 +343,7 @@ const styles = StyleSheet.create({
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 2.2 },
   content: { paddingHorizontal: 24, paddingBottom: 40 },
   eyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.5, marginTop: 20 },
-  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 40, letterSpacing: -1.8, marginTop: 12 },
+  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 40, lineHeight: 49, letterSpacing: -1.8, marginTop: 12 },
   optional: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 8, marginBottom: 12 },
   label: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4, marginBottom: 10, marginTop: 22 },
   titleInput: { minHeight: 58, borderBottomWidth: 1, borderBottomColor: colors.ink, color: colors.ink, fontFamily: fonts.medium, fontSize: 18, paddingVertical: 12 },
@@ -334,6 +351,7 @@ const styles = StyleSheet.create({
   typeContainer: { width: '31.5%' },
   typeButton: { minHeight: 70, borderRadius: 18, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 7 },
   typeButtonSelected: { backgroundColor: colors.ink }, typeText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10 }, typeTextSelected: { color: colors.inverse },
+  laterGrid: { flexDirection: 'row', gap: 9, marginTop: 9 },
   selectionHead: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   selectionHint: { color: colors.faint, fontFamily: fonts.regular, fontSize: 8, marginBottom: 10 },
   choiceGrid: { flexDirection: 'row', gap: 8 },
@@ -361,9 +379,9 @@ const styles = StyleSheet.create({
   personChip: { backgroundColor: colors.canvas, paddingHorizontal: 11, height: 34, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }, personChipText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 10 },
   createButton: { height: 62, borderRadius: 21, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 26 }, createText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 }, pressed: { opacity: 0.62 },
   qrSheet: { minHeight: 590, backgroundColor: colors.canvas, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 22 }, qrEventTitle: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10, textAlign: 'center', marginTop: 24 }, qrCode: { alignSelf: 'center', borderRadius: 22, overflow: 'hidden', marginTop: 14 }, qrHint: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, lineHeight: 15, textAlign: 'center', marginTop: 13, paddingHorizontal: 12 }, qrActions: { flexDirection: 'row', gap: 9, marginTop: 20 }, qrActionWrap: { flex: 1 }, copyQr: { height: 54, borderRadius: 18, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, copyQrText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 }, shareQr: { height: 54, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, shareQrText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 }, openEvent: { height: 45, alignItems: 'center', justifyContent: 'center' }, openEventText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10 },
-  actionBackdrop: { flex: 1, padding: 24, justifyContent: 'center', backgroundColor: '#00000066' }, actionSheet: { borderRadius: 28, padding: 22, backgroundColor: colors.canvas }, actionKicker: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 }, actionTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, letterSpacing: -1.2, marginTop: 6, marginBottom: 15 }, actionRow: { minHeight: 70, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', marginTop: 8 }, actionIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, actionCopy: { flex: 1, marginLeft: 12 }, actionRowTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, actionRowCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 3 },
+  actionBackdrop: { flex: 1, padding: 24, justifyContent: 'center', backgroundColor: '#00000066' }, actionSheet: { borderRadius: 28, padding: 22, backgroundColor: colors.canvas }, actionKicker: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 }, actionTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 35, letterSpacing: -1.2, marginTop: 6, marginBottom: 15 }, actionRow: { minHeight: 70, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', marginTop: 8 }, actionIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, actionCopy: { flex: 1, marginLeft: 12 }, actionRowTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, actionRowCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 3 },
   modalBackdrop: { flex: 1, backgroundColor: '#00000066', justifyContent: 'flex-end' }, pickerSheet: { maxHeight: '78%', minHeight: 420, backgroundColor: colors.canvas, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 22 },
-  pickerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, pickerEyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.3 }, pickerTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, letterSpacing: -1.2, marginTop: 4 }, pickerClose: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  pickerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, pickerEyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.3 }, pickerTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 37, letterSpacing: -1.2, marginTop: 4 }, pickerClose: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   loader: { marginTop: 80 }, friendList: { paddingTop: 18, paddingBottom: 16 }, friendRow: { minHeight: 66, borderBottomWidth: 1, borderBottomColor: colors.line, flexDirection: 'row', alignItems: 'center' }, friendAvatar: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }, friendImage: { width: '100%', height: '100%' }, friendInitial: { color: colors.inverse, fontFamily: fonts.semibold }, friendCopy: { flex: 1, marginLeft: 12 }, friendName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, friendHandle: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, marginTop: 2 },
   selectCircle: { width: 26, height: 26, borderRadius: 13, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }, selectCircleSelected: { backgroundColor: colors.ink, borderColor: colors.ink }, emptyFriends: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, marginTop: 40, textAlign: 'center' },
   doneButton: { height: 54, borderRadius: 18, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginTop: 'auto' }, doneText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },

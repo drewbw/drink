@@ -25,6 +25,25 @@ export function isValidHandle(value: string) {
   return /^[a-z0-9_]{3,20}$/.test(value);
 }
 
+/**
+ * A guest scanning the door QR gets an account from a name and nothing else. The session is real,
+ * so every policy and RPC in the app keeps working; they can attach an email later if they want.
+ */
+export async function signInAsGuest(displayName: string) {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const name = displayName.trim().slice(0, 50);
+  if (!name) throw new Error('A name is required.');
+  const { data, error } = await supabase.auth.signInAnonymously({ options: { data: { display_name: name } } });
+  if (error) throw error;
+  return data;
+}
+
+export async function isGuestAccount() {
+  if (!supabase) return false;
+  const { data } = await supabase.auth.getUser();
+  return data.user?.is_anonymous === true;
+}
+
 export async function getMyProfile() {
   if (!supabase) return { profile: null, error: null };
   const { data: userData, error: userError } = await supabase.auth.getUser();

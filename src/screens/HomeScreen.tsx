@@ -86,7 +86,7 @@ export function HomeScreen({ navigation }: Props) {
 
     <Entrance delay={30}><View style={styles.header}><Text style={styles.wordmark}>DRINK</Text><SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={.9} style={styles.avatar}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatarImage} /> : <Text style={styles.avatarText}>{firstName.charAt(0).toUpperCase()}</Text>}</SpringPressable></View></Entrance>
 
-    <View style={styles.welcome}><Entrance delay={80}><Text style={styles.date}>{today.toUpperCase()}</Text></Entrance><Entrance delay={135} distance={24}><Text accessibilityRole="header" adjustsFontSizeToFit minimumFontScale={.72} numberOfLines={2} style={styles.title}>{salutation},{`\n`}{firstName}.</Text></Entrance><Entrance delay={205}><Text style={styles.phrase}>{phrase}</Text></Entrance></View>
+    <View style={styles.welcome}><Entrance delay={80}><Text style={styles.date}>{today.toUpperCase()}</Text></Entrance><Entrance delay={135} distance={24}><Text accessibilityRole="header" adjustsFontSizeToFit minimumFontScale={.72} numberOfLines={2} style={styles.title}>{salutation},{`\n`}{firstName}.</Text></Entrance><Entrance delay={205}></Entrance></View>
 
     {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
       <LiveEventCard event={activeEvent} onPress={() => navigation.navigate('EventDetails', { eventId: activeEvent.id })} />
@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
   liveHead: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   livePip: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.inverse },
   liveKicker: { color: colors.onInk, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.5 },
-  liveTitle: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 26, letterSpacing: -1.1, marginTop: 11 },
+  liveTitle: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 26, lineHeight: 32, letterSpacing: -1.1, marginTop: 11 },
   liveMeta: { color: colors.onInk, fontFamily: fonts.regular, fontSize: 10, marginTop: 5 },
   liveAction: { height: 50, borderRadius: 16, backgroundColor: colors.inverse, paddingHorizontal: 16, marginTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   liveActionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },

@@ -28,6 +28,8 @@ import { EventWrappedScreen } from './src/screens/EventWrappedScreen';
 import { EventGalleryScreen } from './src/screens/EventGalleryScreen';
 import { EventCameraScreen } from './src/screens/EventCameraScreen';
 import { DrinkRequestScreen } from './src/screens/DrinkRequestScreen';
+import { BarStockScreen } from './src/screens/BarStockScreen';
+import { GuestWelcome } from './src/components/GuestWelcome';
 import { extractInviteRole, extractInviteToken } from './src/lib/invites';
 import type { EventRole } from './src/lib/events';
 import { isSupabaseConfigured, supabase } from './src/lib/supabase';
@@ -64,6 +66,7 @@ export default function App() {
   const [isReady, setIsReady] = useState(!isSupabaseConfigured);
   const [navigationReady, setNavigationReady] = useState(false);
   const [pendingInvite, setPendingInvite] = useState<{ token: string; role: EventRole | null } | null>(null);
+  const [wantsSignIn, setWantsSignIn] = useState(false);
 
   useEffect(() => {
     if (!supabase) return;
@@ -85,7 +88,9 @@ export default function App() {
     const captureInvite = (url: string | null) => {
       if (!url) return;
       const token = extractInviteToken(url);
-      if (token) setPendingInvite({ token, role: extractInviteRole(url) });
+      if (!token) return;
+      setWantsSignIn(false);
+      setPendingInvite({ token, role: extractInviteRole(url) });
     };
 
     void Linking.getInitialURL().then(captureInvite);
@@ -93,9 +98,14 @@ export default function App() {
     return () => subscription.remove();
   }, []);
 
+  // A guest invite opens the name-only door instead. Host and bartender invites still need a
+  // real account, because those roles come back to the app and rely on push.
+  const guestArriving = Boolean(pendingInvite && pendingInvite.role === 'guest' && !session && !wantsSignIn);
+
   useEffect(() => {
     if (!navigationReady || !pendingInvite) return;
     if (!session) {
+      if (guestArriving) return;
       if (navigationRef.getCurrentRoute()?.name !== 'SignIn') navigationRef.navigate('SignIn');
       return;
     }
@@ -103,7 +113,7 @@ export default function App() {
     const { token, role } = pendingInvite;
     setPendingInvite(null);
     navigationRef.navigate('JoinRole', { token, role: role ?? undefined, autoJoin: Boolean(role) });
-  }, [navigationReady, pendingInvite, session]);
+  }, [guestArriving, navigationReady, pendingInvite, session]);
 
   useEffect(() => {
     if (session) void registerPushNotifications();
@@ -144,6 +154,7 @@ export default function App() {
               <Stack.Screen name="JoinRole" component={JoinRoleScreen} />
               <Stack.Screen name="EventDetails" component={EventDetailsScreen} />
               <Stack.Screen name="DrinkRequest" component={DrinkRequestScreen} />
+              <Stack.Screen name="BarStock" component={BarStockScreen} />
               <Stack.Screen name="EventWrapped" component={EventWrappedScreen} options={{ animation: 'fade' }} />
               <Stack.Screen name="EventGallery" component={EventGalleryScreen} />
               <Stack.Screen name="EventCamera" component={EventCameraScreen} options={{ animation: 'fade' }} />
@@ -157,6 +168,8 @@ export default function App() {
           )}
         </Stack.Navigator>
       </NavigationContainer>
+      {/* The invite is kept, so signing in instead still drops them straight into the event. */}
+      {guestArriving ? <GuestWelcome onSignIn={() => setWantsSignIn(true)} /> : null}
     </SafeAreaProvider>
   );
 }

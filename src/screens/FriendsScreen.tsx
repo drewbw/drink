@@ -126,7 +126,6 @@ export function FriendsScreen({ navigation }: Props) {
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <Text accessibilityRole="header" style={styles.title}>Your people.</Text>
-        <Text style={styles.intro}>{addMode ? 'Search every DRINK profile by name or @handle.' : 'Your friends, invitations, and event people in one place.'}</Text>
 
         {addMode ? <View style={styles.searchBox}>
           <Ionicons color={colors.muted} name="search" size={19} />
@@ -233,7 +232,7 @@ const styles = StyleSheet.create({
   headerAdd: { borderRadius: 14, backgroundColor: colors.ink },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 2.2 },
   content: { paddingHorizontal: 24, paddingTop: 25, paddingBottom: 40 },
-  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 39, letterSpacing: -1.8 },
+  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 39, lineHeight: 48, letterSpacing: -1.8 },
   intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, maxWidth: 310, marginTop: 10 },
   searchBox: { height: 58, borderRadius: 19, backgroundColor: colors.surface, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 27 },
   searchInput: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 13 },

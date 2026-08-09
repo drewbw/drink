@@ -102,7 +102,7 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1, paddingHorizontal: 18, paddingTop: 22, paddingBottom: 112 },
   eventTitle: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase', marginHorizontal: 6 },
   titleRow: { marginHorizontal: 6, marginTop: 10, marginBottom: 25, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
-  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 35, letterSpacing: -1.5 },
+  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 35, lineHeight: 43, letterSpacing: -1.5 },
   count: { color: colors.faint, fontFamily: fonts.medium, fontSize: 12 },
   loader: { marginTop: 70 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },

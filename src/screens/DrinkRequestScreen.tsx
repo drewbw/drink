@@ -7,56 +7,225 @@ import {
   Alert,
   Animated,
   Easing,
+  Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { CustomDrinkStudio, type CustomDrinkSpec } from '../components/CustomDrinkStudio';
-import { Entrance, IconButton, SpringPressable, WiggleIcon } from '../components/Motion';
+import { DrinkGlass } from '../components/DrinkGlass';
+import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
+import { OptionDrum, type DrumItem } from '../components/OptionDrum';
+import {
+  buildBarMenu,
+  DEFAULT_TINT,
+  getEventBar,
+  ICE,
+  isFizzy,
+  isReorderable,
+  nameBuiltDrink,
+  tintFor,
+  type BarItem,
+  type MenuDrink,
+} from '../lib/bar';
 import {
   createDrinkRequest,
-  getDrinkPresets,
-  saveDrinkPreset,
-  type DrinkPreset,
+  forgetSavedDrink,
+  getMyRecentDrinks,
+  getSavedDrinks,
+  saveDrink,
+  type DrinkStrength,
+  type SavedDrink,
 } from '../lib/drinks';
+import { errorText } from '../lib/errors';
+import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DrinkRequest'>;
-type OrderableDrink = Pick<DrinkPreset, 'id' | 'name' | 'alcohol' | 'mixer' | 'strength'> & { notes?: string | null };
-const POPULAR_NAMES = ['Margarita', 'Espresso martini', 'Vodka soda', 'Gin & tonic', 'Mojito'];
+type Mode = 'beverage' | 'cocktails';
+type Step = 'base' | 'with' | 'pour';
+type Combo = { id: string | null; name: string; alcohol: string | null; mixer: string | null; strength: DrinkStrength };
+
+const NO_ALCOHOL = 'no-alcohol';
+const STRAIGHT = 'straight-up';
+/** How much of the glass each pour takes, before the mixer tops it up. */
+const POUR_FILL: Record<DrinkStrength, number> = { none: 0, light: .15, standard: .23, strong: .33 };
+const FULL = .8;
+const POURS: Array<{ value: DrinkStrength; label: string; note: string; icon: DrumItem['icon'] }> = [
+  { value: 'light', label: 'Light', note: 'Half a shot', icon: 'partly-sunny-outline' },
+  { value: 'standard', label: 'Standard', note: 'One shot', icon: 'speedometer-outline' },
+  { value: 'strong', label: 'Strong', note: 'Double pour', icon: 'flame-outline' },
+];
+const STEP_COPY: Record<Step, { label: string; prompt: string }> = {
+  base: { label: 'Base', prompt: 'What is it built on?' },
+  with: { label: 'With', prompt: 'What goes in with it?' },
+  pour: { label: 'Pour', prompt: 'How heavy a hand?' },
+};
 
 export function DrinkRequestScreen({ navigation, route }: Props) {
-  const [presets, setPresets] = useState<DrinkPreset[]>([]);
-  const [selected, setSelected] = useState<DrinkPreset | null>(null);
-  const [studioOpen, setStudioOpen] = useState(false);
+  const [stock, setStock] = useState<BarItem[]>([]);
+  const [saved, setSaved] = useState<SavedDrink[]>([]);
+  const [usuals, setUsuals] = useState<Combo[]>([]);
+  const [mode, setMode] = useState<Mode>('beverage');
+  const [step, setStep] = useState<Step>('base');
+  const [baseAt, setBaseAt] = useState(0);
+  const [mixAt, setMixAt] = useState(0);
+  const [pourAt, setPourAt] = useState(1);
+  const [cocktailKey, setCocktailKey] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [stageHeight, setStageHeight] = useState(0);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [keeping, setKeeping] = useState(false);
+  const [kept, setKept] = useState(false);
   const [success, setSuccess] = useState<{ bartender: string; drink: string } | null>(null);
   const leaving = useRef(false);
-  const handoff = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anim = useRef(createSuccessAnimation()).current;
 
   const load = useCallback(async () => {
     try {
-      setPresets(await getDrinkPresets());
+      const [bar, mine, recent] = await Promise.all([
+        getEventBar(route.params.eventId),
+        getSavedDrinks().catch(() => [] as SavedDrink[]),
+        getMyRecentDrinks().catch(() => []),
+      ]);
+      setStock(bar);
+      setSaved(mine);
+      setUsuals(recent.map((row) => ({ id: null, name: row.drink_name, alcohol: row.alcohol, mixer: row.mixer, strength: row.strength })));
     } catch {
-      Alert.alert('Presets unavailable', 'Check your connection and try again.');
+      Alert.alert('Menu unavailable', 'Check your connection and try again.');
     } finally {
       setLoading(false);
     }
-  }, []);
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
-  useEffect(() => () => { if (handoff.current) clearTimeout(handoff.current); }, []);
+  }, [route.params.eventId]);
 
-  const mine = useMemo(() => presets.filter((preset) => preset.owner_id), [presets]);
-  const global = useMemo(() => presets.filter((preset) => !preset.owner_id), [presets]);
-  const popular = useMemo(() => POPULAR_NAMES.flatMap((name) => global.filter((preset) => preset.name === name)), [global]);
-  const remaining = useMemo(() => global.filter((preset) => !POPULAR_NAMES.includes(preset.name)), [global]);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  // A bottle running dry mid-party must take the line off this screen without a refresh.
+  useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+    const channel = client
+      .channel(`bar-menu-${route.params.eventId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${route.params.eventId}` },
+        () => void getEventBar(route.params.eventId).then(setStock).catch(() => undefined))
+      .subscribe();
+    return () => { void client.removeChannel(channel); };
+  }, [route.params.eventId]);
+
+  const menu = useMemo(() => buildBarMenu(stock), [stock]);
+  const hasPours = menu.pours.length > 0;
+
+  // The base wheel always exists, even on a bar with nothing poured yet — an absent step reads as a
+  // broken app, where a single honest card plus the line below it reads as an unstocked bar.
+  const baseItems = useMemo<DrumItem[]>(() => [
+    ...menu.pours.map((item) => ({ key: item.item_key, label: item.name, note: 'On the shelf', tint: tintFor(item.item_key) })),
+    { key: NO_ALCOHOL, label: 'No alcohol', note: 'Soft all the way', tint: null, icon: 'leaf-outline' as const },
+  ], [menu.pours]);
+  const withItems = useMemo<DrumItem[]>(() => [
+    ...menu.waters.map((item) => ({ key: item.item_key, label: item.name, note: item.item_key === ICE ? 'On the rocks' : 'Water', tint: tintFor(item.item_key) })),
+    ...menu.mixers.map((item) => ({ key: item.item_key, label: item.name, note: 'Mixer', tint: tintFor(item.item_key) })),
+    { key: STRAIGHT, label: 'Straight up', note: 'Nothing added', tint: null, icon: 'remove-outline' as const },
+  ], [menu.mixers, menu.waters]);
+
+  const basePick = baseItems[Math.min(baseAt, baseItems.length - 1)] ?? baseItems[0];
+  const alcoholic = hasPours && basePick?.key !== NO_ALCOHOL;
+  const mixPick = withItems[Math.min(mixAt, withItems.length - 1)] ?? withItems[0];
+  const strength = POURS[Math.min(pourAt, POURS.length - 1)]?.value ?? 'standard';
+
+  const pourItems = useMemo<DrumItem[]>(
+    () => POURS.map((item) => ({ key: item.value, label: item.label, note: item.note, tint: basePick?.tint ?? null, icon: item.icon })),
+    [basePick?.tint],
+  );
+
+  // Only the pour step is conditional: there is nothing to measure in a drink with no spirit in it.
+  const flow = useMemo<Step[]>(
+    () => ['base', 'with', ...(alcoholic ? (['pour'] as Step[]) : [])],
+    [alcoholic],
+  );
+  const at = Math.max(0, flow.indexOf(step));
+  const current = flow[Math.min(at, flow.length - 1)] ?? 'with';
+
+  const cocktail = cocktailKey ? menu.cocktails.find((item) => item.key === cocktailKey) ?? null : null;
+  const straight = mixPick?.key === STRAIGHT;
+  const built = useMemo<MenuDrink | null>(() => {
+    if (!basePick) return null;
+    const spirit = alcoholic ? basePick.label : null;
+    const mixer = straight ? null : mixPick?.label ?? null;
+    if (!spirit && !mixer) return null;
+    return {
+      key: 'built',
+      name: nameBuiltDrink(spirit, mixer, straight ? undefined : mixPick?.key),
+      alcohol: spirit,
+      mixer,
+      strength: spirit ? strength : 'none',
+      detail: null,
+      tint: (alcoholic ? basePick.tint : mixPick?.tint) ?? DEFAULT_TINT,
+    };
+  }, [alcoholic, basePick, mixPick, straight, strength]);
+
+  const order = mode === 'cocktails' ? cocktail : built;
+
+  // What actually sits in the glass. A neat pour gets a deeper measure so it does not look forgotten.
+  const glass = useMemo(() => {
+    if (mode === 'cocktails') {
+      return cocktail
+        ? { baseTint: cocktail.tint, mixTint: null, baseFill: FULL, mixFill: 0, fizzy: false }
+        : { baseTint: null, mixTint: null, baseFill: 0, mixFill: 0, fizzy: false };
+    }
+    const pour = alcoholic ? POUR_FILL[strength] : 0;
+    const deep = straight ? Math.min(.52, pour * 1.9) : pour;
+    return {
+      baseTint: alcoholic ? basePick?.tint ?? null : null,
+      mixTint: straight ? null : mixPick?.tint ?? null,
+      baseFill: deep,
+      mixFill: straight ? 0 : Math.max(0, FULL - deep),
+      fizzy: (!straight && isFizzy(mixPick?.key ?? null)) || (alcoholic && isFizzy(basePick?.key ?? null)),
+    };
+  }, [alcoholic, basePick, cocktail, mixPick, mode, straight, strength]);
+
+  const combos = useMemo(() => {
+    const names = new Set(saved.map((item) => item.name.toLowerCase()));
+    const all: Combo[] = [
+      ...saved.map((item) => ({ id: item.id, name: item.name, alcohol: item.alcohol, mixer: item.mixer, strength: item.strength })),
+      ...usuals.filter((item) => !names.has(item.name.toLowerCase())),
+    ];
+    return all.filter((item) => isReorderable({ drink_name: item.name, alcohol: item.alcohol, mixer: item.mixer }, menu)).slice(0, 6);
+  }, [menu, saved, usuals]);
+
+  /** Drops a saved combo back into the builder so the glass fills with it, not just the ticket. */
+  const loadCombo = (combo: Combo) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const asCocktail = menu.cocktails.find((item) => item.name.toLowerCase() === combo.name.toLowerCase());
+    if (asCocktail) {
+      setMode('cocktails');
+      setCocktailKey(asCocktail.key);
+      return;
+    }
+    const baseIndex = combo.alcohol
+      ? baseItems.findIndex((item) => item.label.toLowerCase() === combo.alcohol?.toLowerCase())
+      : baseItems.findIndex((item) => item.key === NO_ALCOHOL);
+    const mixIndex = combo.mixer
+      ? withItems.findIndex((item) => item.label.toLowerCase() === combo.mixer?.toLowerCase())
+      : withItems.findIndex((item) => item.key === STRAIGHT);
+    if (baseIndex < 0 || mixIndex < 0) return;
+    setMode('beverage');
+    setBaseAt(baseIndex);
+    setMixAt(mixIndex);
+    if (combo.strength !== 'none') setPourAt(Math.max(0, POURS.findIndex((item) => item.value === combo.strength)));
+    setStep(combo.alcohol ? 'pour' : 'with');
+  };
+
+  const advance = () => {
+    const next = flow[at + 1];
+    if (next) setStep(next);
+  };
 
   const leave = useCallback(() => {
     if (leaving.current) return;
@@ -116,54 +285,64 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     };
   }, [anim, leave, success]);
 
-  const sendRequest = async (drink: OrderableDrink) => {
+  const send = async () => {
+    if (!order) return;
     setSending(true);
     try {
-      const result = await createDrinkRequest(route.params.eventId, { ...drink, notes: drink.notes ?? undefined });
-      return { bartender: result.assigned_bartender_name, drink: drink.name };
+      const result = await createDrinkRequest(route.params.eventId, {
+        name: order.name,
+        alcohol: order.alcohol,
+        mixer: order.mixer,
+        strength: order.strength,
+        notes: note.trim() || null,
+      });
+      setSuccess({ bartender: result.assigned_bartender_name, drink: order.name });
     } catch (error) {
-      const message = error instanceof Error && error.message.includes('bartender')
-        ? 'No bartender is available yet.'
-        : 'Check your connection and try again.';
-      Alert.alert('Could not request drink', message);
-      return null;
+      Alert.alert('Could not request drink', errorText(error));
     } finally {
       setSending(false);
     }
   };
 
-  const requestPreset = async (preset: DrinkPreset) => {
-    const result = await sendRequest(preset);
-    if (result) setSuccess(result);
-  };
-
-  const requestCustom = async (spec: CustomDrinkSpec) => {
-    const result = await sendRequest({ id: '', ...spec });
-    if (!result) return;
-    setStudioOpen(false);
-    handoff.current = setTimeout(() => setSuccess(result), 340);
-  };
-
-  const saveCustom = async (spec: CustomDrinkSpec) => {
-    setSaving(true);
+  const keep = async () => {
+    if (!order) return;
+    setKeeping(true);
     try {
-      await saveDrinkPreset({ name: spec.name, alcohol: spec.alcohol, mixer: spec.mixer, strength: spec.strength });
+      await saveDrink({ name: order.name, alcohol: order.alcohol, mixer: order.mixer, strength: order.strength });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert('Preset saved', 'It will be waiting at the top next time.');
-      await load();
+      setKept(true);
+      setSaved(await getSavedDrinks());
+      setTimeout(() => setKept(false), 2200);
     } catch {
-      Alert.alert('Could not save preset', 'Check your connection and try again.');
+      Alert.alert('Could not save it', 'Check your connection and try again.');
     } finally {
-      setSaving(false);
+      setKeeping(false);
     }
+  };
+
+  const forget = (combo: Combo) => {
+    if (!combo.id) return;
+    Alert.alert(`Forget ${combo.name}?`, 'It stops showing up as a shortcut.', [
+      { text: 'Keep it', style: 'cancel' },
+      { text: 'Forget', style: 'destructive', onPress: () => {
+        setSaved((current) => current.filter((item) => item.id !== combo.id));
+        void forgetSavedDrink(combo.id!).catch(() => void load());
+      } },
+    ]);
   };
 
   if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
 
+  const barIsEmpty = !menu.cocktails.length && !menu.pours.length && !menu.mixers.length && !menu.waters.length;
+  const glassHeight = Math.round(Math.max(104, Math.min(226, stageHeight - 92)));
+  const spec = order ? [order.alcohol, order.mixer, order.strength === 'none' ? null : `${order.strength} pour`].filter(Boolean).join('  ·  ') : null;
+  const more = mode === 'beverage' && at < flow.length - 1;
+  const drum = current === 'base' ? { items: baseItems, index: Math.min(baseAt, baseItems.length - 1), set: setBaseAt }
+    : current === 'with' ? { items: withItems, index: Math.min(mixAt, withItems.length - 1), set: setMixAt }
+    : { items: pourItems, index: Math.min(pourAt, POURS.length - 1), set: setPourAt };
+
   return (
     <View style={styles.root}>
-      <CustomDrinkStudio onClose={() => setStudioOpen(false)} onRequest={(spec) => void requestCustom(spec)} onSave={(spec) => void saveCustom(spec)} saving={saving} sending={sending} visible={studioOpen} />
-
       {/* An in-tree overlay rather than a Modal: dismissing and navigating in the same frame used to
           leave the native modal mid-transition, which surfaced as a stale callback error. */}
       {success ? <Animated.View style={[styles.successLayer, anim.backdropStyle]}>
@@ -188,51 +367,136 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
       <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
         <View style={styles.header}>
           <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
-          <Text style={styles.wordmark}>REQUEST DRINK</Text><View style={styles.headerButton} />
+          <Text numberOfLines={1} style={styles.wordmark}>{route.params.eventTitle.toUpperCase()}</Text>
+          {combos.length
+            ? <IconButton accessibilityLabel="Your saved drinks" color={colors.ink} name="bookmark-outline" onPress={() => { void Haptics.selectionAsync(); setSheetOpen(true); }} size={19} style={styles.headerButton} />
+            : <View style={styles.headerButton} />}
         </View>
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          <Text numberOfLines={1} style={styles.event}>{route.params.eventTitle}</Text>
-          <Text accessibilityRole="header" style={styles.title}>What can we make?</Text>
 
-          <SpringPressable onPress={() => { setSelected(null); setStudioOpen(true); }} style={styles.studioCard}>
-            <View style={styles.studioIcon}><WiggleIcon color={colors.ink} name="color-filter-outline" size={20} /></View>
-            <View style={styles.studioCopy}>
-              <Text style={styles.studioTitle}>Build your own</Text>
-              <Text style={styles.studioCaption}>Base, mixer, strength, garnish — five steps.</Text>
+        {/* Saved combos live one tap away rather than as a permanent shelf eating the glass's room. */}
+        <Modal animationType="slide" onRequestClose={() => setSheetOpen(false)} transparent visible={sheetOpen}>
+          <Pressable onPress={() => setSheetOpen(false)} style={styles.sheetBackdrop}>
+            <Pressable style={styles.sheet}>
+              <Text style={styles.sheetTitle}>Your drinks</Text>
+              <Text style={styles.sheetCaption}>Tap to load it back into the glass. Hold to forget one.</Text>
+              <View style={styles.sheetList}>{combos.map((combo) => (
+                <Pressable
+                  key={`${combo.id ?? 'recent'}-${combo.name}`}
+                  onLongPress={() => forget(combo)}
+                  onPress={() => { loadCombo(combo); setSheetOpen(false); }}
+                  style={styles.sheetRow}
+                >
+                  <WiggleIcon color={colors.ink} name={combo.id ? 'bookmark' : 'repeat'} size={15} />
+                  <View style={styles.sheetCopy}>
+                    <Text numberOfLines={1} style={styles.sheetName}>{combo.name}</Text>
+                    <Text numberOfLines={1} style={styles.sheetSpec}>{[combo.alcohol, combo.mixer].filter(Boolean).join(' · ') || 'Straight back to the bar'}</Text>
+                  </View>
+                  <WiggleIcon color={colors.faint} name="chevron-forward" size={17} />
+                </Pressable>
+              ))}</View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+
+        {barIsEmpty ? <View style={styles.emptyScreen}>
+          <WiggleIcon color={colors.muted} name="wine-outline" size={26} />
+          <Text style={styles.emptyTitle}>The bar is not open yet</Text>
+          <Text style={styles.emptyText}>Whoever is running the bar has not said what is on site. Give them a minute.</Text>
+        </View> : <>
+          <ModeSwitch mode={mode} onChange={(next) => { void Haptics.selectionAsync(); setMode(next); }} cocktails={menu.cocktails.length} />
+
+          {mode === 'beverage' ? <>
+            <View onLayout={(event) => setStageHeight(event.nativeEvent.layout.height)} style={styles.stage}>
+              <DrinkGlass baseFill={glass.baseFill} baseTint={glass.baseTint} fizzy={glass.fizzy} height={glassHeight} mixFill={glass.mixFill} mixTint={glass.mixTint} />
+              <View style={styles.stageCopy}>
+                <Entrance delay={0} distance={9} duration={320} key={order?.name ?? 'nothing'}>
+                  <Text numberOfLines={1} style={styles.stageName}>{order?.name ?? 'Start pouring'}</Text>
+                </Entrance>
+                <Text numberOfLines={1} style={styles.stageSpec}>{spec ?? 'Spin the wheel below'}</Text>
+              </View>
             </View>
-            <WiggleIcon color={colors.inverse} name="arrow-forward" size={19} />
-          </SpringPressable>
 
-          {mine.length ? <>
-            <Text style={styles.sectionLabel}>YOUR SAVED DRINKS</Text>
-            <View style={styles.list}>{mine.map((preset, index) => <Entrance delay={Math.min(index * 30, 180)} key={preset.id}><PresetCard onPress={() => setSelected(preset)} preset={preset} saved selected={selected?.id === preset.id} /></Entrance>)}</View>
-          </> : null}
+            <View style={styles.rail}>{flow.map((item) => {
+              const on = item === current;
+              return <Pressable key={item} onPress={() => { void Haptics.selectionAsync(); setStep(item); }} style={styles.railStep}>
+                <Text style={[styles.railText, on && styles.railTextOn]}>{STEP_COPY[item].label.toUpperCase()}</Text>
+                <View style={[styles.railBar, on && styles.railBarOn]} />
+              </Pressable>;
+            })}</View>
 
-          <Text style={styles.sectionLabel}>MOST POPULAR</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontal}>
-            {popular.map((preset, index) => <Entrance delay={Math.min(index * 35, 175)} key={preset.id}><PresetCard compact onPress={() => setSelected(preset)} preset={preset} selected={selected?.id === preset.id} /></Entrance>)}
-          </ScrollView>
+            {current === 'base' && !hasPours
+              ? <Text style={styles.hint}>No spirits on the shelf yet — the bar has not listed any.</Text>
+              : null}
+            <OptionDrum index={drum.index} items={drum.items} key={current} onConfirm={advance} onIndex={drum.set} />
+          </> : <ScrollView contentContainerStyle={styles.cocktailList} showsVerticalScrollIndicator={false}>
+            {menu.cocktails.length ? menu.cocktails.map((drink, index) => {
+              const on = cocktailKey === drink.key;
+              return <Entrance delay={Math.min(index * 22, 200)} key={drink.key}>
+                <WigglePressable onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setCocktailKey(drink.key); }} style={[styles.cocktail, on && styles.cocktailOn]}>
+                  <View style={[styles.cocktailSwatch, { backgroundColor: drink.tint }]} />
+                  <View style={styles.cocktailCopy}>
+                    <Text numberOfLines={1} style={[styles.cocktailName, on && styles.cocktailNameOn]}>{drink.name}</Text>
+                    <Text numberOfLines={1} style={[styles.cocktailNote, on && styles.cocktailNoteOn]}>{[drink.alcohol, drink.detail].filter(Boolean).join(' · ')}</Text>
+                  </View>
+                  <WiggleIcon color={on ? colors.inverse : colors.faint} name={on ? 'checkmark-circle' : 'add-circle-outline'} size={21} />
+                </WigglePressable>
+              </Entrance>;
+            }) : <View style={styles.emptyCard}>
+              <WiggleIcon color={colors.muted} name="color-filter-outline" size={22} />
+              <Text style={styles.emptyTitle}>No cocktails yet</Text>
+              <Text style={styles.emptyText}>They appear here as the bar stocks the bottles for them. Build your own instead.</Text>
+            </View>}
+          </ScrollView>}
 
-          <Text style={styles.sectionLabel}>ALL DRINKS</Text>
-          <View style={styles.list}>{remaining.map((preset, index) => <Entrance delay={Math.min(index * 24, 190)} key={preset.id}><PresetCard onPress={() => setSelected(preset)} preset={preset} selected={selected?.id === preset.id} /></Entrance>)}</View>
-        </ScrollView>
-
-        {selected ? <View style={styles.footer}>
-          <SpringPressable disabled={sending} onPress={() => void requestPreset(selected)} style={[styles.requestButton, sending && styles.disabled]}>
-            <Text style={styles.requestText}>{sending ? 'Routing' : `Send the ${selected.name.toLowerCase()}`}</Text>{sending ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
-          </SpringPressable>
-        </View> : null}
+          <View style={styles.footer}>
+            {noteOpen ? <TextInput
+              autoFocus
+              maxLength={120}
+              onBlur={() => { if (!note.trim()) setNoteOpen(false); }}
+              onChangeText={setNote}
+              placeholder="No ice, extra lime, ..."
+              placeholderTextColor={colors.faint}
+              selectionColor={colors.ink}
+              style={styles.noteInput}
+              value={note}
+            /> : null}
+            <View style={styles.footerRow}>
+              <Pressable accessibilityLabel="Add a note for the bar" onPress={() => setNoteOpen((open) => !open)} style={[styles.chipButton, note.trim() ? styles.chipButtonOn : null]}>
+                <WiggleIcon color={note.trim() ? colors.inverse : colors.ink} name="chatbubble-ellipses-outline" size={17} />
+              </Pressable>
+              <Pressable accessibilityLabel="Save this combo" disabled={!order || keeping} onPress={() => void keep()} style={[styles.chipButton, kept && styles.chipButtonOn, !order && styles.dimmed]}>
+                {keeping ? <ActivityIndicator color={colors.ink} size="small" /> : <WiggleIcon color={kept ? colors.inverse : colors.ink} name={kept ? 'bookmark' : 'bookmark-outline'} size={17} />}
+              </Pressable>
+              {/* One button, one meaning at a time: walk the steps, then send what is in the glass. */}
+              <SpringPressable containerStyle={styles.sendWrap} disabled={(!order && !more) || sending} onPress={() => (more ? advance() : void send())} style={[styles.send, ((!order && !more) || sending) && styles.dimmed]}>
+                <Text numberOfLines={1} style={styles.sendText}>{sending ? 'Sending to the bar' : more ? 'Continue' : order ? `Send the ${order.name.toLowerCase()}` : 'Pick your pour'}</Text>
+                {sending ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
+              </SpringPressable>
+            </View>
+          </View>
+        </>}
       </SafeAreaView>
     </View>
   );
 }
 
-function PresetCard({ compact = false, onPress, preset, saved = false, selected }: { compact?: boolean; onPress: () => void; preset: DrinkPreset; saved?: boolean; selected: boolean }) {
-  return <SpringPressable onPress={() => { void Haptics.selectionAsync(); onPress(); }} scaleTo={.965} style={[styles.preset, compact && styles.presetCompact, selected && styles.presetSelected]}>
-    <View style={[styles.presetIcon, selected && styles.presetIconSelected]}><WiggleIcon color={selected ? colors.ink : colors.inverse} name={saved ? 'bookmark' : 'wine-outline'} size={17} /></View>
-    <View style={styles.presetCopy}><Text numberOfLines={1} style={[styles.presetName, selected && styles.presetNameSelected]}>{preset.name}</Text><Text numberOfLines={1} style={[styles.presetDetail, selected && styles.presetDetailSelected]}>{[preset.alcohol, preset.mixer, preset.strength].filter(Boolean).join(' · ')}</Text></View>
-    {!compact ? <WiggleIcon color={selected ? colors.inverse : colors.faint} name={selected ? 'checkmark-circle' : 'chevron-forward'} size={19} /> : null}
-  </SpringPressable>;
+/** Beverage leads, because building your own is the thing people come back for. */
+function ModeSwitch({ cocktails, mode, onChange }: { cocktails: number; mode: Mode; onChange: (mode: Mode) => void }) {
+  const [width, setWidth] = useState(0);
+  const slide = useRef(new Animated.Value(0)).current;
+  const half = width ? (width - 8) / 2 : 0;
+  useEffect(() => {
+    Animated.spring(slide, { toValue: mode === 'beverage' ? 0 : half, damping: 19, stiffness: 200, mass: .7, useNativeDriver: true }).start();
+  }, [half, mode, slide]);
+  return <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.modes}>
+    {half ? <Animated.View style={[styles.modeHighlight, { width: half, transform: [{ translateX: slide }] }]} /> : null}
+    <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === 'beverage' }} onPress={() => onChange('beverage')} style={styles.mode}>
+      <Text style={[styles.modeText, mode === 'beverage' && styles.modeTextOn]}>Build your own</Text>
+    </Pressable>
+    <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === 'cocktails' }} onPress={() => onChange('cocktails')} style={styles.mode}>
+      <Text style={[styles.modeText, mode === 'cocktails' && styles.modeTextOn]}>Cocktails{cocktails ? ` · ${cocktails}` : ''}</Text>
+    </Pressable>
+  </View>;
 }
 
 /**
@@ -276,16 +540,79 @@ function ringPulse(value: Animated.Value, lead: number) {
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 }, loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas }, root: { flex: 1, backgroundColor: colors.canvas }, screen: { flex: 1, backgroundColor: colors.canvas },
-  header: { height: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }, wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 1.8 },
-  content: { paddingHorizontal: 24, paddingTop: 23, paddingBottom: 124 }, event: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase' }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 38, letterSpacing: -1.7, marginTop: 10, marginBottom: 24 },
-  studioCard: { minHeight: 84, borderRadius: 24, backgroundColor: colors.ink, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' }, studioIcon: { width: 48, height: 48, borderRadius: 16, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' }, studioCopy: { flex: 1, marginLeft: 13, marginRight: 10 }, studioTitle: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.3 }, studioCaption: { color: colors.onInk, fontFamily: fonts.regular, fontSize: 9, marginTop: 4 },
-  sectionLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.3, marginTop: 28, marginBottom: 11 }, horizontal: { marginHorizontal: -24, paddingLeft: 24 }, list: { gap: 7 },
-  preset: { minHeight: 67, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center' }, presetCompact: { width: 175, marginRight: 8, paddingRight: 13 }, presetSelected: { backgroundColor: colors.ink }, presetIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, presetIconSelected: { backgroundColor: colors.inverse }, presetCopy: { flex: 1, marginLeft: 11 }, presetName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, presetNameSelected: { color: colors.inverse }, presetDetail: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 3, textTransform: 'capitalize' }, presetDetailSelected: { color: colors.onInk },
-  footer: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 24, paddingTop: 11, paddingBottom: 18, backgroundColor: colors.canvas }, requestButton: { height: 60, borderRadius: 20, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 }, requestText: { flex: 1, marginRight: 12, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 }, disabled: { opacity: .55 },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
+  root: { flex: 1, backgroundColor: colors.canvas },
+  screen: { flex: 1, backgroundColor: colors.canvas },
+  header: { height: 56, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  wordmark: { flex: 1, textAlign: 'center', color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.8 },
+
+  modes: { height: 50, marginHorizontal: 20, marginTop: 4, padding: 4, borderRadius: 17, backgroundColor: colors.surface, flexDirection: 'row' },
+  modeHighlight: { position: 'absolute', left: 4, top: 4, bottom: 4, borderRadius: 13, backgroundColor: colors.ink },
+  mode: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  modeText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11.5 },
+  modeTextOn: { color: colors.inverse },
+
+  sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingTop: 26, paddingBottom: 30 },
+  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 33, letterSpacing: -1.2 },
+  sheetCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, marginTop: 7 },
+  sheetList: { marginTop: 20, gap: 7 },
+  sheetRow: { minHeight: 62, borderRadius: 19, backgroundColor: colors.surface, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center' },
+  sheetCopy: { flex: 1, marginHorizontal: 13 },
+  sheetName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, letterSpacing: -.3 },
+  sheetSpec: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 3 },
+
+  // The glass takes every pixel the fixed furniture does not need, so nothing is ever forced to overlap.
+  stage: { flex: 1, minHeight: 148, alignItems: 'center', justifyContent: 'center' },
+  stageCopy: { alignItems: 'center', marginTop: 20, paddingHorizontal: 24 },
+  stageName: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 33, letterSpacing: -1.2, textAlign: 'center' },
+  stageSpec: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10, letterSpacing: .2, marginTop: 7, textTransform: 'capitalize' },
+
+  rail: { flexDirection: 'row', gap: 8, paddingHorizontal: 20, marginTop: 10 },
+  railStep: { flex: 1, gap: 8 },
+  railText: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 },
+  railTextOn: { color: colors.ink },
+  railBar: { height: 3, borderRadius: 2, backgroundColor: colors.line },
+  railBarOn: { backgroundColor: colors.ink },
+  hint: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10.5, paddingHorizontal: 20, marginTop: 12 },
+
+  cocktailList: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 20, gap: 7 },
+  cocktail: { minHeight: 68, borderRadius: 21, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
+  cocktailOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  cocktailSwatch: { width: 38, height: 38, borderRadius: 19 },
+  cocktailCopy: { flex: 1, marginHorizontal: 13 },
+  cocktailName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.3 },
+  cocktailNameOn: { color: colors.inverse },
+  cocktailNote: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 3 },
+  cocktailNoteOn: { color: colors.onInk },
+
+  emptyScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
+  emptyCard: { borderRadius: 22, backgroundColor: colors.surface, padding: 24, alignItems: 'center' },
+  emptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, marginTop: 13 },
+  emptyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 7 },
+
+  footer: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8, backgroundColor: colors.canvas },
+  noteInput: { height: 48, borderRadius: 15, backgroundColor: colors.surface, paddingHorizontal: 15, marginBottom: 9, color: colors.ink, fontFamily: fonts.medium, fontSize: 12.5 },
+  footerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chipButton: { width: 56, height: 58, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  chipButtonOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  sendWrap: { flex: 1 },
+  send: { height: 58, borderRadius: 19, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18 },
+  sendText: { flex: 1, marginRight: 10, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
+  dimmed: { opacity: .4 },
+
   successLayer: { ...StyleSheet.absoluteFillObject, zIndex: 10, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.scrim },
   successCard: { width: '100%', borderRadius: 32, backgroundColor: colors.canvas, paddingHorizontal: 28, paddingTop: 38, paddingBottom: 24, alignItems: 'center', overflow: 'hidden' },
-  successIconStage: { width: 66, height: 66, alignItems: 'center', justifyContent: 'center' }, successRing: { position: 'absolute', width: 66, height: 66, borderRadius: 33, borderWidth: 1, borderColor: colors.ink }, successIcon: { width: 66, height: 66, borderRadius: 33, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  successKicker: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.6, textAlign: 'center', marginTop: 30 }, successDrink: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, lineHeight: 34, letterSpacing: -1.3, textAlign: 'center', marginTop: 11 }, successBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 10 },
-  successFoot: { alignSelf: 'stretch' }, successDone: { height: 58, borderRadius: 19, backgroundColor: colors.ink, paddingHorizontal: 20, marginTop: 30, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, successDoneText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 }, successBarTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 16, overflow: 'hidden' }, successBarFill: { width: '100%', height: 2, borderRadius: 1, backgroundColor: colors.ink, transformOrigin: 'left' },
+  successIconStage: { width: 66, height: 66, alignItems: 'center', justifyContent: 'center' },
+  successRing: { position: 'absolute', width: 66, height: 66, borderRadius: 33, borderWidth: 1, borderColor: colors.ink },
+  successIcon: { width: 66, height: 66, borderRadius: 33, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  successKicker: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.6, textAlign: 'center', marginTop: 30 },
+  successDrink: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, lineHeight: 34, letterSpacing: -1.3, textAlign: 'center', marginTop: 11 },
+  successBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 10 },
+  successFoot: { alignSelf: 'stretch' },
+  successDone: { height: 58, borderRadius: 19, backgroundColor: colors.ink, paddingHorizontal: 20, marginTop: 30, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  successDoneText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
+  successBarTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 16, overflow: 'hidden' },
+  successBarFill: { width: '100%', height: 2, borderRadius: 1, backgroundColor: colors.ink, transformOrigin: 'left' },
 });

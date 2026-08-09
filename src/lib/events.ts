@@ -212,6 +212,49 @@ export async function getEventDashboard(eventId: string) {
   } as EventDashboard;
 }
 
+export type EventWrapped = {
+  total_drinks: number;
+  people: number;
+  photo_count: number;
+  duration_minutes: number;
+  top_drink: string | null;
+  top_drink_count: number;
+  top_spirit: string | null;
+  top_spirit_count: number;
+  top_drinker: string | null;
+  top_drinker_count: number;
+  top_bartender: string | null;
+  top_bartender_count: number;
+  avg_wait_seconds: number;
+  peak_hour: number | null;
+  peak_hour_count: number;
+  zero_proof: number;
+  last_call: string | null;
+};
+
+/** Null when the project has not run the recap migration; the screen falls back to the dashboard. */
+export async function getEventWrapped(eventId: string) {
+  const { data, error } = await requireClient().rpc('get_event_wrapped', { target_event_id: eventId });
+  if (error) return null;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row) return null;
+  const count = (value: unknown) => Number(value ?? 0);
+  return {
+    ...row,
+    total_drinks: count(row.total_drinks),
+    people: count(row.people),
+    photo_count: count(row.photo_count),
+    duration_minutes: count(row.duration_minutes),
+    top_drink_count: count(row.top_drink_count),
+    top_spirit_count: count(row.top_spirit_count),
+    top_drinker_count: count(row.top_drinker_count),
+    top_bartender_count: count(row.top_bartender_count),
+    avg_wait_seconds: count(row.avg_wait_seconds),
+    peak_hour_count: count(row.peak_hour_count),
+    zero_proof: count(row.zero_proof),
+  } as EventWrapped;
+}
+
 export async function recordDrinkServed(eventId: string) {
   const { data, error } = await requireClient().rpc('record_drink_served', { target_event_id: eventId });
   if (error) throw error;
@@ -224,11 +267,29 @@ export async function endEvent(eventId: string) {
   return (Array.isArray(data) ? data[0] : data) as { event_id: string; event_status: 'completed'; ended_at: string };
 }
 
-/** Steps the viewer out of an event. The owner is refused: ending it is the only way out for them. */
+/**
+ * Steps the viewer out of an event. An owner walking out hands the event to another host or
+ * bartender; they are only refused when nobody else is left to run it.
+ */
 export async function leaveEvent(eventId: string) {
   const { data, error } = await requireClient().rpc('leave_event', { target_event_id: eventId });
   if (error) throw error;
-  return (Array.isArray(data) ? data[0] : data) as { event_id: string; left_role: EventRole };
+  return (Array.isArray(data) ? data[0] : data) as { event_id: string; left_role: EventRole; handed_to: string | null };
+}
+
+/**
+ * Wipes an event and everything hanging off it. Row-level security limits this to the owner, so a
+ * guest clearing their history leaves the event instead — same outcome for them, nothing lost for
+ * anyone else.
+ */
+export async function deleteEvent(eventId: string) {
+  const { error } = await requireClient().from('events').delete().eq('id', eventId);
+  if (error) throw error;
+}
+
+export async function getCurrentUserId() {
+  const { data } = await requireClient().auth.getUser();
+  return data.user?.id ?? null;
 }
 
 export async function removeEventPerson(personId: string) {

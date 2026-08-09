@@ -102,7 +102,7 @@ const styles = StyleSheet.create({
   shutterPressed: { transform: [{ scale: .94 }] },
   balance: { height: 4 },
   permission: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34, backgroundColor: colors.canvas },
-  permissionTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, letterSpacing: -1.2, marginTop: 20 },
+  permissionTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 37, letterSpacing: -1.2, marginTop: 20 },
   permissionText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, textAlign: 'center', marginTop: 10 },
   permissionButton: { width: '100%', height: 56, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, marginTop: 28 },
   permissionButtonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },

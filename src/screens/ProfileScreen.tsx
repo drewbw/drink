@@ -20,9 +20,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
-import { getMyProfile, isHandleAvailable, isValidHandle, normalizeHandle, uploadProfilePhoto, type Profile } from '../lib/profile';
+import { getMyProfile, isGuestAccount, isHandleAvailable, isValidHandle, normalizeHandle, uploadProfilePhoto, type Profile } from '../lib/profile';
 import { getFriends } from '../lib/friends';
 import { getProfileDivision, type ProfileDivision } from '../lib/drinks';
+import { errorSays, errorText } from '../lib/errors';
 import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -35,6 +36,7 @@ export function ProfileScreen({ navigation }: Props) {
   const [completedCount, setCompletedCount] = useState(0);
   const [friendCount, setFriendCount] = useState(0);
   const [division, setDivision] = useState<ProfileDivision | null>(null);
+  const [isGuest, setIsGuest] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -47,6 +49,7 @@ export function ProfileScreen({ navigation }: Props) {
   const load = useCallback(async () => {
     const { profile: nextProfile } = await getMyProfile();
     setProfile(nextProfile);
+    setIsGuest(await isGuestAccount());
     setName(nextProfile?.display_name ?? '');
     setHandle(nextProfile?.handle ?? '');
     setBio(nextProfile?.bio ?? '');
@@ -95,16 +98,23 @@ export function ProfileScreen({ navigation }: Props) {
       setEditing(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
-      const message = error instanceof Error && error.message.toLowerCase().includes('unique')
+      Alert.alert('Unable to save', errorSays(error, 'unique')
         ? 'That handle was just claimed. Choose another one.'
-        : 'Your profile could not be saved. Try again.';
-      Alert.alert('Unable to save', message);
+        : errorText(error, 'Your profile could not be saved. Try again.'));
     } finally {
       setSaving(false);
     }
   };
 
   const logout = () => {
+    // A guest account has no email to sign back in with, so logging out really is the end of it.
+    if (isGuest) {
+      Alert.alert('Log out for good?', 'You joined as a guest, so there is no way back into this account. Your events and drinks go with it.', [
+        { text: 'Stay', style: 'cancel' },
+        { text: 'Log out anyway', style: 'destructive', onPress: () => void supabase?.auth.signOut() },
+      ]);
+      return;
+    }
     Alert.alert('Log out?', 'You can sign back in at any time.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Log out', style: 'destructive', onPress: () => void supabase?.auth.signOut() },
@@ -158,7 +168,7 @@ export function ProfileScreen({ navigation }: Props) {
             <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
             <Text style={styles.wordmark}>PROFILE</Text>
             <Pressable accessibilityLabel={editing ? 'Cancel editing' : 'Edit profile'} hitSlop={12} onPress={() => setEditing((value) => !value)} style={({ pressed }) => [styles.headerButton, styles.headerButtonRight, pressed && styles.pressed]}>
-              <Text style={styles.editText}>{editing ? 'Cancel' : 'Edit'}</Text>
+              <WiggleIcon color={colors.ink} name={editing ? 'close' : 'create-outline'} size={20} />
             </Pressable>
           </View>
 
@@ -191,22 +201,22 @@ export function ProfileScreen({ navigation }: Props) {
                 <Text accessibilityRole="header" style={styles.name}>{profile?.display_name || 'Your profile'}</Text>
                 <Text style={styles.handle}>@{profile?.handle || 'choose_handle'}</Text>
                 {!!profile?.bio && <Text style={styles.bio}>{profile.bio}</Text>}
-                <Text style={styles.joined}>MEMBER SINCE {joined.toUpperCase()}</Text>
+                <View style={styles.stats}>
+                  <Stat label="EVENTS" value={eventCount} />
+                  <View style={styles.statRule} />
+                  <Stat label="DONE" value={completedCount} />
+                  <View style={styles.statRule} />
+                  <Stat label="AHEAD" value={Math.max(0, eventCount - completedCount)} />
+                </View>
               </>
             )}
-          </View>
-
-          <View style={styles.stats}>
-            <Stat label="EVENTS" value={eventCount} />
-            <Stat label="COMPLETED" value={completedCount} />
-            <Stat label="UPCOMING" value={Math.max(0, eventCount - completedCount)} />
           </View>
 
           {division ? <DivisionCard division={division} /> : null}
 
           <View style={styles.menu}>
-            <MenuRow caption="Add people and see your list" label="Friends" onPress={() => navigation.navigate('Friends')} value={friendCount ? String(friendCount) : undefined} />
-            <MenuRow caption="Everything upcoming and past" label="Events" onPress={() => navigation.navigate('EventHistory')} />
+            <MenuRow label="Friends" onPress={() => navigation.navigate('Friends')} value={friendCount ? String(friendCount) : undefined} />
+            <MenuRow label="Events" onPress={() => navigation.navigate('EventHistory')} value={eventCount ? String(eventCount) : undefined} />
           </View>
 
           <WigglePressable onPress={logout} style={styles.logout}>
@@ -222,9 +232,9 @@ function Stat({ label, value }: { label: string; value: number }) {
   return <View style={styles.stat}><Text style={styles.statValue}>{value.toString().padStart(2, '0')}</Text><Text style={styles.statLabel}>{label}</Text></View>;
 }
 
-function MenuRow({ caption, label, onPress, value }: { caption: string; label: string; onPress: () => void; value?: string }) {
+function MenuRow({ label, onPress, value }: { label: string; onPress: () => void; value?: string }) {
   return <WigglePressable onPress={onPress} style={styles.menuRow}>
-    <View style={styles.menuCopy}><Text style={styles.menuLabel}>{label}</Text><Text style={styles.menuCaption}>{caption}</Text></View>
+    <View style={styles.menuCopy}><Text style={styles.menuLabel}>{label}</Text></View>
     {value ? <Text style={styles.menuValue}>{value}</Text> : null}
     <WiggleIcon color={colors.faint} name="chevron-forward" size={16} />
   </WigglePressable>;
@@ -239,7 +249,6 @@ function DivisionCard({ division }: { division: ProfileDivision }) {
       <Text style={styles.divisionCount}>{division.division_name === 'Elite' ? `${division.serves} poured` : `${division.serves} / ${division.next_at}`}</Text>
     </View>
     <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(3, progress * 100)}%` }]} /></View>
-    <Text style={styles.divisionCaption}>{division.division_name === 'Elite' ? 'Top of the bar' : `Next up: ${division.next_division}`}</Text>
   </View>;
 }
 
@@ -252,12 +261,11 @@ const styles = StyleSheet.create({
   headerButton: { width: 58, height: 36, alignItems: 'flex-start', justifyContent: 'center' },
   headerButtonRight: { alignItems: 'flex-end' },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 2.3 },
-  editText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  identity: { alignItems: 'center', paddingTop: 40, paddingBottom: 40 },
-  avatar: { width: 84, height: 84, borderRadius: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, marginBottom: 20, overflow: 'hidden' },
+  identity: { alignItems: 'center', paddingTop: 36, paddingBottom: 8 },
+  avatar: { width: 92, height: 92, borderRadius: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, marginBottom: 22, overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%' },
   avatarEditOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' },
-  avatarInitial: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 30, lineHeight: 40 },
+  avatarInitial: { color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 44 },
   division: { marginTop: 34 },
   divisionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   divisionName: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, letterSpacing: -.4 },
@@ -265,9 +273,9 @@ const styles = StyleSheet.create({
   progressTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 12, overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: colors.ink },
   divisionCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 10 },
-  name: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 38, letterSpacing: -1.2 },
-  handle: { color: colors.muted, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, marginTop: 2 },
-  bio: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, textAlign: 'center', maxWidth: 290, marginTop: 13 },
+  name: { color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 42, letterSpacing: -1.6, textAlign: 'center' },
+  handle: { color: colors.faint, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, marginTop: 4 },
+  bio: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, textAlign: 'center', maxWidth: 280, marginTop: 14 },
   joined: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, lineHeight: 12, letterSpacing: 1.15, marginTop: 17 },
   editFields: { width: '100%', gap: 9 },
   nameInput: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, height: 54, borderRadius: 17, paddingHorizontal: 17, backgroundColor: colors.surface },
@@ -277,16 +285,16 @@ const styles = StyleSheet.create({
   bioInput: { minHeight: 70, color: colors.ink, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, borderRadius: 17, paddingHorizontal: 17, paddingVertical: 14, textAlignVertical: 'top', backgroundColor: colors.surface },
   saveButton: { height: 56, borderRadius: 28, paddingHorizontal: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.ink, marginTop: 3 },
   saveText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
-  stats: { flexDirection: 'row' },
-  stat: { flex: 1 },
-  statValue: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 36, letterSpacing: -1.4 },
-  statLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.2, marginTop: 4 },
-  menu: { marginTop: 40 },
-  menuRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center' },
+  stats: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', marginTop: 34, paddingVertical: 22, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line },
+  stat: { flex: 1, alignItems: 'center' },
+  statRule: { width: 1, height: 28, backgroundColor: colors.line },
+  statValue: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, lineHeight: 34, letterSpacing: -1.3 },
+  statLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.3, marginTop: 7 },
+  menu: { marginTop: 12 },
+  menuRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center' },
   menuCopy: { flex: 1 },
-  menuLabel: { color: colors.ink, fontFamily: fonts.medium, fontSize: 16, letterSpacing: -.4 },
-  menuCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 4 },
-  menuValue: { color: colors.faint, fontFamily: fonts.medium, fontSize: 12, marginRight: 10 },
+  menuLabel: { color: colors.ink, fontFamily: fonts.medium, fontSize: 18, letterSpacing: -.6 },
+  menuValue: { color: colors.faint, fontFamily: fonts.medium, fontSize: 15, marginRight: 13 },
   
   
   

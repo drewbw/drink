@@ -1,0 +1,463 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import * as Haptics from 'expo-haptics';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Bottle, GhostBottle } from '../components/Bottle';
+import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
+import {
+  buildBarMenu,
+  CATALOGS,
+  clearBarKind,
+  getEventBar,
+  ICE,
+  makeableCocktails,
+  removeBarItem,
+  setBarItem,
+  setBarItems,
+  slugify,
+  tintFor,
+  type BarItem,
+  type BarKind,
+} from '../lib/bar';
+import { supabase } from '../lib/supabase';
+import type { RootStackParamList } from '../navigation/types';
+import { colors, fonts } from '../theme';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'BarStock'>;
+type Shelf = { kind: BarKind; label: string; unit: string; caption: string; placeholder: string };
+type Line = { key: string; name: string; detail: string | null; tint: string; group: string; on: boolean; custom: boolean; id?: string };
+
+const SHELVES: Shelf[] = [
+  { kind: 'alcohol', label: 'Pours', unit: 'spirits', caption: 'Tap a bottle to put it on the menu. Only what you actually carried in.', placeholder: 'Sloe gin' },
+  { kind: 'mixer', label: 'Mixers', unit: 'mixers', caption: 'Softs, juices and everything else behind the bar.', placeholder: 'Passionfruit' },
+  { kind: 'water', label: 'Water', unit: 'waters', caption: 'Guests order these on their own or alongside a pour.', placeholder: 'Coconut water' },
+  { kind: 'cocktail', label: 'Cocktails', unit: 'cocktails', caption: 'These appear on their own as you stock the ingredients. Switch off anything you would rather not pour.', placeholder: 'House spritz' },
+];
+const CUSTOM_POSITION = 900;
+const MINE = 'Yours';
+
+export function BarStockScreen({ navigation, route }: Props) {
+  const { eventId } = route.params;
+  const [items, setItems] = useState<BarItem[]>([]);
+  const [shelf, setShelf] = useState<BarKind>('alcohol');
+  const [adding, setAdding] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftDetail, setDraftDetail] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      setItems(await getEventBar(eventId));
+    } catch {
+      Alert.alert('Bar unavailable', 'Check your connection and try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, [eventId]);
+
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  // Two people often stock the bar at once. Whoever moves second still sees the first one's work.
+  useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+    const channel = client
+      .channel(`bar-stock-${eventId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${eventId}` },
+        () => void getEventBar(eventId).then(setItems).catch(() => undefined))
+      .subscribe();
+    return () => { void client.removeChannel(channel); };
+  }, [eventId]);
+
+  const menu = useMemo(() => buildBarMenu(items), [items]);
+  const active = SHELVES.find((item) => item.kind === shelf) ?? SHELVES[0];
+  const counts: Record<BarKind, number> = {
+    alcohol: menu.pours.length,
+    mixer: menu.mixers.length,
+    water: menu.waters.length,
+    cocktail: menu.cocktails.length,
+  };
+
+  /** Optimistic on purpose: a bottle that waits on the network feels like a broken shelf. */
+  const persist = async (input: { kind: BarKind; itemKey: string; name: string; detail?: string | null; available: boolean; custom?: boolean; position?: number }) => {
+    setItems((current) => {
+      const index = current.findIndex((item) => item.kind === input.kind && item.item_key === input.itemKey);
+      const row: BarItem = {
+        id: index >= 0 ? current[index].id : `pending-${input.kind}-${input.itemKey}`,
+        event_id: eventId,
+        kind: input.kind,
+        item_key: input.itemKey,
+        name: input.name,
+        detail: input.detail ?? null,
+        available: input.available,
+        custom: input.custom ?? current[index]?.custom ?? false,
+        position: input.position ?? current[index]?.position ?? 0,
+        quantity: current[index]?.quantity ?? null,
+      };
+      return index >= 0 ? current.map((item, at) => (at === index ? row : item)) : [...current, row];
+    });
+    try {
+      const saved = await setBarItem(eventId, input);
+      setItems((current) => current.map((item) => (item.kind === saved.kind && item.item_key === saved.item_key ? saved : item)));
+      return true;
+    } catch {
+      Alert.alert('Could not update the bar', 'Only the host and the bartenders can change the menu.');
+      void load();
+      return false;
+    }
+  };
+
+  const groups = useMemo<Array<{ name: string; lines: Line[] }>>(() => {
+    if (shelf === 'cocktail') {
+      const poured = makeableCocktails(items).map<Line>((drink) => ({
+        key: drink.key,
+        name: drink.name,
+        detail: [drink.alcohol, drink.detail].filter(Boolean).join(' · '),
+        tint: drink.tint,
+        group: 'Ready to pour',
+        on: drink.on,
+        custom: false,
+      }));
+      const house = items.filter((item) => item.kind === 'cocktail' && item.custom).map<Line>((item) => ({
+        key: item.item_key,
+        name: item.name,
+        detail: item.detail,
+        tint: tintFor(item.item_key),
+        group: MINE,
+        on: item.available,
+        custom: true,
+        id: item.id,
+      }));
+      return [{ name: 'Ready to pour', lines: poured }, { name: MINE, lines: house }];
+    }
+
+    // Ice is permanent and lives on the stock tab, so it is never offered as a bottle to switch on.
+    const catalog = CATALOGS[shelf].filter((entry) => entry.key !== ICE);
+    const known = new Set([...catalog.map((entry) => entry.key), ICE]);
+    const ordered: Array<{ name: string; lines: Line[] }> = [];
+    for (const entry of catalog) {
+      const line: Line = {
+        key: entry.key,
+        name: entry.name,
+        detail: null,
+        tint: entry.tint,
+        group: entry.group,
+        on: items.find((item) => item.kind === shelf && item.item_key === entry.key)?.available ?? false,
+        custom: false,
+      };
+      const group = ordered.find((candidate) => candidate.name === entry.group);
+      if (group) group.lines.push(line);
+      else ordered.push({ name: entry.group, lines: [line] });
+    }
+    const mine = items
+      .filter((item) => item.kind === shelf && !known.has(item.item_key))
+      .map<Line>((item) => ({ key: item.item_key, name: item.name, detail: item.detail, tint: tintFor(item.item_key), group: MINE, on: item.available, custom: true, id: item.id }));
+    return [...ordered, { name: MINE, lines: mine }];
+  }, [items, shelf]);
+
+  const total = groups.reduce((sum, group) => sum + group.lines.length, 0);
+
+  const toggle = (line: Line) => {
+    void Haptics.impactAsync(line.on ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium);
+    const catalog = shelf === 'cocktail' ? [] : CATALOGS[shelf];
+    void persist({
+      kind: shelf,
+      itemKey: line.key,
+      name: line.name,
+      detail: line.detail,
+      available: !line.on,
+      custom: line.custom,
+      position: line.custom ? CUSTOM_POSITION : Math.max(0, catalog.findIndex((entry) => entry.key === line.key)),
+    });
+  };
+
+  const add = async () => {
+    const name = draftName.trim();
+    if (!name) return;
+    setSaving(true);
+    try {
+      // A name already in the catalog simply switches that bottle on — never two vodkas on a shelf.
+      const done = await persist({
+        kind: shelf,
+        itemKey: slugify(name) || `item-${Date.now()}`,
+        name,
+        detail: shelf === 'cocktail' ? draftDetail.trim() || null : null,
+        available: true,
+        custom: true,
+        position: CUSTOM_POSITION,
+      });
+      if (!done) return;
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setDraftName('');
+      setDraftDetail('');
+      setAdding(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const drop = (line: Line) => {
+    if (!line.id) return;
+    Alert.alert(`Remove ${line.name}?`, 'It disappears from the bar entirely. You can always add it back.', [
+      { text: 'Keep it', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => {
+        setItems((current) => current.filter((item) => item.id !== line.id));
+        void removeBarItem(line.id!).catch(() => void load());
+      } },
+    ]);
+  };
+
+  const clear = () => Alert.alert(`Clear the ${active.label.toLowerCase()}?`, 'Every line here comes off the guest menu at once.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Clear', style: 'destructive', onPress: () => {
+      setItems((current) => current.map((item) => (item.kind === shelf && item.item_key !== ICE ? { ...item, available: false } : item)));
+      // A makeable cocktail is on the menu without a row of its own, so clearing that shelf means
+      // writing the refusal down rather than flipping rows that do not exist yet.
+      const work = shelf === 'cocktail'
+        ? setBarItems(eventId, groups.flatMap((group) => group.lines).filter((line) => line.on).map((line) => ({
+            kind: 'cocktail' as const,
+            itemKey: line.key,
+            name: line.name,
+            detail: line.detail,
+            available: false,
+            custom: line.custom,
+            position: line.custom ? CUSTOM_POSITION : 0,
+          })))
+        : clearBarKind(eventId, shelf);
+      void work.catch(() => undefined).then(() => load());
+    } },
+  ]);
+
+  if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
+
+  return (
+    <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
+      <View style={styles.header}>
+        <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
+        <Text style={styles.wordmark}>THE BAR</Text>
+        <View style={styles.headerButton} />
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <Text accessibilityRole="header" style={styles.title}>Stock the bar.</Text>
+        <Text style={styles.caption}>{active.caption}</Text>
+
+        <ScrollView contentContainerStyle={styles.switchTrack} horizontal showsHorizontalScrollIndicator={false} style={styles.switchRail}>
+          {SHELVES.map((item) => {
+            const on = item.kind === shelf;
+            return <WigglePressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+              key={item.kind}
+              onPress={() => { void Haptics.selectionAsync(); setShelf(item.kind); }}
+              style={[styles.switchPill, on && styles.switchPillOn]}
+            >
+              <Text style={[styles.switchText, on && styles.switchTextOn]}>{item.label}</Text>
+              <View style={[styles.switchCount, on && styles.switchCountOn]}><Text style={[styles.switchCountText, on && styles.switchCountTextOn]}>{counts[item.kind]}</Text></View>
+            </WigglePressable>;
+          })}
+        </ScrollView>
+
+        <View style={styles.tally}>
+          <Text style={styles.tallyText}>
+            <Text style={styles.tallyNumber}>{counts[shelf]}</Text>
+            <Text> of {total} {active.unit} on the menu</Text>
+          </Text>
+          {counts[shelf] ? <WigglePressable onPress={clear} style={styles.clear}><Text style={styles.clearText}>Clear</Text></WigglePressable> : null}
+        </View>
+
+        {shelf === 'cocktail'
+          ? <CocktailShelf groups={groups} onAdd={() => setAdding(true)} onDrop={drop} onToggle={toggle} />
+          : groups.map((group, groupIndex) => (
+            <View key={group.name} style={styles.group}>
+              <View style={styles.groupHead}>
+                <Text style={styles.groupLabel}>{group.name.toUpperCase()}</Text>
+                <View style={styles.groupRule} />
+              </View>
+              {chunk(group.lines, 3, group.name === MINE).map((row, rowIndex) => (
+                <View key={rowIndex} style={styles.shelfRow}>
+                  <View style={styles.shelfPlank} />
+                  {row.map((line, at) => line ? (
+                    <Entrance delay={Math.min(groupIndex * 40 + rowIndex * 30 + at * 12, 260)} key={line.key} style={styles.slotWrap}>
+                      <Pressable
+                        accessibilityLabel={line.name}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: line.on }}
+                        onLongPress={() => drop(line)}
+                        onPress={() => toggle(line)}
+                        style={styles.slot}
+                      >
+                        <Bottle level={line.on ? 1 : 0} tint={line.tint} />
+                        <Text numberOfLines={2} style={[styles.slotName, line.on && styles.slotNameOn]}>{line.name}</Text>
+                      </Pressable>
+                    </Entrance>
+                  ) : (
+                    <Pressable accessibilityLabel="Add your own" key="add" onPress={() => setAdding(true)} style={[styles.slot, styles.slotWrap]}>
+                      <GhostBottle />
+                      <Text numberOfLines={1} style={styles.slotAdd}>+ Add your own</Text>
+                    </Pressable>
+                  ))}
+                  {row.length < 3 ? Array.from({ length: 3 - row.length }, (_, gap) => <View key={`gap-${gap}`} style={styles.slotWrap} />) : null}
+                </View>
+              ))}
+            </View>
+          ))}
+      </ScrollView>
+
+      <Modal animationType="slide" onRequestClose={() => setAdding(false)} transparent visible={adding}>
+        <Pressable onPress={() => setAdding(false)} style={styles.sheetBackdrop}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <Pressable style={styles.sheet}>
+              <Text style={styles.sheetTitle}>Add your own</Text>
+              <Text style={styles.sheetCaption}>Anything the list missed. It goes straight on the menu.</Text>
+              <TextInput
+                autoCapitalize="sentences"
+                autoFocus
+                maxLength={60}
+                onChangeText={setDraftName}
+                placeholder={active.placeholder}
+                placeholderTextColor={colors.faint}
+                selectionColor={colors.ink}
+                style={styles.input}
+                value={draftName}
+              />
+              {shelf === 'cocktail' ? <TextInput
+                autoCapitalize="sentences"
+                maxLength={90}
+                onChangeText={setDraftDetail}
+                placeholder="What is in it — e.g. Vodka, elderflower, lime"
+                placeholderTextColor={colors.faint}
+                selectionColor={colors.ink}
+                style={[styles.input, styles.inputStacked]}
+                value={draftDetail}
+              /> : null}
+              <SpringPressable disabled={!draftName.trim() || saving} onPress={() => void add()} style={[styles.addAction, (!draftName.trim() || saving) && styles.dimmed]}>
+                <Text style={styles.addActionText}>{saving ? 'Adding' : 'Put it on the shelf'}</Text>
+                {saving ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={19} />}
+              </SpringPressable>
+            </Pressable>
+          </KeyboardAvoidingView>
+        </Pressable>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+/** Cocktails are recipes, not bottles, so they get a list — same ink-fills-in language though. */
+function CocktailShelf({ groups, onAdd, onDrop, onToggle }: { groups: Array<{ name: string; lines: Line[] }>; onAdd: () => void; onDrop: (line: Line) => void; onToggle: (line: Line) => void }) {
+  return <>
+    {groups.map((group) => (
+      <View key={group.name} style={styles.group}>
+        <View style={styles.groupHead}>
+          <Text style={styles.groupLabel}>{group.name.toUpperCase()}</Text>
+          <View style={styles.groupRule} />
+        </View>
+        {group.lines.length ? <View style={styles.recipeList}>{group.lines.map((line, index) => (
+          <Entrance delay={Math.min(index * 18, 200)} key={line.key}>
+            <Pressable onLongPress={() => onDrop(line)} onPress={() => onToggle(line)} style={[styles.recipe, line.on && styles.recipeOn]}>
+              <View style={[styles.recipeTint, { backgroundColor: line.tint }, !line.on && styles.recipeTintOff]} />
+              <View style={styles.recipeCopy}>
+                <Text numberOfLines={1} style={[styles.recipeName, line.on && styles.recipeNameOn]}>{line.name}</Text>
+                {line.detail ? <Text numberOfLines={1} style={[styles.recipeDetail, line.on && styles.recipeDetailOn]}>{line.detail}</Text> : null}
+              </View>
+              <WiggleIcon color={line.on ? colors.inverse : colors.faint} name={line.on ? 'checkmark-circle' : 'ellipse-outline'} size={20} />
+            </Pressable>
+          </Entrance>
+        ))}</View> : <Text style={styles.recipeEmpty}>Stock a spirit and a mixer and the cocktails you can pour turn up here on their own.</Text>}
+        {group.name === MINE ? <Pressable onPress={onAdd} style={styles.recipeAdd}>
+          <WiggleIcon color={colors.ink} name="add" size={17} />
+          <Text style={styles.recipeAddText}>Add a house cocktail</Text>
+        </Pressable> : null}
+      </View>
+    ))}
+  </>;
+}
+
+/** Rows of three. The shelf the bar team owns gets a trailing empty slot to add into. */
+function chunk(lines: Line[], size: number, withAddSlot: boolean) {
+  const padded: Array<Line | null> = withAddSlot ? [...lines, null] : [...lines];
+  const rows: Array<Array<Line | null>> = [];
+  for (let at = 0; at < padded.length; at += size) rows.push(padded.slice(at, at + size));
+  return rows;
+}
+
+const styles = StyleSheet.create({
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
+  screen: { flex: 1, backgroundColor: colors.canvas },
+  header: { height: 58, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 1.8 },
+  content: { paddingHorizontal: 24, paddingTop: 14, paddingBottom: 48 },
+  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 36, lineHeight: 44, letterSpacing: -1.7 },
+  caption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11.5, lineHeight: 19, marginTop: 10, maxWidth: 320 },
+
+  switchRail: { flexGrow: 0, marginHorizontal: -24, marginTop: 22 },
+  switchTrack: { gap: 7, paddingHorizontal: 24 },
+  switchPill: { height: 42, paddingLeft: 16, paddingRight: 9, borderRadius: 14, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  switchPillOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  switchText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11.5 },
+  switchTextOn: { color: colors.inverse },
+  switchCount: { minWidth: 24, height: 22, borderRadius: 8, paddingHorizontal: 6, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  switchCountOn: { backgroundColor: colors.onInkLine },
+  switchCountText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10 },
+  switchCountTextOn: { color: colors.inverse },
+
+  tally: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 24 },
+  tallyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12 },
+  tallyNumber: { color: colors.ink, fontFamily: fonts.medium, fontSize: 20, letterSpacing: -.7 },
+  clear: { height: 30, paddingHorizontal: 12, borderRadius: 10, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  clearText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: .6 },
+
+  group: { marginTop: 26 },
+  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  groupLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.4 },
+  groupRule: { flex: 1, height: 1, backgroundColor: colors.line },
+
+  // Bottles stand on a plank and their names hang below it, the way a real shelf is labelled.
+  shelfRow: { flexDirection: 'row', alignItems: 'flex-end', marginTop: 20 },
+  shelfPlank: { position: 'absolute', left: -6, right: -6, bottom: 34, height: 2, borderRadius: 1, backgroundColor: colors.line },
+  slotWrap: { flex: 1 },
+  slot: { alignItems: 'center' },
+  slotName: { height: 28, color: colors.faint, fontFamily: fonts.medium, fontSize: 10, lineHeight: 13, textAlign: 'center', marginTop: 8, paddingHorizontal: 2 },
+  slotNameOn: { color: colors.ink, fontFamily: fonts.semibold },
+  slotAdd: { height: 28, color: colors.muted, fontFamily: fonts.semibold, fontSize: 9.5, lineHeight: 13, textAlign: 'center', marginTop: 8 },
+
+  recipeList: { gap: 6, marginTop: 14 },
+  recipe: { minHeight: 64, borderRadius: 20, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
+  recipeOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  recipeTint: { width: 34, height: 34, borderRadius: 17 },
+  recipeTintOff: { opacity: .4 },
+  recipeCopy: { flex: 1, marginHorizontal: 13 },
+  recipeName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, letterSpacing: -.3 },
+  recipeNameOn: { color: colors.inverse },
+  recipeDetail: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 3 },
+  recipeDetailOn: { color: colors.onInk },
+  recipeEmpty: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 14 },
+  recipeAdd: { height: 56, borderRadius: 19, borderWidth: 1, borderColor: colors.line, borderStyle: 'dashed', marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  recipeAddText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
+
+  sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingTop: 26, paddingBottom: 30 },
+  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 33, letterSpacing: -1.2 },
+  sheetCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, marginTop: 7, marginBottom: 20 },
+  input: { height: 54, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 16, color: colors.ink, fontFamily: fonts.medium, fontSize: 13 },
+  inputStacked: { marginTop: 7 },
+  addAction: { height: 58, borderRadius: 19, backgroundColor: colors.ink, paddingHorizontal: 19, marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  addActionText: { flex: 1, marginRight: 12, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
+  dimmed: { opacity: .45 },
+});
