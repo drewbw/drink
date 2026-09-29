@@ -17,7 +17,7 @@ export function Brand({ compact = false, inverse = false }: BrandProps) {
       <View style={[styles.mark, compact && styles.compactMark, { backgroundColor: background }]}>
         <Text style={[styles.markText, compact && styles.compactMarkText, { color: markText }]}>D</Text>
       </View>
-      <Text style={[styles.wordmark, compact && styles.compactWordmark, { color: foreground }]}>DRINK</Text>
+      <Text style={[styles.wordmark, compact && styles.compactWordmark, { color: foreground }]}>DRINK2</Text>
     </View>
   );
 }

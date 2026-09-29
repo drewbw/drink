@@ -7,8 +7,16 @@ node_modules/
 .expo/
 .expo-export-test/
 .expo-export-*/
+.expo-*-check/
+.expo-production-check*/
+.expo-eas-archive-inspect-*/
+.expo-order-sound-export/
+.expo-config-notification-check.json
+.eas-inspect-tls/
 dist/
 web-build/
+builds/
+release/
 expo-env.d.ts
 
 # Native
@@ -31,6 +39,7 @@ yarn-error.*
 # macOS
 .DS_Store
 *.pem
+!assets/certs/streamline3-ubt-root.pem
 
 # local env files
 .env
@@ -45,3 +54,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+# Local Android signing credentials downloaded from EAS
+credentials.json
+credentials/
+supabase/.temp/
+hs_err_pid*.log
+replay_pid*.log
+landing/

@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "DRINK",
-    "slug": "drink",
-    "scheme": "drink",
-    "version": "1.0.0",
+    "name": "DRINK2",
+    "slug": "drink2",
+    "scheme": "drink2",
+    "version": "1.0.2",
     "platforms": [
       "ios",
       "android"
@@ -13,57 +13,125 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.drink.mobile"
+      "bundleIdentifier": "com.drink2.mobile"
     },
     "android": {
-      "package": "com.drink.mobile",
-      "edgeToEdgeEnabled": true,
+      "package": "com.drink2.mobile",
       "softwareKeyboardLayoutMode": "resize",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "drink2.co",
+              "pathPrefix": "/"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": true
-    },
-    "androidStatusBar": {
-      "backgroundColor": "#FFFFFF",
-      "barStyle": "dark-content"
-    },
-    "androidNavigationBar": {
-      "backgroundColor": "#FFFFFF",
-      "barStyle": "dark-content"
-    },
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#FFFFFF"
+      "predictiveBackGestureEnabled": true,
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_IMAGES"
+      ]
     },
     "plugins": [
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow DRINK to scan invitations and take event photos.",
+          "cameraPermission": "Allow drink2 to scan invitations and take event photos.",
           "recordAudioAndroid": false
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow DRINK to choose a profile photo.",
+          "photosPermission": "Allow drink2 to choose a profile photo.",
           "microphonePermission": false
         }
       ],
       [
         "expo-media-library",
         {
-          "photosPermission": "Allow DRINK to save your event recap.",
-          "savePhotosPermission": "Allow DRINK to save your event recap.",
-          "granularPermissions": ["photo"]
+          "photosPermission": "Allow drink2 to save your event recap.",
+          "savePhotosPermission": "Allow drink2 to save your event recap.",
+          "granularPermissions": []
         }
       ],
-      "expo-notifications"
-    ]
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/new_order.wav",
+            "./assets/sounds/order_delivered.wav",
+            "./assets/sounds/bell.wav"
+          ]
+        }
+      ],
+      "expo-web-browser",
+      [
+        "./plugins/withSupabaseNetworkTrust",
+        {
+          "hostname": "aanlrvuwtmunkbmejoeg.supabase.co",
+          "certificate": "./assets/certs/streamline3-ubt-root.pem",
+          "trustManagedNetwork": false,
+          "trustUserCertificatesForHostname": true
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-asset",
+      "expo-font",
+      "expo-image",
+      "expo-sharing",
+      [
+        "expo-status-bar",
+        {
+          "style": "dark"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF"
+        }
+      ],
+      [
+        "expo-navigation-bar",
+        {
+          "backgroundColor": "#FFFFFF",
+          "style": "dark"
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d2728d28-defc-432f-b974-80d91f37c451"
+      }
+    }
   }
 }

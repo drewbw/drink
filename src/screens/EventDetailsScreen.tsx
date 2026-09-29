@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Alert, Animated, Easing, Modal, PanResponder, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, Easing, Modal, PanResponder, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -15,12 +15,15 @@ import { InvitePoster } from '../components/InvitePoster';
 import { ManualOrderSheet } from '../components/ManualOrderSheet';
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import { errorSays, errorText } from '../lib/errors';
-import { bottleCountsReady, buildBarMenu, getEventBar, ICE, inStock, setBarQuantity, tintFor, type BarItem, type BarMenu } from '../lib/bar';
-import { cancelDrinkRequest, completeDrinkRequest, getEventDrinkRequests, nudgeDrinkRequest, reopenDrinkRequest, type DrinkRequest } from '../lib/drinks';
-import { endEvent, EVENT_TYPES, getEvent, getEventDashboard, leaveEvent, ROLE_LABELS, type DrinkEvent, type EventDashboard, type EventPerson, type EventRole } from '../lib/events';
-import { getEventPhotos, type EventPhoto } from '../lib/gallery';
+import { bottleCountsReady, buildBarMenu, getEventBar, ICE, inStock, setBarQuantity, tintFor, TOP_POUR_KEYS, type BarItem, type BarMenu } from '../lib/bar';
+import { cancelDrinkRequest, completeDrinkRequest, getEventDrinkRequests, getRecentCompletedDrinkRequest, manualServeDetails, nudgeDrinkRequest, reopenDrinkRequest, type DrinkRequest } from '../lib/drinks';
+import { endEvent, EVENT_TYPES, getEvent, getEventDashboard, getEventDrinkServers, leaveEvent, ROLE_LABELS, type DrinkEvent, type EventDashboard, type EventPerson, type EventRole } from '../lib/events';
+import { exportEventGallery, getEventPhotos, type EventPhoto } from '../lib/gallery';
 import { copyInviteLink, createInviteUrl, getEventInvites, type EventInvite } from '../lib/invites';
-import { showLocalDrinkNotification } from '../lib/notifications';
+import { showDeliveredDrinkNotification, showLocalDrinkNotification } from '../lib/notifications';
+import { LoadFailure } from '../components/LoadFailure';
+import { withTimeout } from '../lib/network';
+import { getPreferences } from '../lib/preferences';
 import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -28,22 +31,8 @@ import { colors, fonts } from '../theme';
 type Props = NativeStackScreenProps<RootStackParamList, 'EventDetails'>;
 type DashboardTab = 'overview' | 'orders' | 'gallery' | 'top' | 'stock';
 type DashboardPerson = EventPerson & { avatar_url?: string | null };
-type BartenderStat = { id: string; name: string; avatarUrl: string | null; serves: number; pending: boolean; placeholder?: boolean };
+type BartenderStat = { id: string; name: string; avatarUrl: string | null; serves: number; pending: boolean };
 type RankedBartender = BartenderStat & { place: number };
-
-const PREVIEW_BARTENDERS: BartenderStat[] = [
-  { id: 'preview-bar-ava', name: 'Ava Morgan', avatarUrl: null, serves: 12, pending: false, placeholder: true },
-  { id: 'preview-bar-theo', name: 'Theo James', avatarUrl: null, serves: 9, pending: false, placeholder: true },
-  { id: 'preview-bar-maya', name: 'Maya Chen', avatarUrl: null, serves: 7, pending: false, placeholder: true },
-  { id: 'preview-bar-jonah', name: 'Jonah Reid', avatarUrl: null, serves: 5, pending: false, placeholder: true },
-  { id: 'preview-bar-sana', name: 'Sana Patel', avatarUrl: null, serves: 3, pending: false, placeholder: true },
-  { id: 'preview-bar-kit', name: 'Kit Alvarez', avatarUrl: null, serves: 1, pending: false, placeholder: true },
-];
-const PREVIEW_MOMENTS: Array<{ id: string; label: string; icon: keyof typeof Ionicons.glyphMap; colors: [string, string] }> = [
-  { id: 'preview-photo-pour', label: 'First pour', icon: 'wine-outline', colors: ['#232320', '#55554E'] },
-  { id: 'preview-photo-table', label: 'The table', icon: 'restaurant-outline', colors: ['#B8B8B0', '#77776F'] },
-  { id: 'preview-photo-cheers', label: 'Cheers', icon: 'sparkles-outline', colors: ['#41413D', '#151513'] },
-];
 
 type TabSpec = { value: DashboardTab; label: string; icon: keyof typeof Ionicons.glyphMap };
 const TABS: TabSpec[] = [
@@ -72,12 +61,17 @@ export function EventDetailsScreen({ navigation, route }: Props) {
   const [tab, setTab] = useState<DashboardTab>(route.params.openTab ?? 'overview');
   const [inviteRole, setInviteRole] = useState<EventRole | null>(route.params.showInviteRole ?? null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const loadVersion = useRef(0);
   const [ending, setEnding] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [nudging, setNudging] = useState(false);
   const [nudgedId, setNudgedId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
+  const [runnerMode, setRunnerMode] = useState(() => getPreferences().runner_mode);
+  const stockWrites = useRef(new Map<string, Promise<void>>());
+  const pendingStock = useRef(new Map<string, number>());
   const [posterOpen, setPosterOpen] = useState(false);
   const knownRequests = useRef<Set<string>>(new Set());
   // Requests mid-delivery-animation. The queue holds still so a card is never yanked out from under it.
@@ -85,19 +79,47 @@ export function EventDetailsScreen({ navigation, route }: Props) {
   const tabDefaulted = useRef(Boolean(route.params.openTab));
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
+    setLoadError(false);
     try {
+      const [eventResult, stats, eventRequests] = await withTimeout(Promise.all([
+        getEvent(route.params.eventId),
+        getEventDashboard(route.params.eventId),
+        getEventDrinkRequests(route.params.eventId),
+      ]));
+      if (version !== loadVersion.current) return;
+      const recent = stats.viewer_role === 'guest' && eventResult.currentUserId
+        ? await getRecentCompletedDrinkRequest(route.params.eventId, eventResult.currentUserId).catch(() => null)
+        : null;
+      if (version !== loadVersion.current) return;
+      setEvent(eventResult.event);
+      setPeople(eventResult.people);
+      setCurrentUserId(eventResult.currentUserId);
+      setDashboard(stats);
+      if (!serving.current.size) setRequests(recent ? [...eventRequests, recent] : eventRequests);
+      knownRequests.current = new Set(eventRequests.map((request) => request.request_id));
+      if (!tabDefaulted.current) {
+        tabDefaulted.current = true;
+        if (stats.viewer_role === 'bartender') setTab('orders');
+      }
+      setLoading(false);
+      setRefreshing(false);
       const pendingBartendersPromise = supabase
         ? supabase.from('bartender_requests').select('id,invitee_id,status').eq('event_id', route.params.eventId).eq('status', 'pending')
         : Promise.resolve({ data: [] });
-      const [eventResult, stats, eventInvites, eventRequests, eventPhotos, eventBar, pendingResult] = await Promise.all([
-        getEvent(route.params.eventId),
-        getEventDashboard(route.params.eventId),
+      const [invitesResult, photosResult, barResult, pendingResult] = await withTimeout(Promise.allSettled([
         getEventInvites(route.params.eventId),
-        getEventDrinkRequests(route.params.eventId),
-        getEventPhotos(route.params.eventId),
-        getEventBar(route.params.eventId).catch(() => [] as BarItem[]),
+        getEventPhotos(route.params.eventId, 18),
+        getEventBar(route.params.eventId),
         pendingBartendersPromise,
-      ]);
+      ]));
+      if (version !== loadVersion.current) return;
+      if (invitesResult.status === 'fulfilled') setInvites(invitesResult.value);
+      else setLoadError(true);
+      if (photosResult.status === 'fulfilled') setPhotos(photosResult.value);
+      else setLoadError(true);
+      if (barResult.status === 'fulfilled') setBar(barResult.value.map((row) => pendingStock.current.has(row.id) ? { ...row, quantity: pendingStock.current.get(row.id)! } : row));
+      else setLoadError(true);
 
       let enrichedPeople: DashboardPerson[] = eventResult.people;
       let nextBartenders: BartenderStat[] = eventResult.people
@@ -105,19 +127,27 @@ export function EventDetailsScreen({ navigation, route }: Props) {
         .map((person) => ({ id: person.id, name: person.name, avatarUrl: null, serves: 0, pending: false }));
 
       if (supabase) {
-        const pendingBartenders = pendingResult.data ?? [];
+        const client = supabase;
+        const pendingBartenders = pendingResult.status === 'fulfilled' && !('error' in pendingResult.value && pendingResult.value.error)
+          ? pendingResult.value.data ?? [] : [];
+        if (pendingResult.status === 'rejected' || ('error' in pendingResult.value && pendingResult.value.error)) setLoadError(true);
         const userIds = [...new Set([
           ...eventResult.people.flatMap((person) => person.user_id ? [person.user_id] : []),
           ...pendingBartenders.map((request) => request.invitee_id),
         ])];
-        const [profilesResult, drinksResult] = await Promise.all([
-          userIds.length ? supabase.from('profiles').select('id,display_name,avatar_url').in('id', userIds) : Promise.resolve({ data: [] }),
-          supabase.from('event_drinks').select('served_by').eq('event_id', route.params.eventId),
+        const [profilePages, drinksResult] = await Promise.all([
+          Promise.all(Array.from({ length: Math.ceil(userIds.length / 100) }, (_, page) =>
+            client.from('profiles').select('id,display_name,avatar_url').in('id', userIds.slice(page * 100, (page + 1) * 100)))),
+          getEventDrinkServers(route.params.eventId),
         ]);
-        const avatarById = new Map((profilesResult.data ?? []).map((profile) => [profile.id as string, profile.avatar_url as string | null]));
+        if (version !== loadVersion.current) return;
+        const profileError = profilePages.find((page) => page.error)?.error;
+        if (profileError) throw profileError;
+        const profiles = profilePages.flatMap((page) => page.data ?? []);
+        const avatarById = new Map(profiles.map((profile) => [profile.id as string, profile.avatar_url as string | null]));
         const servesById = new Map<string, number>();
-        for (const drink of drinksResult.data ?? []) {
-          if (drink.served_by) servesById.set(drink.served_by, (servesById.get(drink.served_by) ?? 0) + 1);
+        for (const serverId of drinksResult) {
+          servesById.set(serverId, (servesById.get(serverId) ?? 0) + 1);
         }
         enrichedPeople = eventResult.people.map((person) => ({
           ...person,
@@ -136,7 +166,7 @@ export function EventDetailsScreen({ navigation, route }: Props) {
             .filter((request) => !enrichedPeople.some((person) => person.role === 'bartender' && person.user_id === request.invitee_id))
             .map((request) => ({
               id: request.id,
-              name: (profilesResult.data ?? []).find((profile) => profile.id === request.invitee_id)?.display_name as string | undefined ?? 'Invited bartender',
+               name: profiles.find((profile) => profile.id === request.invitee_id)?.display_name as string | undefined ?? 'Invited bartender',
               avatarUrl: avatarById.get(request.invitee_id) ?? null,
               serves: 0,
               pending: true,
@@ -144,41 +174,35 @@ export function EventDetailsScreen({ navigation, route }: Props) {
           .sort((a, b) => b.serves - a.serves || a.name.localeCompare(b.name));
       }
 
-      setEvent(eventResult.event);
       setPeople(enrichedPeople);
       setBartenderStats(nextBartenders);
-      setCurrentUserId(eventResult.currentUserId);
-      setDashboard(stats);
-      // Bartenders came here to pour, not to browse: open them straight on the queue.
-      if (!tabDefaulted.current) {
-        tabDefaulted.current = true;
-        if (stats.viewer_role === 'bartender') setTab('orders');
-      }
-      setInvites(eventInvites);
-      if (!serving.current.size) setRequests(eventRequests);
-      setBar(eventBar);
-      setPhotos(eventPhotos);
-      knownRequests.current = new Set(eventRequests.map((request) => request.request_id));
     } catch {
-      Alert.alert('Event unavailable', 'You may no longer have access to this event.', [{ text: 'Back home', onPress: () => navigation.popToTop() }]);
+      if (version === loadVersion.current) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) { setLoading(false); setRefreshing(false); }
     }
   }, [navigation, route.params.eventId]);
 
   const refreshRequests = useCallback(async (notify = false) => {
+    const version = loadVersion.current;
     try {
-      const next = await getEventDrinkRequests(route.params.eventId);
+      const [next, recent] = await Promise.all([
+        getEventDrinkRequests(route.params.eventId),
+        dashboard?.viewer_role === 'guest' && currentUserId
+          ? getRecentCompletedDrinkRequest(route.params.eventId, currentUserId).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (version !== loadVersion.current) return;
       if (notify && dashboard?.viewer_role === 'bartender') {
-        const fresh = next.find((request) => request.request_status === 'assigned' && request.assigned_bartender_id === currentUserId && !knownRequests.current.has(request.request_id));
-        if (fresh) void showLocalDrinkNotification('New drink request', `${fresh.requester_name} - ${fresh.drink_name}`, route.params.eventId);
+        const fresh = next.find((request) => request.request_status === 'assigned' && !knownRequests.current.has(request.request_id));
+        if (fresh) void showLocalDrinkNotification('New drink request', `${fresh.requester_name} - ${fresh.drink_name}`, route.params.eventId, fresh.request_id).catch(() => undefined);
       }
       knownRequests.current = new Set(next.map((request) => request.request_id));
-      if (!serving.current.size) setRequests(next);
+      if (!serving.current.size) setRequests(recent ? [...next, recent] : next);
     } catch { /* Preserve the current queue during a transient refresh failure. */ }
   }, [currentUserId, dashboard?.viewer_role, route.params.eventId]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => { void load(); return () => { loadVersion.current += 1; }; }, [load]));
   useEffect(() => {
     if (route.params.openTab) setTab(route.params.openTab);
   }, [route.params.galleryRefreshKey, route.params.openTab]);
@@ -190,20 +214,26 @@ export function EventDetailsScreen({ navigation, route }: Props) {
    */
   const live = useRef({ load, refreshRequests });
   live.current = { load, refreshRequests };
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!supabase) return;
     const client = supabase;
     const eventId = route.params.eventId;
-    const channel = client.channel(`event-live-${eventId}`)
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+    const reload = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => void live.current.load(), 350); };
+    const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') reload(); });
+    const channel = client.channel(`event-live-${eventId}-${route.key}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'drink_requests', filter: `event_id=eq.${eventId}` }, () => void live.current.refreshRequests(true))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_photos', filter: `event_id=eq.${eventId}` }, () => void getEventPhotos(eventId).then(setPhotos))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${eventId}` }, () => void getEventBar(eventId).then(setBar).catch(() => undefined))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bartender_requests', filter: `event_id=eq.${eventId}` }, () => void live.current.load())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_drinks', filter: `event_id=eq.${eventId}` }, () => void live.current.load())
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` }, () => void live.current.load())
-      .subscribe();
-    return () => { void client.removeChannel(channel); };
-  }, [route.params.eventId]);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_photos', filter: `event_id=eq.${eventId}` }, () => void getEventPhotos(eventId, 18).then(setPhotos).catch(() => undefined))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${eventId}` }, () => void getEventBar(eventId).then((rows) => setBar(rows.map((row) => pendingStock.current.has(row.id) ? { ...row, quantity: pendingStock.current.get(row.id)! } : row))).catch(() => undefined))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bartender_requests', filter: `event_id=eq.${eventId}` }, reload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_people', filter: `event_id=eq.${eventId}` }, reload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_drinks', filter: `event_id=eq.${eventId}` }, reload)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` }, reload)
+      .subscribe((status) => { if (status === 'SUBSCRIBED') reload(); });
+    // Recover missed queue messages while the socket reconnects after a network change.
+    const poll = setInterval(() => { if (AppState.currentState === 'active') void live.current.refreshRequests(); }, 30_000);
+    return () => { clearTimeout(reloadTimer); clearInterval(poll); foreground.remove(); void client.removeChannel(channel); };
+  }, [route.params.eventId, route.key]));
 
   /**
    * When the bar marks a guest's drink delivered it should land on their dashboard, not just vanish
@@ -221,26 +251,40 @@ export function EventDetailsScreen({ navigation, route }: Props) {
     celebrated.current = fresh.request_id;
     setDelivered({ id: fresh.request_id, drink: fresh.drink_name });
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  }, [currentUserId, requests]);
+  useEffect(() => {
+    if (!delivered) return;
     const timer = setTimeout(() => setDelivered(null), 10000);
     return () => clearTimeout(timer);
-  }, [currentUserId, requests]);
+  }, [delivered?.id]);
 
   const eventType = useMemo(() => EVENT_TYPES.find((item) => item.value === event?.event_type), [event?.event_type]);
-  const menu = useMemo(() => buildBarMenu(bar), [bar]);
+  const menu = useMemo(() => buildBarMenu(bar, event?.guests_can_order_anything === true), [bar, event?.guests_can_order_anything]);
   const openBar = useCallback(() => {
     if (event) navigation.navigate('BarStock', { eventId: event.id, eventTitle: event.title });
   }, [event, navigation]);
   const commitBottles = useCallback((item: BarItem, next: number) => {
     const clamped = Math.max(0, Math.min(999, next));
+    pendingStock.current.set(item.id, clamped);
     setBar((current) => current.map((row) => (row.id === item.id ? { ...row, quantity: clamped } : row)));
-    void setBarQuantity(item.id, clamped).catch((error: unknown) => {
-      Alert.alert('Could not update the bar', errorText(error));
-      void load();
+    const previous = stockWrites.current.get(item.id) ?? Promise.resolve();
+    const write = previous.catch(() => undefined).then(() => setBarQuantity(item.id, clamped)).then(() => undefined);
+    stockWrites.current.set(item.id, write);
+    void write.catch((error: unknown) => {
+      if (stockWrites.current.get(item.id) === write) Alert.alert('Could not update the bar', errorText(error));
+    }).finally(() => {
+      if (stockWrites.current.get(item.id) === write) {
+        stockWrites.current.delete(item.id); pendingStock.current.delete(item.id); void load();
+      }
     });
   }, [load]);
   const complete = async (requestId: string) => {
     try {
       await completeDrinkRequest(requestId);
+      if (dashboard?.viewer_role === 'bartender') {
+        const drinkName = requests.find((request) => request.request_id === requestId)?.drink_name ?? 'Drink';
+        void showDeliveredDrinkNotification(drinkName, route.params.eventId).catch(() => undefined);
+      }
       return true;
     } catch (error) {
       // Say what actually went wrong. A hardcoded "only the assigned bartender" line hid every
@@ -337,7 +381,8 @@ export function EventDetailsScreen({ navigation, route }: Props) {
     try { await load(); } finally { setRefreshing(false); }
   };
 
-  if (loading || !event || !dashboard) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
+  if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
+  if (!event || !dashboard) return <LoadFailure message={loadError ? 'This event could not be loaded. Check your connection or event access.' : undefined} onBack={() => navigation.goBack()} onRetry={() => { setLoading(true); void load(); }} />;
 
   const tabs = dashboard.can_manage ? [...TABS, STOCK_TAB] : TABS;
   const guestInvite = invites.find((item) => item.role === 'guest');
@@ -353,10 +398,11 @@ export function EventDetailsScreen({ navigation, route }: Props) {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
+      {loadError ? <Pressable onPress={() => void load()} style={{ padding: 12 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12, textAlign: 'center' }}>Some details couldn’t refresh. Tap to retry.</Text></Pressable> : null}
       <InviteSheet canManage={dashboard.can_manage} event={event} invite={invites.find((item) => item.role === inviteRole) ?? null} onClose={() => setInviteRole(null)} onPoster={() => setPosterOpen(true)} onRole={setInviteRole} role={inviteRole} />
       {/* A sign on a wall always hands out the guest role, never host or bartender. */}
       <InvitePoster code={event.join_code} event={event} onClose={() => setPosterOpen(false)} url={guestInviteUrl} visible={posterOpen} />
-      <ManualOrderSheet eventId={event.id} onClose={() => setManualOpen(false)} onCreated={() => void load()} requests={requests} visible={manualOpen} />
+      <ManualOrderSheet eventId={event.id} initialStock={bar} onClose={() => setManualOpen(false)} onCreated={() => void refreshRequests()} requests={requests} runnerMode={runnerMode} unrestricted={event.guests_can_order_anything === true} visible={manualOpen} />
       <Entrance delay={20}><View style={styles.header}>
         <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
         <Text style={styles.wordmark}>EVENT</Text>
@@ -375,11 +421,11 @@ export function EventDetailsScreen({ navigation, route }: Props) {
 
       <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl onRefresh={() => void refresh()} refreshing={refreshing} tintColor={colors.ink} />} showsVerticalScrollIndicator={false}>
         <Entrance key={`${tab}-${route.params.galleryRefreshKey ?? 0}`} distance={12} duration={330}>
-        {tab === 'overview' ? <OverviewTab bartenders={bartenderStats} canEnd={dashboard.can_manage || alone} dashboard={dashboard} ending={ending} event={event} incoming={incoming} delivered={delivered} isOwner={event.owner_id === currentUserId} leaving={leaving} menu={menu} nudged={Boolean(incoming && nudgedId === incoming.request_id)} nudging={nudging} onBarTab={() => setTab('stock')} onCancelOrder={() => { if (incoming) confirmCancel(incoming.request_id); }} onEnd={confirmEnd} onGallery={() => setTab('gallery')} onLeave={confirmLeave} onNudge={() => { if (incoming) void nudge(incoming.request_id); }} onOrders={() => setTab('orders')} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title })} onTop={() => setTab('top')} onWrapped={() => navigation.navigate('EventWrapped', { eventId: event.id })} openCount={openCount} people={people} photos={photos} /> : null}
-        {tab === 'orders' ? <OrdersTab currentUserId={currentUserId} dashboard={dashboard} event={event} onBar={openBar} onUndo={takeBack} onCancel={confirmCancel} onComplete={complete} onManual={() => setManualOpen(true)} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title })} onServeEnd={serveEnd} onServeStart={serveStart} requests={requests} /> : null}
+        {tab === 'overview' ? <OverviewTab bartenders={bartenderStats} canEnd={dashboard.can_manage || alone} dashboard={dashboard} ending={ending} event={event} incoming={incoming} delivered={delivered} isOwner={event.owner_id === currentUserId} leaving={leaving} menu={menu} nudged={Boolean(incoming && nudgedId === incoming.request_id)} nudging={nudging} onBarTab={() => setTab('stock')} onCancelOrder={() => { if (incoming) confirmCancel(incoming.request_id); }} onEnd={confirmEnd} onGallery={() => setTab('gallery')} onLeave={confirmLeave} onNudge={() => { if (incoming) void nudge(incoming.request_id); }} onOrders={() => setTab('orders')} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onTop={() => setTab('top')} onWrapped={() => navigation.navigate('EventWrapped', { eventId: event.id })} openCount={openCount} people={people} photos={photos} /> : null}
+        {tab === 'orders' ? <OrdersTab runnerMode={runnerMode} onRunner={() => setRunnerMode((value) => !value)} currentUserId={currentUserId} dashboard={dashboard} event={event} onBar={openBar} onUndo={takeBack} onCancel={confirmCancel} onComplete={complete} onManual={() => setManualOpen(true)} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onServeEnd={serveEnd} onServeStart={serveStart} requests={requests} /> : null}
         {tab === 'gallery' ? <GalleryTab canUpload={event.status !== 'completed'} event={event} navigation={navigation} photos={photos} /> : null}
         {tab === 'top' ? <TopTab bartenders={bartenderStats} canInvite={dashboard.can_manage && event.status !== 'completed'} onInvite={() => setInviteRole('bartender')} /> : null}
-        {tab === 'stock' ? <StockTab bar={bar} menu={menu} onCommit={commitBottles} onEdit={openBar} /> : null}
+        {tab === 'stock' ? <StockTab bar={bar} menu={menu} onCommit={commitBottles} onEdit={openBar} unrestricted={event.guests_can_order_anything} /> : null}
         </Entrance>
       </ScrollView>
     </SafeAreaView>
@@ -493,9 +539,10 @@ function SweepBar() {
 }
 
 function OverviewTab({ bartenders, canEnd, dashboard, delivered, ending, event, incoming, isOwner, leaving, menu, nudged, nudging, onBarTab, onCancelOrder, onEnd, onGallery, onLeave, onNudge, onOrders, onRequest, onTop, onWrapped, openCount, people, photos }: OverviewProps) {
+  const [visiblePeople, setVisiblePeople] = useState<Record<EventRole, number>>({ host: 24, bartender: 24, guest: 24 });
   const live = event.status !== 'completed';
   const ordering = dashboard.viewer_role === 'guest' && live;
-  const leader = bartenders.filter((person) => !person.pending && !person.placeholder && person.serves > 0).sort((a, b) => b.serves - a.serves)[0];
+  const leader = bartenders.filter((person) => !person.pending && person.serves > 0).sort((a, b) => b.serves - a.serves)[0];
   const peek = photos.slice(0, 3);
   const groups = ROLES.map((role) => ({ role, members: people.filter((person) => person.role === role).sort((a, b) => a.name.localeCompare(b.name)) })).filter((group) => group.members.length);
   return <>
@@ -541,12 +588,7 @@ function OverviewTab({ bartenders, canEnd, dashboard, delivered, ending, event, 
         this is the loudest thing on the page for the bar team, and a quiet stat line after. */}
     {dashboard.can_manage && live ? <SpringPressable containerStyle={styles.barWrap} onPress={onBarTab} style={[styles.barCard, !menu.pours.length && styles.barCardEmpty]}>
       <View style={[styles.barIcon, !menu.pours.length && styles.barIconEmpty]}><WiggleIcon color={menu.pours.length ? colors.inverse : colors.ink} name="beer-outline" size={17} /></View>
-      <View style={styles.promptCopy}>
-        <Text numberOfLines={1} style={[styles.promptTitle, !menu.pours.length && styles.onInkTitle]}>{menu.pours.length ? 'The bar' : 'Stock the bar'}</Text>
-        <Text numberOfLines={1} style={[styles.promptCaption, !menu.pours.length && styles.onInkCaption]}>{menu.pours.length
-          ? `${menu.pours.length} ${menu.pours.length === 1 ? 'pour' : 'pours'} · ${menu.mixers.length + menu.waters.length} mixers · ${menu.cocktails.length} cocktails`
-          : 'Say what alcohol is actually on site'}</Text>
-      </View>
+      <Text numberOfLines={1} style={[styles.promptTitle, styles.promptCopy, !menu.pours.length && styles.onInkTitle]}>{menu.pours.length ? 'The bar' : 'Stock the bar'}</Text>
       <WiggleIcon color={menu.pours.length ? colors.faint : colors.onInk} name="chevron-forward" size={17} />
     </SpringPressable> : null}
 
@@ -556,10 +598,13 @@ function OverviewTab({ bartenders, canEnd, dashboard, delivered, ending, event, 
         <Text style={styles.crowdGroupLabel}>{(group.members.length === 1 ? ROLE_LABELS[group.role].singular : ROLE_LABELS[group.role].plural).toUpperCase()}</Text>
         <Text style={styles.crowdGroupCount}>{group.members.length}</Text>
       </View>
-      <ScrollView contentContainerStyle={styles.crowdList} horizontal showsHorizontalScrollIndicator={false}>{group.members.map((person, index) => <Entrance delay={Math.min(groupIndex * 60 + index * 35, 260)} key={person.id} style={styles.crowdPerson}>
+      <ScrollView contentContainerStyle={styles.crowdList} horizontal showsHorizontalScrollIndicator={false}>{group.members.slice(0, visiblePeople[group.role]).map((person, index) => <Entrance delay={Math.min(groupIndex * 60 + index * 35, 260)} key={person.id} style={styles.crowdPerson}>
         <Avatar name={person.name} size={52} uri={person.avatar_url} />
         <Text numberOfLines={1} style={styles.crowdName}>{person.name}</Text>
       </Entrance>)}</ScrollView>
+      {group.members.length > visiblePeople[group.role] ? <Pressable accessibilityRole="button" onPress={() => setVisiblePeople((current) => ({ ...current, [group.role]: current[group.role] + 24 }))} style={styles.morePeople}>
+        <Text style={styles.morePeopleText}>Show more {ROLE_LABELS[group.role].plural.toLowerCase()} · {group.members.length - visiblePeople[group.role]} remaining</Text>
+      </Pressable> : null}
     </View>)}
 
     {peek.length ? <>
@@ -590,11 +635,14 @@ function OverviewTab({ bartenders, canEnd, dashboard, delivered, ending, event, 
   </>;
 }
 
-function OrdersTab({ currentUserId, dashboard, event, onBar, onCancel, onComplete, onManual, onRequest, onServeEnd, onServeStart, onUndo, requests }: { currentUserId: string | null; dashboard: EventDashboard; event: DrinkEvent; onBar: () => void; onCancel: (id: string) => void; onComplete: (id: string) => Promise<boolean>; onManual: () => void; onRequest: () => void; onServeEnd: (id: string) => void; onServeStart: (id: string) => void; onUndo: (id: string) => Promise<boolean>; requests: DrinkRequest[] }) {
+function OrdersTab({ runnerMode, onRunner, currentUserId, dashboard, event, onBar, onCancel, onComplete, onManual, onRequest, onServeEnd, onServeStart, onUndo, requests }: { runnerMode: boolean; onRunner: () => void; currentUserId: string | null; dashboard: EventDashboard; event: DrinkEvent; onBar: () => void; onCancel: (id: string) => void; onComplete: (id: string) => Promise<boolean>; onManual: () => void; onRequest: () => void; onServeEnd: (id: string) => void; onServeStart: (id: string) => void; onUndo: (id: string) => Promise<boolean>; requests: DrinkRequest[] }) {
+  const [view, setView] = useState<'list' | 'grid'>('list');
+  const [visibleCount, setVisibleCount] = useState(60);
   const guest = dashboard.viewer_role === 'guest';
   // Mirrors complete_drink_request: whoever picks the ticket up finishes it.
   const canComplete = () => dashboard.can_manage;
   const open = requests.filter((request) => request.request_status === 'assigned');
+  const visible = open.slice(0, visibleCount);
   return <>
     <View style={styles.ordersIntro}>
       {/* Siblings, not a Text inside a Text: a nested Text drops width, height and radius. */}
@@ -602,14 +650,29 @@ function OrdersTab({ currentUserId, dashboard, event, onBar, onCancel, onComplet
         <Text style={styles.sectionTitle}>{guest ? 'Your orders' : 'Live queue'}</Text>
         {open.length ? <View style={styles.queueCount}><Text style={styles.queueCountText}>{open.length}</Text></View> : null}
       </View>
+    </View>
+
+    <View style={[styles.orderViewRow, guest && styles.orderViewRowGuest]}>
+      <View accessibilityLabel="Orders view" style={styles.orderViewToggle}>
+        {(['list', 'grid'] as const).map((option) => <Pressable
+          accessibilityLabel={`${option === 'list' ? 'List' : 'Grid'} view`}
+          accessibilityRole="button"
+          accessibilityState={{ selected: view === option }}
+          key={option}
+          onPress={() => setView(option)}
+          style={[styles.orderViewOption, view === option && styles.orderViewSelected]}
+        ><Ionicons color={view === option ? colors.inverse : colors.muted} name={option === 'list' ? 'list-outline' : 'grid-outline'} size={16} /></Pressable>)}
+      </View>
       {!guest && event.status !== 'completed' ? <View style={styles.ordersActions}>
+        <SpringPressable accessibilityLabel={runnerMode ? 'Turn runner mode off' : 'Turn runner mode on'} accessibilityRole="switch" accessibilityState={{ checked: runnerMode }} containerStyle={styles.addOrderWrap} onPress={onRunner} scaleTo={.9} style={runnerMode ? styles.addOrder : styles.editBar}><WiggleIcon color={runnerMode ? colors.inverse : colors.ink} name="walk-outline" size={20} /></SpringPressable>
         <SpringPressable accessibilityLabel="Edit what the bar has" containerStyle={styles.addOrderWrap} onPress={onBar} scaleTo={.9} style={styles.editBar}><WiggleIcon color={colors.ink} name="beer-outline" size={19} /></SpringPressable>
         <SpringPressable accessibilityLabel="Add a walk-up order" containerStyle={styles.addOrderWrap} onPress={onManual} scaleTo={.9} style={styles.addOrder}><WiggleIcon color={colors.inverse} name="add" size={21} /></SpringPressable>
       </View> : null}
     </View>
 
-    {open.length ? <View style={styles.orderList}>{open.map((request, index) => <OrderCard
-      canComplete={!guest && canComplete()}
+    {open.length ? <View style={view === 'grid' ? styles.orderGrid : styles.orderList}>{visible.map((request, index) => <OrderCard
+      canComplete={!guest && canComplete() && event.status !== 'completed' && event.status !== 'cancelled'}
+      compact={view === 'grid'}
       guest={guest}
       index={index}
       key={request.request_id}
@@ -620,6 +683,9 @@ function OrdersTab({ currentUserId, dashboard, event, onBar, onCancel, onComplet
       onUndo={() => onUndo(request.request_id)}
       request={request}
     />)}</View> : <EmptyState icon="checkmark-circle-outline" title="All clear" />}
+    {visibleCount < open.length ? <Pressable accessibilityRole="button" onPress={() => setVisibleCount((count) => count + 60)} style={styles.moreOrders}>
+      <Text style={styles.moreOrdersText}>Show more orders · {open.length - visibleCount} remaining</Text>
+    </Pressable> : null}
 
     {guest && event.status !== 'completed' ? <SpringPressable containerStyle={styles.orderAgainWrap} onPress={onRequest} style={styles.orderAgain}>
       <Text style={styles.orderAgainText}>{open.length ? 'Order another drink' : 'Request a drink'}</Text>
@@ -631,6 +697,7 @@ function OrdersTab({ currentUserId, dashboard, event, onBar, onCancel, onComplet
 
 type OrderCardProps = {
   canComplete: boolean;
+  compact: boolean;
   guest: boolean;
   index: number;
   onCancel: () => void;
@@ -645,7 +712,7 @@ type OrderCardProps = {
  * Delivering a drink is the whole job, so it gets the whole moment: ink floods up the card, a tick
  * lands on it, then the ticket folds itself away and the queue closes the gap.
  */
-function OrderCard({ canComplete, guest, index, onCancel, onComplete, onServeEnd, onServeStart, onUndo, request }: OrderCardProps) {
+function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, onServeEnd, onServeStart, onUndo, request }: OrderCardProps) {
   const [phase, setPhase] = useState<'idle' | 'serving' | 'held' | 'undoing'>('idle');
   const [collapsing, setCollapsing] = useState(false);
   const height = useRef(0);
@@ -723,42 +790,46 @@ function OrderCard({ canComplete, guest, index, onCancel, onComplete, onServeEnd
 
   // A zero-proof order has no pour to call out, so 'none' never reaches the ticket.
   const spec = [request.alcohol, request.mixer].filter(Boolean).join('  ·  ');
+  const service = manualServeDetails(request.notes);
 
   // A guest is watching one drink arrive; the bar is working a queue. Same data, different shape.
-  if (guest) return <Entrance delay={Math.min(index * 60, 240)}>
-    <View style={styles.guestCard}>
+  if (guest) return <Entrance delay={Math.min(index * 60, 240)} style={compact && styles.orderGridItem}>
+    <View style={[styles.guestCard, compact && styles.guestCardCompact]}>
       <View style={styles.guestStatus}>
         <View style={styles.guestStatusLeft}><PulseDot /><Text style={styles.guestStatusText}>BEING MADE</Text></View>
         <Text style={styles.guestWait}>{formatWait(request.created_at)}</Text>
       </View>
 
-      <Text numberOfLines={2} style={styles.guestDrink}>{request.drink_name}</Text>
+      <Text numberOfLines={2} style={[styles.guestDrink, compact && styles.guestDrinkCompact]}>{request.drink_name}</Text>
       {spec ? <Text numberOfLines={1} style={styles.guestSpec}>{spec}</Text> : null}
+      {service ? <ServiceSpec serve={service} /> : null}
 
 
     </View>
     <WigglePressable onPress={onCancel} style={styles.cancelOrder}><Text style={styles.cancelOrderText}>Cancel this order</Text></WigglePressable>
   </Entrance>;
 
-  return <Entrance delay={Math.min(index * 60, 240)}>
+  return <Entrance delay={Math.min(index * 60, 240)} style={compact && styles.orderGridItem}>
     <Animated.View style={collapsing ? { height: cel.collapse, overflow: 'hidden' } : undefined}>
       <Animated.View style={cel.fadeStyle}>
-        <View onLayout={(event) => { height.current = event.nativeEvent.layout.height; }} style={styles.orderCard}>
+        <View onLayout={(event) => { height.current = event.nativeEvent.layout.height; }} style={[styles.orderCard, compact && styles.orderCardCompact]}>
           <View style={styles.orderHeader}>
             <View style={styles.orderWho}>
-              <Avatar name={orderFor(request)} size={44} />
-              <View style={styles.orderWhoCopy}>
-                <Text numberOfLines={1} style={styles.orderForName}>{orderFor(request)}</Text>
+              {!compact ? <Avatar name={orderFor(request)} size={44} /> : null}
+              <View style={compact ? styles.orderWhoCopyCompact : styles.orderWhoCopy}>
+                {!compact ? <Text style={styles.orderForLabel}>{isWalkUp(request) ? 'WALK-UP' : 'ORDER FOR'}</Text> : null}
+                <Text numberOfLines={1} style={[styles.orderForName, compact && styles.orderForNameCompact]}>{orderFor(request)}</Text>
               </View>
             </View>
-            <Text style={styles.orderWait}>{formatWait(request.created_at)}</Text>
+            <View style={styles.orderTiming}>{!compact ? <Text style={styles.orderSequence}>#{String(index + 1).padStart(2, '0')}</Text> : null}<Text style={styles.orderWait}>{formatWait(request.created_at)}</Text></View>
           </View>
 
-          <Text numberOfLines={2} style={styles.orderName}>{request.drink_name}</Text>
+          <Text numberOfLines={2} style={[styles.orderName, compact && styles.orderNameCompact]}>{request.drink_name}</Text>
           {spec ? <Text numberOfLines={1} style={styles.orderMeta}>{spec}</Text> : null}
+          {service ? <ServiceSpec serve={service} /> : null}
 
-          {canComplete ? <SpringPressable disabled={phase !== 'idle'} onPress={() => void serve()} style={styles.doneOrder}>
-            <Text style={styles.doneOrderText}>Mark as delivered</Text><WiggleIcon color={colors.inverse} name="checkmark" size={18} />
+          {canComplete ? <SpringPressable disabled={phase !== 'idle'} onPress={() => void serve()} style={[styles.doneOrder, compact && styles.doneOrderCompact]}>
+            <Text style={[styles.doneOrderText, compact && styles.doneOrderTextCompact]}>{compact ? 'Delivered' : 'Mark as delivered'}</Text><WiggleIcon color={colors.inverse} name="checkmark" size={compact ? 14 : 18} />
           </SpringPressable> : null}
 
           <Animated.View pointerEvents="none" style={[styles.orderWash, cel.washStyle]} />
@@ -776,6 +847,15 @@ function OrderCard({ canComplete, guest, index, onCancel, onComplete, onServeEnd
       </Animated.View>
     </Animated.View>
   </Entrance>;
+}
+
+function ServiceSpec({ serve }: { serve: NonNullable<ReturnType<typeof manualServeDetails>> }) {
+  const ice = serve.ice === 'none' ? 'No ice' : `${serve.ice} ice`;
+  const glass = serve.glass === 'auto' ? 'House glass' : serve.glass;
+  return <View style={styles.serveSpec}>
+    <View style={styles.ratioBadge}><Text style={styles.ratioBadgeText}>{serve.ratio}</Text></View>
+    <Text numberOfLines={1} style={styles.serveSpecText}>{ice}  ·  {glass}</Text>
+  </View>;
 }
 
 function createCelebration() {
@@ -797,19 +877,45 @@ function createCelebration() {
 }
 
 function GalleryTab({ canUpload, event, navigation, photos }: { canUpload: boolean; event: DrinkEvent; navigation: Props['navigation']; photos: EventPhoto[] }) {
-  const displayCount = photos.length || PREVIEW_MOMENTS.length;
+  const [exporting, setExporting] = useState(false);
+
+  const downloadGallery = async () => {
+    if (!photos.length || exporting) return;
+    setExporting(true);
+    try {
+      const fresh = await getEventPhotos(event.id);
+      if (!fresh.length) {
+        Alert.alert('Gallery changed', 'There are no photos to download now.');
+        return;
+      }
+      const total = await exportEventGallery(fresh, event.title);
+      Alert.alert('Gallery downloaded', `${total} ${total === 1 ? 'photo was' : 'photos were'} saved with their capture timestamps.`);
+    } catch {
+      Alert.alert('Could not download gallery', 'Allow photo access, check your connection, and try again.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return <>
-    <View style={styles.sectionHead}><Text style={styles.sectionTitle}>Tonight</Text>{canUpload ? <SpringPressable accessibilityLabel="Take photo" containerStyle={styles.cameraMiniWrap} onPress={() => navigation.navigate('EventCamera', { eventId: event.id })} scaleTo={.9} style={styles.cameraMini}><WiggleIcon color={colors.inverse} name="camera" size={18} /></SpringPressable> : null}</View>
-    <View style={styles.photoGrid}>{photos.length ? photos.map((photo, index) => <Entrance delay={Math.min(index * 35, 210)} key={photo.id} style={styles.photoWrap}><Image accessibilityLabel={`Event photo ${index + 1}`} cachePolicy="none" contentFit="cover" recyclingKey={`${photo.id}-${photo.signed_url}`} source={{ uri: photo.signed_url }} style={styles.photo} transition={220} /></Entrance>) : PREVIEW_MOMENTS.map((moment, index) => <Entrance delay={index * 55} key={moment.id} style={styles.photoWrap}><LinearGradient colors={moment.colors} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.previewMoment}><Ionicons color={colors.inverse} name={moment.icon} size={20} /><Text style={styles.previewMomentLabel}>{moment.label}</Text><Text style={styles.previewTag}>SAMPLE</Text></LinearGradient></Entrance>)}</View>
+    <View style={styles.sectionHead}>
+      <Text style={styles.sectionTitle}>Tonight</Text>
+      <View style={styles.galleryHeadActions}>
+        {photos.length ? <SpringPressable accessibilityLabel="Download gallery" disabled={exporting} onPress={() => void downloadGallery()} scaleTo={.9} style={[styles.downloadMini, exporting && styles.exitBusy]}>
+          {exporting ? <ActivityIndicator color={colors.ink} size="small" /> : <WiggleIcon color={colors.ink} name="download-outline" size={18} />}
+        </SpringPressable> : null}
+        {canUpload ? <SpringPressable accessibilityLabel="Take photo" containerStyle={styles.cameraMiniWrap} onPress={() => navigation.navigate('EventCamera', { eventId: event.id })} scaleTo={.9} style={styles.cameraMini}><WiggleIcon color={colors.inverse} name="camera" size={18} /></SpringPressable> : null}
+      </View>
+    </View>
+    {photos.length ? <View style={styles.photoGrid}>{photos.map((photo, index) => <Entrance delay={Math.min(index * 35, 210)} key={photo.id} style={styles.photoWrap}><Image accessibilityLabel={`Event photo ${index + 1}`} cachePolicy="none" contentFit="cover" recyclingKey={`${photo.id}-${photo.signed_url}`} source={{ uri: photo.signed_url }} style={styles.photo} transition={220} /></Entrance>)}</View> : <EmptyState icon="images-outline" title="No moments yet" />}
+    {photos.length ? <SpringPressable onPress={() => navigation.navigate('EventGallery', { eventId: event.id, eventTitle: event.title, canUpload })} style={styles.viewAllPhotos}><Text style={styles.viewAllPhotosText}>View full gallery</Text><WiggleIcon color={colors.ink} name="arrow-forward" size={17} /></SpringPressable> : null}
   </>;
 }
 
 function TopTab({ bartenders, canInvite, onInvite }: { bartenders: BartenderStat[]; canInvite: boolean; onInvite: () => void }) {
   const pouring = bartenders.filter((person) => !person.pending);
   const waiting = bartenders.filter((person) => person.pending);
-  const previewBartenders = PREVIEW_BARTENDERS.filter((preview) => !pouring.some((person) => person.name.toLowerCase() === preview.name.toLowerCase()));
-  // With a real bar, pad only far enough to fill the podium. With none, show the whole sample board.
-  const ranked = rankBartenders(pouring.length ? [...pouring, ...previewBartenders].slice(0, Math.max(3, pouring.length)) : previewBartenders);
+  const ranked = rankBartenders(pouring);
   const podium = ranked.slice(0, 3);
   const rest = ranked.slice(3);
   const leadServes = ranked[0]?.serves ?? 0;
@@ -825,7 +931,7 @@ function TopTab({ bartenders, canInvite, onInvite }: { bartenders: BartenderStat
         <Text style={styles.rankPlace}>{person.place}</Text>
         <Avatar name={person.name} size={40} uri={person.avatarUrl} />
         <View style={styles.rankIdentity}>
-          <Text numberOfLines={1} style={styles.rankName}>{person.name}{person.placeholder ? ' · sample' : ''}</Text>
+          <Text numberOfLines={1} style={styles.rankName}>{person.name}</Text>
           <View style={styles.rankBarTrack}><View style={[styles.rankBarFill, { width: `${leadServes ? Math.max(4, Math.round((person.serves / leadServes) * 100)) : 4}%` }]} /></View>
         </View>
         <View style={styles.serveCopy}><Text style={styles.serveNumber}>{person.serves}</Text><Text style={styles.serveLabel}>served</Text></View>
@@ -841,7 +947,7 @@ function TopTab({ bartenders, canInvite, onInvite }: { bartenders: BartenderStat
       </View>)}
     </> : null}
 
-    {!bartenders.length && canInvite ? <SpringPressable onPress={onInvite} style={styles.previewInvite}><Text style={styles.previewInviteText}>Sample leaderboard</Text><View style={styles.previewInviteAction}><WiggleIcon color={colors.ink} name="qr-code-outline" size={14} /><Text style={styles.previewInviteActionText}>Invite bartender</Text></View></SpringPressable> : null}
+    {!bartenders.length ? <><EmptyState icon="trophy-outline" title="No pours yet" />{canInvite ? <SpringPressable onPress={onInvite} style={styles.barEdit}><Text style={styles.barEditText}>Invite bartender</Text><WiggleIcon color={colors.inverse} name="arrow-forward" size={19} /></SpringPressable> : null}</> : null}
   </>;
 }
 
@@ -850,17 +956,24 @@ function TopTab({ bartenders, canInvite, onInvite }: { bartenders: BartenderStat
  * as the night goes: the level in the glass IS the meter reading, so the shelf can be read at arm's
  * length without parsing a single number. Drag across the pips to set a count, let go to save.
  */
-function StockTab({ bar, menu, onCommit, onEdit }: {
+function StockTab({ bar, menu, onCommit, onEdit, unrestricted }: {
   bar: BarItem[];
   menu: BarMenu;
   onCommit: (item: BarItem, next: number) => void;
   onEdit: () => void;
+  unrestricted: boolean;
 }) {
   // Ice sits above the spirits and is never filtered away: a bar always has ice, it just runs out.
   const ice = bar.find((item) => item.item_key === ICE) ?? null;
   const pours = bar
     .filter((item) => item.kind === 'alcohol' && item.available)
-    .sort((a, b) => Number(inStock(b)) - Number(inStock(a)) || a.name.localeCompare(b.name));
+    .sort((a, b) => {
+      const aPriority = TOP_POUR_KEYS.indexOf(a.item_key as typeof TOP_POUR_KEYS[number]);
+      const bPriority = TOP_POUR_KEYS.indexOf(b.item_key as typeof TOP_POUR_KEYS[number]);
+      return Number(inStock(b)) - Number(inStock(a))
+        || Number(bPriority >= 0) - Number(aPriority >= 0)
+        || (aPriority >= 0 && bPriority >= 0 ? aPriority - bPriority : a.name.localeCompare(b.name));
+    });
 
   return <>
     <View style={styles.stockHead}>
@@ -882,14 +995,13 @@ function StockTab({ bar, menu, onCommit, onEdit }: {
       ))}
     </View>
 
-    {pours.length ? null : <View style={styles.barEmpty}>
+    {pours.length || unrestricted ? null : <View style={styles.barEmpty}>
       <WiggleIcon color={colors.muted} name="beer-outline" size={26} />
       <Text style={styles.barEmptyTitle}>No alcohol listed</Text>
-      <Text style={styles.barEmptyText}>Guests can only order what you say is here. Add the bottles you actually carried in.</Text>
     </View>}
 
     <SpringPressable onPress={onEdit} style={styles.barEdit}>
-      <Text style={styles.barEditText}>{pours.length ? 'Add or remove bottles' : 'Stock the bar'}</Text>
+      <Text style={styles.barEditText}>{unrestricted ? 'View the full menu' : pours.length ? 'Add or remove bottles' : 'Stock the bar'}</Text>
       <WiggleIcon color={colors.inverse} name="arrow-forward" size={19} />
     </SpringPressable>
 
@@ -911,11 +1023,10 @@ function StockRow({ item, onCommit }: { item: BarItem; onCommit: (item: BarItem,
    * dashboard mid-gesture, which is what made the meter stutter; the parent only hears about it
    * when the thumb lifts.
    */
-  const [draft, setDraft] = useState<number | null>(null);
+  const [draft, setDraft] = useState<{ base: number; value: number } | null>(null);
   const stored = item.quantity !== null ? Math.min(PIPS, item.quantity) : PIPS;
-  const value = draft ?? stored;
+  const value = draft?.base === stored ? draft.value : stored;
   const live = value > 0;
-  useEffect(() => { if (draft !== null && draft === stored) setDraft(null); }, [draft, stored]);
 
   return <View style={[styles.stockRow, !live && styles.stockRowOut]}>
     {item.item_key === ICE
@@ -928,47 +1039,46 @@ function StockRow({ item, onCommit }: { item: BarItem; onCommit: (item: BarItem,
           : value <= 2 ? <View style={styles.lowPill}><Text style={styles.pillText}>LOW</Text></View>
           : null}
       </View>
-      <BottleMeter onChange={setDraft} onSettle={(next) => onCommit(item, next)} value={value} />
+      <BottleMeter onChange={(next) => setDraft({ base: stored, value: next })} onSettle={(next) => onCommit(item, next)} value={value} />
     </View>
   </View>;
 }
 
 /**
- * Ten pips you can tap or drag straight across. A stepper needs eleven taps to go from full to
- * empty; this needs one swipe, which is the difference between usable and not behind a busy bar.
+ * Relative horizontal dragging avoids jumps on touch-down and lets vertical touches scroll.
  */
-function BottleMeter({ onChange, onSettle, value }: { onChange: (next: number) => void; onSettle: (next: number) => void; value: number }) {
+export function BottleMeter({ onChange, onSettle, value }: { onChange: (next: number) => void; onSettle: (next: number) => void; value: number }) {
   const [width, setWidth] = useState(0);
   const live = useRef({ width, value, onChange, onSettle, origin: 0 });
   live.current = { ...live.current, width, value, onChange, onSettle };
 
   const pan = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
+    onStartShouldSetPanResponder: () => false,
     // Claim sideways movement only, so a vertical flick still scrolls the page under it.
-    onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > Math.abs(gesture.dy),
-    onPanResponderTerminationRequest: () => false,
+    onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.8,
+    onPanResponderTerminationRequest: () => true,
     onShouldBlockNativeResponder: () => true,
-    onPanResponderGrant: (event) => {
-      live.current.origin = event.nativeEvent.locationX;
-      settle(event.nativeEvent.locationX);
+    onPanResponderGrant: () => {
+      live.current.origin = live.current.value;
     },
     // Tracking the gesture's own delta rather than locationX: mid-drag locationX is reported
     // against whichever pip is under the finger, which made the value jump around.
-    onPanResponderMove: (_event, gesture) => settle(live.current.origin + gesture.dx),
+    onPanResponderMove: (_event, gesture) => settle(live.current.origin + gesture.dx / Math.max(24, live.current.width / PIPS)),
     onPanResponderRelease: () => live.current.onSettle(live.current.value),
-    onPanResponderTerminate: () => live.current.onSettle(live.current.value),
+    onPanResponderTerminate: () => { live.current.value = live.current.origin; live.current.onChange(live.current.origin); },
   })).current;
 
   function settle(x: number) {
     const { width: track, value: current } = live.current;
     if (!track) return;
-    const next = Math.max(0, Math.min(PIPS, Math.round((x / track) * PIPS)));
+    const next = Math.max(0, Math.min(PIPS, Math.round(x)));
     if (next === current) return;
     void Haptics.impactAsync(next === 0 ? Haptics.ImpactFeedbackStyle.Rigid : Haptics.ImpactFeedbackStyle.Light);
+    live.current.value = next;
     live.current.onChange(next);
   }
 
-  return <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.meter} {...pan.panHandlers}>
+  return <View accessible accessibilityRole="adjustable" accessibilityLabel="Bottles in stock" accessibilityValue={{ min: 0, max: PIPS, now: value }} accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={({ nativeEvent }) => { settle(live.current.value + (nativeEvent.actionName === 'increment' ? 1 : -1)); live.current.onSettle(live.current.value); }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.meter} {...pan.panHandlers}>
     {Array.from({ length: PIPS }, (_, at) => (
       <View key={at} style={[styles.pip, at < value && styles.pipOn, at === value - 1 && styles.pipEdge]} />
     ))}
@@ -990,7 +1100,6 @@ function PodiumColumn({ person, tier }: { person: RankedBartender; tier: number 
       {top && person.serves > 0 ? <View style={styles.crown}><Ionicons color={colors.inverse} name="trophy" size={12} /></View> : null}
       <View style={[styles.podiumRing, top && styles.podiumRingFirst]}><Avatar name={person.name} size={top ? 62 : 48} uri={person.avatarUrl} /></View>
       <Text numberOfLines={1} style={[styles.podiumName, top && styles.podiumNameFirst]}>{person.name}</Text>
-      {person.placeholder ? <Text style={styles.podiumTag}>SAMPLE</Text> : null}
       <Text style={[styles.podiumServeNumber, top && styles.podiumServeNumberFirst]}>{person.serves}</Text>
       <Text style={styles.podiumServeLabel}>served</Text>
     </View>
@@ -1020,29 +1129,50 @@ function Avatar({ name, size = 45, uri }: { name: string; size?: number; uri?: s
 function InviteSheet({ canManage, event, invite, onClose, onPoster, onRole, role }: { canManage: boolean; event: DrinkEvent; invite: EventInvite | null; onClose: () => void; onPoster: () => void; onRole: (role: EventRole) => void; role: EventRole | null }) {
   const url = invite && role ? createInviteUrl(invite.token, role) : null;
   const [copied, setCopied] = useState(false);
+  const [roleTrackWidth, setRoleTrackWidth] = useState(0);
+  const roleSlide = useRef(new Animated.Value(Math.max(0, ROLES.indexOf(role ?? ROLES[0])))).current;
+  const roleIndex = Math.max(0, ROLES.indexOf(role ?? ROLES[0]));
+  const roleThumbWidth = Math.max(0, (roleTrackWidth - 8) / ROLES.length);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1900);
     return () => clearTimeout(timer);
   }, [copied]);
+  useEffect(() => {
+    roleSlide.stopAnimation();
+    Animated.spring(roleSlide, {
+      toValue: roleIndex,
+      damping: 18,
+      stiffness: 185,
+      mass: 0.72,
+      useNativeDriver: true,
+    }).start();
+  }, [roleIndex, roleSlide]);
   const copy = (link: string) => {
     copyInviteLink(link);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setCopied(true);
   };
+  const selectRole = (nextRole: EventRole) => {
+    if (nextRole === role) return;
+    void Haptics.selectionAsync();
+    onRole(nextRole);
+  };
   return <Modal animationType="slide" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><View style={styles.inviteSheet}>
-    <View style={styles.sheetHead}><View><Text style={styles.sheetKicker}>{canManage ? 'ROLE INVITE' : 'EVENT INVITE'}</Text><Text style={styles.sheetTitle}>Scan to join.</Text></View><IconButton accessibilityLabel="Close" color={colors.ink} name="close" onPress={onClose} size={19} style={styles.sheetClose} /></View>
+    <View style={styles.sheetHead}><Text style={styles.sheetTitle}>Scan to join.</Text><IconButton accessibilityLabel="Close" color={colors.ink} name="close" onPress={onClose} size={19} style={styles.sheetClose} /></View>
     {/* Only the bar team hands out host and bartender roles; a guest can still bring friends in. */}
-    {canManage ? <View style={styles.roleSwitch}>{ROLES.map((item) => <Pressable key={item} onPress={() => onRole(item)} style={[styles.roleSwitchItem, role === item && styles.roleSwitchSelected]}><Text style={[styles.roleSwitchText, role === item && styles.roleSwitchTextSelected]}>{ROLE_LABELS[item].singular}</Text></Pressable>)}</View> : null}
+    {canManage ? <View onLayout={(layout) => setRoleTrackWidth(layout.nativeEvent.layout.width)} style={styles.roleSwitch}>
+      {roleTrackWidth ? <Animated.View pointerEvents="none" style={[styles.roleSwitchThumb, { width: roleThumbWidth, transform: [{ translateX: roleSlide.interpolate({ inputRange: [0, ROLES.length - 1], outputRange: [0, roleThumbWidth * (ROLES.length - 1)] }) }] }]} /> : null}
+      {ROLES.map((item, index) => <Pressable accessibilityRole="tab" accessibilityState={{ selected: role === item }} key={item} onPress={() => selectRole(item)} style={styles.roleSwitchItem}><View style={styles.roleSwitchLabel}><Text style={styles.roleSwitchText}>{ROLE_LABELS[item].singular}</Text><Animated.Text style={[styles.roleSwitchTextSelected, { opacity: roleSlide.interpolate({ inputRange: [index - 1, index, index + 1], outputRange: [0, 1, 0], extrapolate: 'clamp' }) }]}>{ROLE_LABELS[item].singular}</Animated.Text></View></Pressable>)}
+    </View> : null}
     {url ? <>
       <View style={styles.qr}><QRCode backgroundColor={colors.inverse} color={colors.ink} quietZone={10} size={205} value={url} /></View>
-      <Text style={styles.qrHint}>Scanning joins as {role} immediately. The link stays live for as long as the event is running.</Text>
       <View style={styles.inviteActions}>
         <SpringPressable containerStyle={styles.inviteActionWrap} onPress={() => copy(url)} style={styles.copyLink}><WiggleIcon color={colors.ink} name={copied ? 'checkmark' : 'link-outline'} size={17} /><Text style={styles.copyLinkText}>{copied ? 'Copied' : 'Copy link'}</Text></SpringPressable>
         <SpringPressable containerStyle={styles.inviteActionWrap} onPress={() => void Share.share({ message: `Join ${event.title} as ${role}: ${url}` })} style={styles.share}><WiggleIcon color={colors.inverse} name="share-outline" size={17} /><Text style={styles.shareText}>Share</Text></SpringPressable>
       </View>
       <SpringPressable onPress={onPoster} style={styles.posterAction}>
-        <View style={styles.posterCopy}><Text style={styles.posterTitle}>Printable sign</Text><Text style={styles.posterCaption}>An A4 poster for the bar, so nobody has to find you</Text></View>
+        <Text style={styles.posterTitle}>Printable sign</Text>
         <WiggleIcon color={colors.ink} name="print-outline" size={19} />
       </SpringPressable>
     </> : <View style={styles.qrFallback}>
@@ -1068,7 +1198,7 @@ function isWalkUp(request: DrinkRequest) {
 
 /** Who the drink is for. A walk-up shows the typed name, never whoever keyed it in. */
 function orderFor(request: DrinkRequest) {
-  const typed = (request.notes ?? '').match(/^(?:Walk-up for|For) (.+)$/);
+  const typed = (request.notes ?? '').match(/^(?:Walk-up for|For) ([^\n]+)/);
   return typed?.[1]?.trim() || request.requester_name;
 }
 
@@ -1120,11 +1250,11 @@ const styles = StyleSheet.create({
   nudgeText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
   cancelOrderButton: { height: 58, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   cancelOrderButtonText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 12 },
-  wrappedCard: { borderRadius: 28, backgroundColor: colors.ink, padding: 22 },
+  wrappedCard: { borderRadius: 25, backgroundColor: colors.ink, paddingHorizontal: 19, paddingVertical: 17 },
   wrappedKicker: { color: colors.onInk, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.5 },
-  wrappedTitle: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 29, lineHeight: 35, letterSpacing: -1.3, marginTop: 11 },
-  wrappedBody: { color: colors.onInk, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 9, maxWidth: 280 },
-  wrappedAction: { height: 56, borderRadius: 18, backgroundColor: colors.inverse, paddingHorizontal: 18, marginTop: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  wrappedTitle: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 25, lineHeight: 30, letterSpacing: -1.1, marginTop: 7 },
+  wrappedBody: { color: colors.onInk, fontFamily: fonts.regular, fontSize: 10, lineHeight: 15, marginTop: 5, maxWidth: 290 },
+  wrappedAction: { height: 46, borderRadius: 15, backgroundColor: colors.inverse, paddingHorizontal: 15, marginTop: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   wrappedActionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
   blockHead: { marginTop: 34, marginBottom: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6 },
@@ -1135,6 +1265,8 @@ const styles = StyleSheet.create({
   crowdGroupLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.3 },
   crowdGroupCount: { color: colors.faint, fontFamily: fonts.medium, fontSize: 7 },
   crowdList: { gap: 15, paddingRight: 20 },
+  morePeople: { alignSelf: 'flex-start', minHeight: 36, marginTop: 10, justifyContent: 'center' },
+  morePeopleText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10 },
   crowdPerson: { width: 60, alignItems: 'center' },
   crowdName: { width: 66, color: colors.ink, fontFamily: fonts.medium, fontSize: 8, textAlign: 'center', marginTop: 8 },
   promptCopy: { flex: 1, marginLeft: 13, marginRight: 10 },
@@ -1163,7 +1295,6 @@ const styles = StyleSheet.create({
   pipEdge: { height: 32, borderRadius: 7 },
   barEmpty: { borderRadius: 26, backgroundColor: colors.surface, paddingHorizontal: 28, paddingVertical: 34, alignItems: 'center', marginTop: 14 },
   barEmptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, marginTop: 14 },
-  barEmptyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 7 },
   barEdit: { height: 60, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, marginTop: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   barEditText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
   barSummary: { flexDirection: 'row', marginTop: 26, paddingVertical: 4 },
@@ -1177,7 +1308,6 @@ const styles = StyleSheet.create({
   barIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   barIconEmpty: { backgroundColor: colors.inverse },
   onInkTitle: { color: colors.inverse },
-  onInkCaption: { color: colors.onInk },
   leaderPeek: { minHeight: 72, borderRadius: 22, backgroundColor: colors.surface, paddingHorizontal: 14, marginTop: 12, flexDirection: 'row', alignItems: 'center' },
   leaderBadge: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   avatar: { width: 45, height: 45, borderRadius: 17, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
@@ -1188,41 +1318,62 @@ const styles = StyleSheet.create({
   exit: { height: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   exitBusy: { opacity: .5 },
   exitText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10.5 },
-  ordersIntro: { marginBottom: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  ordersIntro: { marginBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   ordersIntroCopy: { flex: 1, marginRight: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   queueCount: { minWidth: 30, height: 30, borderRadius: 11, paddingHorizontal: 8, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   queueCountText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13, letterSpacing: -.2 },
   addOrderWrap: { alignSelf: 'auto' },
   addOrder: { width: 48, height: 48, borderRadius: 17, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  ordersActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  ordersActions: { flexDirection: 'row', alignItems: 'center', gap: 10, marginLeft: 10 },
   editBar: { width: 48, height: 48, borderRadius: 17, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  orderViewRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  orderViewRowGuest: { justifyContent: 'flex-end' },
+  orderViewToggle: { flexDirection: 'row', padding: 3, gap: 2, borderRadius: 12, backgroundColor: colors.surface },
+  orderViewOption: { width: 32, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  orderViewSelected: { backgroundColor: colors.ink },
   sectionHead: { minHeight: 55, marginBottom: 16, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   sectionTitle: { color: colors.ink, fontFamily: fonts.medium, fontSize: 20, letterSpacing: -.7 },
   sectionSubtitle: { color: colors.muted, fontFamily: fonts.regular, fontSize: 8, marginTop: 5 },
   sectionCount: { minWidth: 28, height: 28, borderRadius: 10, backgroundColor: colors.surface, color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, textAlign: 'center', textAlignVertical: 'center', paddingTop: 8 },
   orderList: { gap: 12 },
-  orderCard: { borderRadius: 26, backgroundColor: colors.surface, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 18 },
+  orderGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
+  orderGridItem: { width: '48.5%' },
+  moreOrders: { minHeight: 48, marginTop: 14, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  moreOrdersText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
+  orderCard: { borderRadius: 28, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 18, overflow: 'hidden' },
+  orderCardCompact: { borderRadius: 19, paddingHorizontal: 12, paddingTop: 13, paddingBottom: 12, minHeight: 173 },
   orderHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   orderWho: { flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 12 },
   orderWhoCopy: { flex: 1, marginLeft: 11 },
+  orderWhoCopyCompact: { flex: 1 },
   orderForLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.1 },
-  orderForName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 19, letterSpacing: -.6, marginTop: 4 },
+  orderForName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 17, letterSpacing: -.5, marginTop: 3 },
+  orderForNameCompact: { fontSize: 11, marginTop: 0 },
   orderLogged: { color: colors.faint, fontFamily: fonts.regular, fontSize: 9, marginTop: 4 },
   undoWrap: { alignItems: 'center', marginTop: 16 },
   undoInline: { color: colors.onInk, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: .4, textDecorationLine: 'underline' },
   undoTrack: { width: 74, height: 2, borderRadius: 1, backgroundColor: colors.onInkLine, marginTop: 10, overflow: 'hidden' },
   undoDrain: { width: '100%', height: 2, borderRadius: 1, backgroundColor: colors.inverse, transformOrigin: 'left' },
-  orderWait: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: .6 },
-  orderName: { color: colors.ink, fontFamily: fonts.regular, fontSize: 24, lineHeight: 29, letterSpacing: -1, marginTop: 20 },
+  orderTiming: { alignItems: 'flex-end', gap: 4 },
+  orderSequence: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 11, letterSpacing: -.2 },
+  orderWait: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: .8, textTransform: 'uppercase' },
+  orderName: { color: colors.ink, fontFamily: fonts.regular, fontSize: 26, lineHeight: 31, letterSpacing: -1.15, marginTop: 20 },
+  orderNameCompact: { fontSize: 17, lineHeight: 21, letterSpacing: -.6, marginTop: 13, minHeight: 42 },
   orderMeta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 16, textTransform: 'capitalize', marginTop: 7 },
+  serveSpec: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 11 },
+  ratioBadge: { minWidth: 43, height: 28, borderRadius: 10, backgroundColor: colors.ink, paddingHorizontal: 9, alignItems: 'center', justifyContent: 'center' },
+  ratioBadgeText: { color: colors.inverse, fontFamily: fonts.extraBold, fontSize: 11, letterSpacing: -.2 },
+  serveSpecText: { flex: 1, color: colors.muted, fontFamily: fonts.semibold, fontSize: 8.5, textTransform: 'capitalize' },
   orderNote: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 10 },
   orderNoteText: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 9 },
   guestCard: { borderRadius: 26, backgroundColor: colors.surface, paddingHorizontal: 22, paddingTop: 20, paddingBottom: 8 },
+  guestCardCompact: { borderRadius: 19, paddingHorizontal: 12, paddingTop: 13 },
   guestStatus: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   guestStatusLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   guestStatusText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.5 },
   guestWait: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 9 },
   guestDrink: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 33, letterSpacing: -1.2, marginTop: 22 },
+  guestDrinkCompact: { fontSize: 17, lineHeight: 21, letterSpacing: -.6, marginTop: 13 },
   guestSpec: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 17, textTransform: 'capitalize', marginTop: 7 },
   guestFoot: { minHeight: 62, marginTop: 18, borderTopWidth: 1, borderTopColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 11 },
   guestBartender: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 11 },
@@ -1232,9 +1383,11 @@ const styles = StyleSheet.create({
   orderAgain: { height: 58, borderRadius: 19, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   orderAgainText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
   doneOrder: { height: 54, borderRadius: 18, backgroundColor: colors.ink, paddingHorizontal: 18, marginTop: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  doneOrderCompact: { height: 40, borderRadius: 12, paddingHorizontal: 11, marginTop: 12 },
   doneOrderText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
-  orderWash: { ...StyleSheet.absoluteFillObject, borderRadius: 26, backgroundColor: colors.ink, transformOrigin: 'bottom' },
-  orderServed: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 14 },
+  doneOrderTextCompact: { fontSize: 10 },
+  orderWash: { ...StyleSheet.absoluteFill, borderRadius: 26, backgroundColor: colors.ink, transformOrigin: 'bottom' },
+  orderServed: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 14 },
   orderServedTick: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' },
   orderServedText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12, letterSpacing: 1.4 },
   recentLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.3, marginTop: 36, marginBottom: 6 },
@@ -1245,13 +1398,14 @@ const styles = StyleSheet.create({
   recentStatus: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: .5 },
   recentStatusDone: { color: colors.ink },
   cameraMiniWrap: { alignSelf: 'auto' },
+  galleryHeadActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  downloadMini: { width: 44, height: 44, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, alignItems: 'center', justifyContent: 'center' },
   cameraMini: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+  viewAllPhotos: { minHeight: 52, marginTop: 14, paddingHorizontal: 16, borderRadius: 17, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  viewAllPhotosText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   photoWrap: { width: '49.2%', aspectRatio: .88 },
   photo: { width: '100%', height: '100%', borderRadius: 16, backgroundColor: colors.surface },
-  previewMoment: { flex: 1, borderRadius: 16, padding: 14, justifyContent: 'flex-end', overflow: 'hidden' },
-  previewMomentLabel: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 10, marginTop: 8 },
-  previewTag: { position: 'absolute', right: 11, top: 11, color: '#FFFFFF99', fontFamily: fonts.semibold, fontSize: 6, letterSpacing: 1.1 },
   topHead: { marginBottom: 18, paddingBottom: 18, borderBottomWidth: 1, borderBottomColor: colors.line },
   podium: { marginTop: 16, flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   podiumColumn: { flex: 1, alignItems: 'center' },
@@ -1261,7 +1415,6 @@ const styles = StyleSheet.create({
   podiumRingFirst: { borderWidth: 2, borderColor: colors.ink },
   podiumName: { maxWidth: 100, color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, textAlign: 'center', marginTop: 9 },
   podiumNameFirst: { fontSize: 11 },
-  podiumTag: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 6, letterSpacing: 1, marginTop: 3 },
   podiumServeNumber: { color: colors.ink, fontFamily: fonts.medium, fontSize: 18, letterSpacing: -.7, marginTop: 7 },
   podiumServeNumberFirst: { fontSize: 25 },
   podiumServeLabel: { color: colors.muted, fontFamily: fonts.regular, fontSize: 7, marginTop: 1 },
@@ -1287,10 +1440,6 @@ const styles = StyleSheet.create({
   serveCopy: { alignItems: 'flex-end' },
   serveNumber: { color: colors.ink, fontFamily: fonts.medium, fontSize: 17, letterSpacing: -.5 },
   serveLabel: { color: colors.muted, fontFamily: fonts.regular, fontSize: 7, marginTop: 1 },
-  previewInvite: { minHeight: 54, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 14, marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  previewInviteText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 8 },
-  previewInviteAction: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  previewInviteActionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 8 },
   empty: { minHeight: 190, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 },
   emptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12, marginTop: 10 },
   emptyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, lineHeight: 15, textAlign: 'center', marginTop: 5 },
@@ -1299,28 +1448,25 @@ const styles = StyleSheet.create({
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000066' },
   inviteSheet: { minHeight: 550, borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, padding: 22 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sheetKicker: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 },
-  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 35, letterSpacing: -1.2, marginTop: 5 },
+  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 35, letterSpacing: -1.2 },
   sheetClose: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   roleSwitch: { height: 46, borderRadius: 16, padding: 4, backgroundColor: colors.surface, flexDirection: 'row', marginTop: 21 },
-  roleSwitchItem: { flex: 1, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  roleSwitchSelected: { backgroundColor: colors.ink },
-  roleSwitchText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9 },
-  roleSwitchTextSelected: { color: colors.inverse },
+  roleSwitchThumb: { position: 'absolute', left: 4, top: 4, bottom: 4, borderRadius: 12, backgroundColor: colors.ink },
+  roleSwitchItem: { flex: 1, zIndex: 1, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  roleSwitchLabel: { alignItems: 'center', justifyContent: 'center' },
+  roleSwitchText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11 },
+  roleSwitchTextSelected: { position: 'absolute', color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },
   qr: { alignSelf: 'center', marginTop: 24, borderRadius: 20, overflow: 'hidden' },
-  qrHint: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, lineHeight: 15, textAlign: 'center', marginTop: 13, paddingHorizontal: 12 },
   qrFallback: { alignItems: 'center', paddingTop: 46, paddingHorizontal: 6 },
   qrFallbackTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, marginTop: 14 },
-  qrFallbackText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 17, textAlign: 'center', maxWidth: 280, marginTop: 8 },
+  qrFallbackText: { display: 'none' },
   qrFallbackCode: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 30, lineHeight: 37, letterSpacing: 7, marginTop: 26, marginBottom: 26 },
-  inviteActions: { flexDirection: 'row', gap: 9, marginTop: 18 },
+  inviteActions: { flexDirection: 'row', gap: 9, marginTop: 22 },
   inviteActionWrap: { flex: 1 },
   copyLink: { height: 54, borderRadius: 18, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   copyLinkText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
-  posterAction: { minHeight: 66, borderRadius: 18, backgroundColor: colors.surface, paddingHorizontal: 17, marginTop: 9, flexDirection: 'row', alignItems: 'center' },
-  posterCopy: { flex: 1, marginRight: 12 },
+  posterAction: { minHeight: 66, borderRadius: 18, backgroundColor: colors.surface, paddingHorizontal: 17, marginTop: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   posterTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  posterCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 4 },
   share: { height: 54, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   shareText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },
 });

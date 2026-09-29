@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
+import type { Session } from '@supabase/supabase-js';
 import {
   ActivityIndicator,
   Animated,
@@ -20,13 +21,18 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { IconButton, SpringPressable, WiggleIcon } from '../components/Motion';
-import { supabase } from '../lib/supabase';
-import { isHandleAvailable, isValidHandle, normalizeHandle } from '../lib/profile';
+import { GoogleLogo } from '../components/GoogleLogo';
+import { authRedirectUrl, signInWithGoogle } from '../lib/googleAuth';
+import { signInWithPasswordResilient } from '../lib/emailAuth';
+import { isNetworkFailure } from '../lib/network';
+import { supabase, waitForPersistedSession } from '../lib/supabase';
+import { isValidHandle, normalizeHandle } from '../lib/profile';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
-type SignInProps = NativeStackScreenProps<RootStackParamList, 'SignIn'>;
-type SignUpProps = NativeStackScreenProps<RootStackParamList, 'SignUp'>;
+type AuthCompletionProps = { onAuthenticated?: (session: Session) => void };
+type SignInProps = NativeStackScreenProps<RootStackParamList, 'SignIn'> & AuthCompletionProps;
+type SignUpProps = NativeStackScreenProps<RootStackParamList, 'SignUp'> & AuthCompletionProps;
 type AuthProps = (SignInProps | SignUpProps) & { mode: 'signIn' | 'signUp' };
 
 export function SignInScreen(props: SignInProps) {
@@ -37,22 +43,45 @@ export function SignUpScreen(props: SignUpProps) {
   return <AuthScreen {...props} mode="signUp" />;
 }
 
-function AuthScreen({ navigation, mode }: AuthProps) {
+function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
   const isSignUp = mode === 'signUp';
   const scrollRef = useRef<ScrollView>(null);
+  const submitInFlight = useRef(false);
+  const mounted = useRef(true);
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [mode]);
 
+  useEffect(() => {
+    mounted.current = true;
+    void supabase?.auth.getSession().then(({ data }) => {
+      if (data.session && mounted.current) onAuthenticated?.(data.session);
+    }).catch(() => undefined);
+
+    const subscription = supabase?.auth.onAuthStateChange((_event, session) => {
+      if (!session || !mounted.current) return;
+      setMessage(null);
+      setLoading(false);
+      setGoogleLoading(false);
+      onAuthenticated?.(session);
+    });
+    return () => {
+      mounted.current = false;
+      subscription?.data.subscription.unsubscribe();
+    };
+  }, [onAuthenticated]);
+
   const submit = async () => {
+    if (submitInFlight.current) return;
     setMessage(null);
     const cleanEmail = email.trim().toLowerCase();
 
@@ -64,7 +93,7 @@ function AuthScreen({ navigation, mode }: AuthProps) {
       return;
     }
 
-    if (password.length < 8) {
+    if (isSignUp && password.length < 8) {
       setMessage('Use at least 8 characters for your password.');
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
@@ -81,44 +110,103 @@ function AuthScreen({ navigation, mode }: AuthProps) {
       return;
     }
 
+    submitInFlight.current = true;
     setLoading(true);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
-    if (isSignUp) {
-      try {
-        if (!(await isHandleAvailable(cleanHandle))) {
-          setLoading(false);
-          setMessage(`@${cleanHandle} is already taken.`);
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-          return;
-        }
-      } catch {
-        setLoading(false);
-        setMessage('Could not check that handle. Try again.');
+    let result;
+    try {
+      result = isSignUp
+        ? await supabase.auth.signUp({
+            email: cleanEmail,
+            password,
+            options: {
+              data: { display_name: name.trim(), handle: cleanHandle },
+              emailRedirectTo: authRedirectUrl,
+            },
+          })
+        : await signInWithPasswordResilient(cleanEmail, password);
+    } catch (error) {
+      const persistedSession = isNetworkFailure(error)
+        ? await waitForPersistedSession()
+        : null;
+      submitInFlight.current = false;
+      if (mounted.current) setLoading(false);
+      if (persistedSession) {
+        onAuthenticated?.(persistedSession);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         return;
       }
-    }
-
-    const result = isSignUp
-      ? await supabase.auth.signUp({
-          email: cleanEmail,
-          password,
-          options: { data: { display_name: name.trim(), handle: cleanHandle } },
-        })
-      : await supabase.auth.signInWithPassword({ email: cleanEmail, password });
-
-    setLoading(false);
-
-    if (result.error) {
-      const duplicateHandle = isSignUp && /database error|duplicate|unique/i.test(result.error.message);
-      setMessage(duplicateHandle ? `@${cleanHandle} is already taken.` : result.error.message);
+      if (mounted.current) setMessage('Could not reach the account service. Try again.');
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
 
+    submitInFlight.current = false;
+    if (mounted.current) setLoading(false);
+
+    if (result.error) {
+      const persistedSession = isNetworkFailure(result.error)
+        ? await waitForPersistedSession()
+        : null;
+      if (persistedSession) {
+        onAuthenticated?.(persistedSession);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        return;
+      }
+      const duplicateHandle = isSignUp && /database error|duplicate|unique/i.test(result.error.message);
+      const networkFailure = isNetworkFailure(result.error);
+      if (mounted.current) setMessage(
+        duplicateHandle
+          ? `@${cleanHandle} is already taken.`
+          : networkFailure
+            ? 'Could not reach the account service. Check your connection and try again.'
+            : result.error.message,
+      );
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+
+    if (result.data.session) onAuthenticated?.(result.data.session);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     if (isSignUp && !result.data.session) {
       setMessage('Check your email to confirm your account.');
+    }
+  };
+
+  const submitGoogle = async () => {
+    if (submitInFlight.current) return;
+    submitInFlight.current = true;
+    setMessage(null);
+    setGoogleLoading(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+    try {
+      const result = await signInWithGoogle();
+      if (result.status === 'success') {
+        onAuthenticated?.(result.session);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    } catch (error) {
+      const networkFailure = isNetworkFailure(error);
+      const persistedSession = networkFailure
+        ? await waitForPersistedSession()
+        : null;
+      if (persistedSession) {
+        onAuthenticated?.(persistedSession);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        return;
+      }
+      const nextMessage = networkFailure
+        ? 'Could not reach Google sign-in. Check your connection and try again.'
+        : error instanceof Error
+          ? error.message
+          : 'Could not sign in with Google. Try again.';
+      setMessage(nextMessage);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      submitInFlight.current = false;
+      if (mounted.current) setGoogleLoading(false);
     }
   };
 
@@ -148,7 +236,7 @@ function AuthScreen({ navigation, mode }: AuthProps) {
                 size={21}
                 style={styles.backButton}
               />
-              <Text style={styles.wordmark}>DRINK</Text>
+              <Text style={styles.wordmark}>DRINK2</Text>
               <View style={styles.headerBalance} />
             </View>
 
@@ -162,6 +250,32 @@ function AuthScreen({ navigation, mode }: AuthProps) {
             </View>
 
             <View style={[styles.form, isSignUp && styles.signUpForm]}>
+              {Platform.OS === 'android' && (
+                <>
+                  <SpringPressable
+                    accessibilityLabel={isSignUp ? 'Sign up with Google' : 'Sign in with Google'}
+                    accessibilityRole="button"
+                    disabled={loading || googleLoading}
+                    onPress={submitGoogle}
+                    style={[styles.googleButton, (loading || googleLoading) && styles.pressed]}
+                  >
+                    {googleLoading ? (
+                      <ActivityIndicator color={colors.ink} size="small" />
+                    ) : (
+                      <GoogleLogo size={20} />
+                    )}
+                    <Text style={styles.googleButtonLabel}>Continue with Google</Text>
+                    <View style={styles.googleButtonBalance} />
+                  </SpringPressable>
+
+                  <View style={styles.dividerRow}>
+                    <View style={styles.dividerLine} />
+                    <Text style={styles.dividerText}>or</Text>
+                    <View style={styles.dividerLine} />
+                  </View>
+                </>
+              )}
+
               {isSignUp && (
                 <>
                   <Field
@@ -224,14 +338,14 @@ function AuthScreen({ navigation, mode }: AuthProps) {
 
               <SubmitButton
                 label={isSignUp ? 'Create account' : 'Continue'}
-                loading={loading}
+                loading={loading || googleLoading}
                 onPress={submit}
               />
             </View>
 
             <View style={styles.alternateRow}>
               <Text style={styles.alternateText}>
-                {isSignUp ? 'Already have an account?' : 'New to DRINK?'}
+                {isSignUp ? 'Already have an account?' : 'New to drink2?'}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -401,6 +515,37 @@ const styles = StyleSheet.create({
   },
   form: { gap: 12 },
   signUpForm: { gap: 8 },
+  googleButton: {
+    minHeight: 58,
+    borderRadius: 29,
+    borderWidth: 1,
+    borderColor: colors.ink,
+    paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.canvas,
+  },
+  googleButtonLabel: {
+    color: colors.ink,
+    fontFamily: fonts.semibold,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  googleButtonBalance: { width: 19 },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginVertical: 3,
+  },
+  dividerLine: { flex: 1, height: 1, backgroundColor: colors.surface },
+  dividerText: {
+    color: colors.muted,
+    fontFamily: fonts.medium,
+    fontSize: 11,
+    lineHeight: 16,
+  },
   field: {
     minHeight: 68,
     borderRadius: 19,

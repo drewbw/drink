@@ -10,6 +10,8 @@ import { ROLE_LABELS, type EventRole } from '../lib/events';
 import { joinEventWithRole, previewEventJoin, type EventJoinPreview } from '../lib/invites';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
+import { LoadFailure } from '../components/LoadFailure';
+import { withTimeout } from '../lib/network';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'JoinRole'>;
 const ROLES: Array<{ role: EventRole; icon: keyof typeof Ionicons.glyphMap; caption: string }> = [
@@ -24,23 +26,26 @@ export function JoinRoleScreen({ navigation, route }: Props) {
   const [selectedRole, setSelectedRole] = useState<EventRole | null>(invitedRole ?? null);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
-    void previewEventJoin({ token, code }).then(async (result) => {
+    setLoadError(false);
+    void withTimeout(previewEventJoin({ token, code })).then(async (result) => {
       if (!active) return;
       setPreview(result);
       if (autoJoin && invitedRole) {
-        const joined = await joinEventWithRole({ token, code, role: invitedRole });
+        const joined = await withTimeout(joinEventWithRole({ token, code, role: invitedRole }));
         if (!active) return;
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         navigation.replace('EventDetails', { eventId: joined.event_id });
       }
     }).catch(() => {
-      Alert.alert('Invitation unavailable', 'This event invitation is invalid.', [{ text: 'Back home', onPress: () => navigation.popToTop() }]);
+      if (active) setLoadError(true);
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [autoJoin, code, invitedRole, navigation, token]);
+  }, [autoJoin, code, invitedRole, navigation, token, attempt]);
 
   const join = async () => {
     if (!selectedRole) return;
@@ -57,6 +62,7 @@ export function JoinRoleScreen({ navigation, route }: Props) {
   };
 
   if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
+  if (loadError) return <LoadFailure message="The invitation could not be loaded. Check the code and your connection." onBack={() => navigation.goBack()} onRetry={() => { setLoading(true); setAttempt((value) => value + 1); }} />;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>

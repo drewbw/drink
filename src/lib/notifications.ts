@@ -1,57 +1,109 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
+import { getSessionUser, supabase } from './supabase';
+import { getPreferences, notificationEnabled } from './preferences';
+import { withTimeout } from './network';
+import { playSound } from './sounds';
 
-import { supabase } from './supabase';
+const BELL_CHANNEL = 'drink-bell-v1';
+const SILENT_CHANNEL = 'drink-silent-v1';
+const TOKEN_KEY = 'drink2-push-registration';
+const recentNotifications = new Map<string, number>();
+let registration: Promise<{ registered: boolean; reason?: string }> | null = null;
+
+function duplicateNotification(key: string) {
+  const now = Date.now();
+  for (const [id, at] of recentNotifications) if (now - at > 120_000) recentNotifications.delete(id);
+  if (recentNotifications.has(key)) return true;
+  recentNotifications.set(key, now);
+  return false;
+}
 
 export function configureNotificationPresentation() {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-      shouldShowBanner: true,
-      shouldShowList: true,
-    }),
+    handleNotification: async (notification) => {
+      const data = notification.request.content.data ?? {};
+      const kind = data.notificationKind ?? 'new-order';
+      const key = `${kind}:${(kind === 'new-order' || kind === 'drink-ready' ? data.requestId : data.notificationId) ?? notification.request.identifier}`;
+      const show = notificationEnabled(kind) && !duplicateNotification(key);
+      return { shouldPlaySound: show && getPreferences().notification_sound, shouldSetBadge: false, shouldShowBanner: show, shouldShowList: show };
+    },
   });
 }
 
-export async function registerPushNotifications() {
-  if (!supabase || !Device.isDevice || !['ios', 'android'].includes(Platform.OS)) return false;
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('drink-orders', {
-      name: 'Drink orders',
-      importance: Notifications.AndroidImportance.HIGH,
-      sound: 'default',
-      vibrationPattern: [0, 180, 80, 220],
-    });
-  }
-  const current = await Notifications.getPermissionsAsync();
-  const permission = current.status === 'granted' ? current : await Notifications.requestPermissionsAsync();
-  if (permission.status !== 'granted') return false;
-  const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
-  if (!projectId) return false;
+export async function configureNotificationChannels() {
+  if (Platform.OS !== 'android') return;
+  await Promise.all([
+    Notifications.setNotificationChannelAsync(BELL_CHANNEL, { name: 'Drink2 bell', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 80, 60, 100] }),
+    Notifications.setNotificationChannelAsync(SILENT_CHANNEL, { name: 'Drink2 silent alerts', importance: Notifications.AndroidImportance.HIGH, sound: null, enableVibrate: false }),
+  ]);
+}
+
+export function registerPushNotifications(requestPermission = false) {
+  if (registration) return registration;
+  registration = register(requestPermission).finally(() => { registration = null; });
+  return registration;
+}
+
+async function register(requestPermission: boolean): Promise<{ registered: boolean; reason?: string }> {
+  if (Constants.appOwnership === 'expo') return { registered: false, reason: 'Remote notifications require the installed release. Expo Go supports in-app sounds only.' };
+  if (!supabase || !Device.isDevice || !['ios', 'android'].includes(Platform.OS)) return { registered: false, reason: 'Notifications require a physical phone.' };
   try {
-    const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-    const { data: userData } = await supabase.auth.getUser();
-    if (!userData.user) return false;
-    const { error } = await supabase.from('device_push_tokens').upsert({
-      user_id: userData.user.id,
-      expo_push_token: token,
-      platform: Platform.OS,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'expo_push_token' });
-    return !error;
+    const { data } = await getSessionUser();
+    const userId = data.user?.id;
+    if (!userId) return { registered: false, reason: 'Please sign in again.' };
+    await withTimeout(configureNotificationChannels(), 5_000);
+    const current = await Notifications.getPermissionsAsync();
+    const permission = current.granted || !requestPermission ? current : await Notifications.requestPermissionsAsync();
+    if (!permission.granted) return { registered: false, reason: 'Allow notifications in your phone settings.' };
+    const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+    if (!projectId) return { registered: false, reason: 'Notification project is missing.' };
+    const token = (await withTimeout(Notifications.getExpoPushTokenAsync({ projectId }), 12_000)).data;
+    // A permission dialog/token fetch can outlive logout or an account switch.
+    if ((await getSessionUser()).data.user?.id !== userId) return { registered: false };
+    const { error } = await withTimeout(supabase.rpc('register_device_push_token', { token, device_platform: Platform.OS }));
+    if (error) throw error;
+    await AsyncStorage.setItem(TOKEN_KEY, JSON.stringify({ userId, token }));
+    return { registered: true };
   } catch {
-    return false;
+    return { registered: false, reason: 'Could not register this phone. Check your connection and notification setup, then retry.' };
   }
 }
 
-export async function showLocalDrinkNotification(title: string, body: string, eventId: string) {
+export async function unregisterPushNotifications() {
+  if (!supabase) return false;
+  try {
+    const cached = await AsyncStorage.getItem(TOKEN_KEY);
+    if (!cached) return true;
+    const { token } = JSON.parse(cached) as { token: string };
+    const { error } = await withTimeout(supabase.from('device_push_tokens').delete().eq('expo_push_token', token), 6_000);
+    if (error) return false;
+    await AsyncStorage.removeItem(TOKEN_KEY);
+    return true;
+  } catch { return false; }
+}
+
+export async function showLocalDrinkNotification(title: string, body: string, eventId: string, requestId: string) {
+  if (AppState.currentState !== 'active' || !notificationEnabled('new-order')) return;
+  await configureNotificationChannels();
+  const audible = getPreferences().notification_sound;
   await Notifications.scheduleNotificationAsync({
-    content: { title, body, sound: 'default', data: { eventId, screen: 'EventDetails' } },
-    trigger: null,
+    content: { title, body, sound: audible ? 'bell.wav' : false, data: { eventId, requestId, screen: 'EventDetails', notificationKind: 'new-order' } },
+    trigger: Platform.OS === 'android' ? { channelId: audible ? BELL_CHANNEL : SILENT_CHANNEL } : null,
   });
 }
 
+/** Bartender confirmation is an in-app effect; the guest receives a server-generated push. */
+export async function showDeliveredDrinkNotification(_drinkName: string, _eventId: string) { playSound('success'); }
+
+export async function previewNotificationBell() {
+  await configureNotificationChannels();
+  await Notifications.scheduleNotificationAsync({
+    content: { title: 'DRINK2', body: 'Your drink is ready.', sound: getPreferences().notification_sound ? 'bell.wav' : false, data: { notificationKind: 'drink-ready' } },
+    trigger: Platform.OS === 'android' ? { channelId: getPreferences().notification_sound ? BELL_CHANNEL : SILENT_CHANNEL } : null,
+  });
+}
 export { Notifications };

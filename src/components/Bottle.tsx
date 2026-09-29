@@ -119,7 +119,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   liquid: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-  pour: StyleSheet.absoluteFillObject,
+  pour: StyleSheet.absoluteFill,
   wave: { position: 'absolute', left: (INNER - WAVE) / 2, top: -5, width: WAVE, height: WAVE, borderRadius: WAVE * .41 },
   waveBack: { top: -9, opacity: .45 },
   label: { position: 'absolute', left: 0, right: 0, top: 22, height: 17, backgroundColor: '#FFFFFFC7' },

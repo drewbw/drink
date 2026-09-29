@@ -78,8 +78,8 @@ export function OptionDrum({ index, items, onConfirm, onIndex }: Props) {
     >
       {items.map((item, at) => {
         const range = [(at - 1) * snap, at * snap, (at + 1) * snap];
-        const scale = offset.interpolate({ inputRange: range, outputRange: [.82, 1, .82], extrapolate: 'clamp' });
-        const fade = offset.interpolate({ inputRange: range, outputRange: [.4, 1, .4], extrapolate: 'clamp' });
+        const scale = offset.interpolate({ inputRange: range, outputRange: [.88, 1, .88], extrapolate: 'clamp' });
+        const fade = offset.interpolate({ inputRange: range, outputRange: [.34, 1, .34], extrapolate: 'clamp' });
         const on = at === index;
         return (
           <Animated.View key={item.key} style={{ opacity: fade, transform: [{ scale }] }}>
@@ -92,7 +92,7 @@ export function OptionDrum({ index, items, onConfirm, onIndex }: Props) {
             >
               <View style={[styles.swatch, item.tint ? { backgroundColor: item.tint } : styles.swatchEmpty, on && styles.swatchOn]}>
                 {/* Over a poured colour the icon always stays ink; only the bare outline flips. */}
-                {item.icon ? <Ionicons color={item.tint ? colors.ink : on ? colors.inverse : colors.ink} name={item.icon} size={19} /> : null}
+                {item.icon ? <Ionicons color={colors.ink} name={item.icon} size={18} /> : null}
               </View>
               <Text numberOfLines={2} style={[styles.label, on && styles.labelOn]}>{item.label}</Text>
               <Text numberOfLines={1} style={[styles.note, on && styles.noteOn]}>{item.note}</Text>
@@ -107,13 +107,13 @@ export function OptionDrum({ index, items, onConfirm, onIndex }: Props) {
 const styles = StyleSheet.create({
   drum: { flexGrow: 0 },
   track: { alignItems: 'center', paddingVertical: 4 },
-  card: { height: 132, borderRadius: 26, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 17, justifyContent: 'center' },
-  cardOn: { backgroundColor: colors.ink, borderColor: colors.ink },
-  swatch: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  card: { height: 108, borderRadius: 23, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 16, justifyContent: 'center' },
+  cardOn: { backgroundColor: colors.surface, borderColor: colors.ink },
+  swatch: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   swatchEmpty: { borderWidth: 1, borderColor: colors.line, borderStyle: 'dashed' },
   swatchOn: { borderColor: colors.onInkLine },
-  label: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 15, letterSpacing: -.4, marginTop: 15 },
-  labelOn: { color: colors.inverse },
-  note: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 4 },
-  noteOn: { color: colors.onInk },
+  label: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.35, marginTop: 11 },
+  labelOn: { color: colors.ink },
+  note: { color: colors.muted, fontFamily: fonts.regular, fontSize: 8.5, marginTop: 3 },
+  noteOn: { color: colors.muted },
 });

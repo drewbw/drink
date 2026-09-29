@@ -6,6 +6,9 @@ export type FriendProfile = {
   display_name: string;
   handle: string;
   avatar_url: string | null;
+  bio: string | null;
+  rank: 'Rookie' | 'Shaker' | 'Mixer' | 'Pour Pro' | 'Headliner' | 'Elite';
+  friend_count: number;
 };
 
 export type FriendSearchResult = {
@@ -26,9 +29,12 @@ function requireClient() {
 }
 
 export async function getFriends() {
-  const { data, error } = await requireClient().rpc('get_friends');
+  const { data, error } = await requireClient().rpc('get_friend_profile_cards');
   if (error) throw error;
-  return (data ?? []) as FriendProfile[];
+  return ((data ?? []) as Array<Omit<FriendProfile, 'friend_count'> & { friend_count: number | string }>).map((friend) => ({
+    ...friend,
+    friend_count: Number(friend.friend_count),
+  }));
 }
 
 export async function getPendingFriendRequests() {
@@ -40,7 +46,7 @@ export async function getPendingFriendRequests() {
 export async function searchPotentialFriends(term: string) {
   const { data, error } = await requireClient().rpc('search_profiles', { search_term: term.trim() });
   if (error) throw error;
-  return (data ?? []) as FriendSearchResult[];
+  return ((data ?? []) as FriendSearchResult[]).filter((profile) => !/^member_[0-9a-f]{8,13}$/i.test(profile.handle));
 }
 
 export async function sendFriendRequest(profileId: string) {

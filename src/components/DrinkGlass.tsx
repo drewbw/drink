@@ -24,7 +24,7 @@ const BUBBLES = [0.22, 0.4, 0.55, 0.72, 0.86];
  * take up layout, which shunted the glass down the screen every time the mixer changed.
  */
 export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint }: Props) {
-  const width = Math.round(height * .56);
+  const width = Math.round(height * .61);
   const baseHeight = useRef(new Animated.Value(0)).current;
   const mixHeight = useRef(new Animated.Value(0)).current;
   const pour = useRef(new Animated.Value(0)).current;
@@ -54,13 +54,17 @@ export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint
 
   return (
     <View style={[styles.frame, { width, height }]}>
+      <View style={[styles.aura, { width: width * 1.55, height: width * 1.55, borderRadius: width }]} />
+      <View style={[styles.floorShadow, { width: width * .82 }]} />
       <Animated.View
         pointerEvents="none"
         style={[styles.stream, { height: Math.round(height * .34), backgroundColor: mixTint ?? colors.line, opacity: pour, transform: [{ scaleY: pour }] }]}
       />
 
+      <View style={[styles.rimBack, { width: width + 8 }]} />
       <View style={[styles.glass, { width, height }]}>
         <Animated.View style={[styles.liquid, { height: total }]}>
+          <View style={styles.liquidSurface} />
           <Animated.View style={{ height: mixHeight, backgroundColor: mixTint ?? 'transparent' }} />
           <Animated.View style={{ height: baseHeight, backgroundColor: baseTint ?? 'transparent' }} />
 
@@ -70,7 +74,10 @@ export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint
         </Animated.View>
 
         <View pointerEvents="none" style={styles.shine} />
+        <View pointerEvents="none" style={styles.edgeShine} />
+        <View pointerEvents="none" style={styles.baseRefraction} />
       </View>
+      <View style={[styles.rimFront, { width: width + 8 }]} />
     </View>
   );
 }
@@ -99,20 +106,32 @@ function Bubble({ index, left, rise }: { index: number; left: number; rise: numb
 }
 
 const styles = StyleSheet.create({
-  frame: { alignItems: 'center' },
+  frame: { alignItems: 'center', justifyContent: 'flex-end' },
+  aura: { position: 'absolute', alignSelf: 'center', bottom: -22, backgroundColor: '#DDEFF4', opacity: .48 },
+  floorShadow: { position: 'absolute', alignSelf: 'center', bottom: -7, height: 14, borderRadius: 20, backgroundColor: '#16262C', opacity: .1, transform: [{ scaleY: .38 }] },
   // Sits above the rim without claiming a single pixel of layout.
   stream: { position: 'absolute', top: -6, width: 3, borderRadius: 2, transformOrigin: 'bottom' },
   glass: {
-    borderWidth: 1.5,
-    borderColor: colors.line,
-    borderTopLeftRadius: 8,
-    borderTopRightRadius: 8,
-    borderBottomLeftRadius: 22,
-    borderBottomRightRadius: 22,
-    backgroundColor: colors.canvas,
+    borderWidth: 1.3,
+    borderColor: '#B9C9CE',
+    borderTopLeftRadius: 11,
+    borderTopRightRadius: 11,
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
+    backgroundColor: '#FFFFFF70',
     overflow: 'hidden',
+    shadowColor: '#1E343C',
+    shadowOpacity: .12,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 5,
   },
   liquid: { position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden' },
+  liquidSurface: { position: 'absolute', left: 2, right: 2, top: 0, height: 3, borderRadius: 3, backgroundColor: '#FFFFFF73', zIndex: 3 },
   bubble: { position: 'absolute', bottom: 2, backgroundColor: '#FFFFFF' },
-  shine: { position: 'absolute', top: 14, left: 10, width: 4, bottom: 30, borderRadius: 2, backgroundColor: '#FFFFFF59' },
+  shine: { position: 'absolute', top: 18, left: 11, width: 5, bottom: 38, borderRadius: 3, backgroundColor: '#FFFFFFA8' },
+  edgeShine: { position: 'absolute', top: 24, right: 8, width: 2, bottom: 43, borderRadius: 2, backgroundColor: '#FFFFFF80' },
+  baseRefraction: { position: 'absolute', left: 14, right: 14, bottom: 8, height: 10, borderRadius: 10, borderTopWidth: 1.5, borderColor: '#FFFFFF99' },
+  rimBack: { position: 'absolute', top: -3, height: 10, borderRadius: 50, borderWidth: 1.3, borderColor: '#AEBFC5', backgroundColor: '#F8FCFD', zIndex: 0 },
+  rimFront: { position: 'absolute', top: 1, height: 7, borderRadius: 50, borderBottomWidth: 1.7, borderColor: '#E8F2F5', zIndex: 4 },
 });

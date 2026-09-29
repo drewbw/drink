@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getSessionUser, supabase } from './supabase';
 
 export type EventType = 'wedding' | 'party' | 'festival' | 'break' | 'tea' | 'meal' | 'other';
 export type EventRole = 'bartender' | 'host' | 'guest';
@@ -23,6 +23,8 @@ export type DrinkEvent = {
   created_at: string;
   ended_at: string | null;
   ended_by: string | null;
+  guests_can_order_anything: boolean;
+  visibility: 'public' | 'private';
 };
 
 export type DraftPerson = {
@@ -72,102 +74,143 @@ export async function createEvent(input: {
   startsAt?: string;
   people?: DraftPerson[];
   ownRole?: EventRole | null;
+  visibility?: 'public' | 'private';
 }) {
   const client = requireClient();
-  const { data: userData, error: userError } = await client.auth.getUser();
+  const { data: userData, error: userError } = await getSessionUser();
   if (userError || !userData.user) throw userError ?? new Error('Authentication required.');
-
   const { data, error } = await client
-    .from('events')
-    .insert({
-      owner_id: userData.user.id,
-      title: input.title?.trim() || 'Untitled event',
-      event_type: input.eventType ?? 'other',
-      starts_at: input.startsAt ?? new Date().toISOString(),
-      status: 'upcoming',
+    .rpc('create_event_atomic', {
+      input_title: input.title?.trim() || 'Untitled event',
+      input_event_type: input.eventType ?? 'other',
+      input_starts_at: input.startsAt ?? new Date().toISOString(),
+      input_visibility: input.visibility ?? 'private',
+      input_own_role: input.ownRole ?? 'host',
+      input_people: (input.people ?? []).map((person) => ({
+        user_id: person.userId ?? null,
+        name: person.name.trim(),
+        role: person.role,
+      })),
     })
-    .select('*')
     .single();
   if (error) throw error;
-
-  const event = data as DrinkEvent;
-  const { data: profile } = await client.from('profiles').select('display_name').eq('id', userData.user.id).single();
-  const roster = [
-    {
-      event_id: event.id,
-      user_id: userData.user.id,
-      name: profile?.display_name ?? userData.user.email?.split('@')[0] ?? 'Host',
-      role: input.ownRole ?? 'host',
-      added_by: userData.user.id,
-    },
-    ...(input.people ?? []).map((person) => ({
-      event_id: event.id,
-      user_id: person.userId ?? null,
-      name: person.name.trim(),
-      role: person.role,
-      added_by: userData.user.id,
-    })),
-  ];
-  if (roster.length > 0) {
-    const { error: peopleError } = await client.from('event_people').insert(
-      roster,
-    );
-    if (peopleError) {
-      await client.from('events').delete().eq('id', event.id);
-      throw peopleError;
-    }
-  }
-
-  return event;
+  return data as DrinkEvent;
 }
 
 export async function getMyEvents() {
-  const { data, error } = await requireClient()
-    .from('events')
-    .select('*')
-    .neq('status', 'cancelled')
-    .order('starts_at', { ascending: false });
-  if (error) throw error;
-  return (data ?? []) as DrinkEvent[];
+  const client = requireClient();
+  const pageSize = 400;
+  const events: DrinkEvent[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await client.from('events').select('*')
+      .neq('status', 'cancelled')
+      .order('starts_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    events.push(...((data ?? []) as DrinkEvent[]));
+    if (!data || data.length < pageSize) break;
+  }
+  return events;
+}
+
+/** Per-bartender standings must count pours after the first API page too. */
+export async function getEventDrinkServers(eventId: string) {
+  const client = requireClient();
+  const pageSize = 400;
+  const servers: string[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await client.from('event_drinks').select('served_by')
+      .eq('event_id', eventId)
+      .order('id', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    servers.push(...(data ?? []).flatMap((drink) => drink.served_by ? [drink.served_by] : []));
+    if (!data || data.length < pageSize) break;
+  }
+  return servers;
 }
 
 /** Events the viewer can still walk back into: live first, then the soonest upcoming. */
 export async function getActiveEvents() {
-  const { data, error } = await requireClient()
-    .from('events')
-    .select('*')
-    .in('status', ['live', 'upcoming'])
-    .order('starts_at', { ascending: false })
-    .limit(8);
-  if (error) throw error;
-  const events = (data ?? []) as DrinkEvent[];
-  return events.sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
-    return Math.abs(Date.now() - new Date(a.starts_at).getTime()) - Math.abs(Date.now() - new Date(b.starts_at).getTime());
-  });
+  const client = requireClient();
+  const now = new Date().toISOString();
+  const [live, future, started] = await Promise.all([
+    client.from('events').select('*').eq('status', 'live').order('starts_at', { ascending: false }).limit(1),
+    client.from('events').select('*').eq('status', 'upcoming').gte('starts_at', now).order('starts_at', { ascending: true }).limit(1),
+    client.from('events').select('*').eq('status', 'upcoming').lt('starts_at', now).order('starts_at', { ascending: false }).limit(1),
+  ]);
+  if (live.error) throw live.error;
+  if (future.error) throw future.error;
+  if (started.error) throw started.error;
+  const next = [...(future.data ?? []), ...(started.data ?? [])].sort((a, b) =>
+    Math.abs(Date.now() - new Date(a.starts_at).getTime()) - Math.abs(Date.now() - new Date(b.starts_at).getTime()))[0];
+  return [...(live.data ?? []), ...(next ? [next] : [])] as DrinkEvent[];
 }
 
 export async function getEvent(eventId: string) {
   const client = requireClient();
+  const pageSize = 400;
   const [{ data: event, error: eventError }, { data: people, error: peopleError }, { data: userData }] =
     await Promise.all([
       client.from('events').select('*').eq('id', eventId).single(),
-      client.from('event_people').select('id,event_id,user_id,name,role,created_at').eq('event_id', eventId).order('created_at'),
-      client.auth.getUser(),
+      client.from('event_people').select('id,event_id,user_id,name,role,created_at')
+        .eq('event_id', eventId).order('created_at').order('id').range(0, pageSize - 1),
+      getSessionUser(),
     ]);
 
   if (eventError) throw eventError;
   if (peopleError) throw peopleError;
+  const roster = [...(people ?? [])] as EventPerson[];
+  for (let offset = pageSize; roster.length === offset; offset += pageSize) {
+    const { data: page, error } = await client.from('event_people')
+      .select('id,event_id,user_id,name,role,created_at')
+      .eq('event_id', eventId).order('created_at').order('id')
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    roster.push(...((page ?? []) as EventPerson[]));
+    if (!page || page.length < pageSize) break;
+  }
   return {
     event: event as DrinkEvent,
-    people: (people ?? []) as EventPerson[],
+    people: roster,
     currentUserId: userData.user?.id ?? null,
   };
 }
 
+export async function getGuestFullMenu(eventId: string) {
+  const { data, error } = await requireClient()
+    .from('events')
+    .select('guests_can_order_anything')
+    .eq('id', eventId)
+    .single();
+  if (error) throw error;
+  return data.guests_can_order_anything === true;
+}
+
+export async function setEventVisibility(eventId: string, visibility: 'public' | 'private') {
+  const { data, error } = await requireClient()
+    .from('events')
+    .update({ visibility })
+    .eq('id', eventId)
+    .select('id,visibility')
+    .single();
+  if (error) throw error;
+  return data.visibility as 'public' | 'private';
+}
+
+export async function setGuestFullMenu(eventId: string, enabled: boolean) {
+  const { data, error } = await requireClient().rpc('set_guest_full_menu', {
+    target_event_id: eventId,
+    enabled,
+  });
+  if (error) throw error;
+  return data === true;
+}
+
 export async function addEventPerson(eventId: string, name: string, role: EventRole) {
   const client = requireClient();
-  const { data: userData, error: userError } = await client.auth.getUser();
+  const { data: userData, error: userError } = await getSessionUser();
   if (userError || !userData.user) throw userError ?? new Error('Authentication required.');
 
   const { data, error } = await client
@@ -181,7 +224,7 @@ export async function addEventPerson(eventId: string, name: string, role: EventR
 
 export async function addRegisteredEventPerson(eventId: string, person: { profileId: string; displayName: string }, role: EventRole) {
   const client = requireClient();
-  const { data: userData, error: userError } = await client.auth.getUser();
+  const { data: userData, error: userError } = await getSessionUser();
   if (userError || !userData.user) throw userError ?? new Error('Authentication required.');
   const { data, error } = await client
     .from('event_people')
@@ -232,12 +275,12 @@ export type EventWrapped = {
   last_call: string | null;
 };
 
-/** Null when the project has not run the recap migration; the screen falls back to the dashboard. */
+/** A failed recap must be retryable, never silently rendered as made-up zero statistics. */
 export async function getEventWrapped(eventId: string) {
   const { data, error } = await requireClient().rpc('get_event_wrapped', { target_event_id: eventId });
-  if (error) return null;
+  if (error) throw error;
   const row = Array.isArray(data) ? data[0] : data;
-  if (!row) return null;
+  if (!row) throw new Error('Event recap unavailable.');
   const count = (value: unknown) => Number(value ?? 0);
   return {
     ...row,
@@ -288,7 +331,7 @@ export async function deleteEvent(eventId: string) {
 }
 
 export async function getCurrentUserId() {
-  const { data } = await requireClient().auth.getUser();
+  const { data } = await getSessionUser();
   return data.user?.id ?? null;
 }
 

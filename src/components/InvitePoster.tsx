@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import * as MediaLibrary from 'expo-media-library';
-import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { captureRef } from 'react-native-view-shot';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -35,10 +35,12 @@ export function InvitePoster({ code, event, onClose, url, visible }: Props) {
     if (!printRef.current || saving) return;
     setSaving(true);
     try {
-      const permission = await MediaLibrary.requestPermissionsAsync(true, ['photo']);
-      if (!permission.granted) {
-        Alert.alert('Photo access needed', 'Allow photo access to save the sign to your camera roll.');
-        return;
+      if (Platform.OS === 'ios') {
+        const permission = await MediaLibrary.requestPermissionsAsync(true);
+        if (!permission.granted) {
+          Alert.alert('Save access needed', 'Allow drink2 to add the sign to your camera roll.');
+          return;
+        }
       }
       const uri = await captureRef(printRef, { format: 'png', quality: 1, result: 'tmpfile', width: EXPORT_WIDTH, height: EXPORT_HEIGHT });
       await MediaLibrary.saveToLibraryAsync(uri);
@@ -95,19 +97,19 @@ function PosterArt({ code, event, url, width }: { code: string; event: DrinkEven
   return (
     <View style={[styles.sheet, { width, height: Math.round(width * A4_RATIO), padding: 52 * u }]}>
       <View>
-        <Text style={{ color: colors.ink, fontFamily: fonts.medium, fontSize: 15 * u, letterSpacing: 5 * u }}>DRINK</Text>
+        <Text style={{ color: colors.ink, fontFamily: fonts.medium, fontSize: 15 * u, letterSpacing: 5 * u }}>DRINK2</Text>
         <View style={{ height: Math.max(StyleSheet.hairlineWidth, 1 * u), backgroundColor: colors.ink, marginTop: 16 * u }} />
       </View>
 
       <View style={{ marginTop: 46 * u }}>
         <Text style={{ color: colors.muted, fontFamily: fonts.semibold, fontSize: 12 * u, letterSpacing: 3 * u }}>YOU ARE INVITED</Text>
-        <Text numberOfLines={3} style={{ color: colors.ink, fontFamily: fonts.regular, fontSize: 46 * u, lineHeight: 52 * u, letterSpacing: -2 * u, marginTop: 14 * u }}>{event.title}</Text>
+        <Text numberOfLines={2} style={{ color: colors.ink, fontFamily: fonts.regular, fontSize: 42 * u, lineHeight: 47 * u, letterSpacing: -1.8 * u, marginTop: 12 * u }}>{event.title}</Text>
         <Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 16 * u, marginTop: 12 * u }}>{when}</Text>
       </View>
 
       <View style={styles.stage}>
         <View style={{ borderWidth: Math.max(StyleSheet.hairlineWidth, 1 * u), borderColor: colors.line, borderRadius: 22 * u, padding: 20 * u }}>
-          <QRCode backgroundColor={colors.canvas} color={colors.ink} ecl="H" quietZone={6 * u} size={236 * u} value={url} />
+          <QRCode backgroundColor={colors.canvas} color={colors.ink} ecl="H" quietZone={6 * u} size={310 * u} value={url} />
         </View>
         <Text style={{ color: colors.ink, fontFamily: fonts.semibold, fontSize: 20 * u, letterSpacing: -.4 * u, textAlign: 'center', marginTop: 26 * u }}>Scan to order from the bar</Text>
         <Text style={{ color: colors.muted, fontFamily: fonts.regular, fontSize: 13 * u, textAlign: 'center', marginTop: 8 * u }}>Point your camera here. Just add your name.</Text>

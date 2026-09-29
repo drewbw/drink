@@ -1,0 +1,68 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getSessionUser, supabase } from './supabase';
+import { withTimeout } from './network';
+
+export const DEFAULT_PREFERENCES = {
+  push_enabled: true, new_orders: true, drink_ready: true, order_nudges: true,
+  friend_requests: true, bartender_invites: true, notification_sound: true, sound_effects: true,
+  runner_mode: false, private_events: true, confirm_orders: false, quiet_entrances: false,
+};
+export type NotificationPreferences = typeof DEFAULT_PREFERENCES;
+let current: NotificationPreferences = { ...DEFAULT_PREFERENCES };
+let currentUserId: string | null = null;
+let revision = 0;
+
+function parsePreferences(value: Record<string, unknown> | null): NotificationPreferences {
+  return Object.fromEntries(Object.entries(DEFAULT_PREFERENCES).map(([key, fallback]) => [key, typeof value?.[key] === 'boolean' ? value[key] : fallback])) as NotificationPreferences;
+}
+
+export function resetPreferences(userId: string | null) {
+  revision += 1;
+  currentUserId = userId;
+  current = { ...DEFAULT_PREFERENCES };
+}
+export function getPreferences() { return current; }
+
+export async function loadPreferences() {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data } = await getSessionUser();
+  const userId = data.user?.id;
+  if (!userId) throw new Error('Please sign in again.');
+  if (currentUserId !== userId) resetPreferences(userId);
+  const requestRevision = revision;
+  try {
+    const cached = await AsyncStorage.getItem(`drink2-preferences:${userId}`);
+    if (cached && currentUserId === userId && revision === requestRevision) current = parsePreferences(JSON.parse(cached));
+  } catch { /* A corrupt device cache must not block server preferences. */ }
+  const { data: row, error } = await withTimeout(supabase.from('notification_preferences').select('*').eq('user_id', userId).maybeSingle());
+  if (error) throw error;
+  const preferences = parsePreferences(row);
+  if (currentUserId === userId && revision === requestRevision) {
+    current = preferences;
+    void AsyncStorage.setItem(`drink2-preferences:${userId}`, JSON.stringify(preferences)).catch(() => undefined);
+  }
+  return currentUserId === userId ? current : preferences;
+}
+
+export async function savePreferences(preferences: NotificationPreferences) {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data } = await getSessionUser();
+  if (!data.user) throw new Error('Please sign in again.');
+  const clean = parsePreferences(preferences);
+  const { error } = await withTimeout(supabase.from('notification_preferences').upsert({ user_id: data.user.id, ...clean, updated_at: new Date().toISOString() }));
+  if (error) throw error;
+  if (currentUserId === data.user.id) { revision += 1; current = clean; }
+  void AsyncStorage.setItem(`drink2-preferences:${data.user.id}`, JSON.stringify(clean)).catch(() => undefined);
+}
+
+export function notificationEnabled(kind: unknown) {
+  if (!current.push_enabled) return false;
+  switch (kind) {
+    case 'new-order': return current.new_orders;
+    case 'drink-ready': return current.drink_ready;
+    case 'nudge': return current.order_nudges;
+    case 'friend-request': return current.friend_requests;
+    case 'bartender-invite': return current.bartender_invites;
+    default: return true;
+  }
+}

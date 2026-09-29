@@ -36,7 +36,7 @@ export function GuestWelcome({ onSignIn }: Props) {
       <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
           <View style={styles.content}>
-            <Entrance delay={40}><Text style={styles.wordmark}>DRINK</Text></Entrance>
+            <Entrance delay={40}><Text style={styles.wordmark}>DRINK2</Text></Entrance>
             <Entrance delay={110} distance={22}>
               <Text accessibilityRole="header" style={styles.title}>You are{`\n`}on the list.</Text>
               <Text style={styles.body}>Tell the bar what to call you and you are in. No password, no email.</Text>
@@ -78,7 +78,7 @@ export function GuestWelcome({ onSignIn }: Props) {
 }
 
 const styles = StyleSheet.create({
-  layer: { ...StyleSheet.absoluteFillObject, zIndex: 20, backgroundColor: colors.canvas },
+  layer: { ...StyleSheet.absoluteFill, zIndex: 20, backgroundColor: colors.canvas },
   screen: { flex: 1, backgroundColor: colors.canvas },
   flex: { flex: 1 },
   content: { flex: 1, justifyContent: 'center', paddingHorizontal: 24 },

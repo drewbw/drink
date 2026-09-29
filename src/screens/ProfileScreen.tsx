@@ -1,13 +1,16 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -18,26 +21,34 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
-import { getMyProfile, isGuestAccount, isHandleAvailable, isValidHandle, normalizeHandle, uploadProfilePhoto, type Profile } from '../lib/profile';
-import { getFriends } from '../lib/friends';
+import { getMyProfile, getProfile, isGuestAccount, isHandleAvailable, isValidHandle, normalizeHandle, uploadProfilePhoto, type Profile } from '../lib/profile';
+import { getProfileActivity, getProfileStats, PROFILE_ACTIVITY_PAGE_SIZE, type ProfileActivityKind, type PublicProfileActivity } from '../lib/profile';
 import { getProfileDivision, type ProfileDivision } from '../lib/drinks';
+import { divisionFromServes } from '../lib/rank';
 import { errorSays, errorText } from '../lib/errors';
+import { unregisterPushNotifications } from '../lib/notifications';
 import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Profile'>;
 
-export function ProfileScreen({ navigation }: Props) {
+export function ProfileScreen({ navigation, route }: Props) {
+  const viewedProfileId = route.params?.profileId ?? null;
+  const isOwnProfile = viewedProfileId === null;
   const [profile, setProfile] = useState<Profile | null>(null);
   const [eventCount, setEventCount] = useState(0);
-  const [completedCount, setCompletedCount] = useState(0);
+  const [drinkCount, setDrinkCount] = useState(0);
+  const [pouredCount, setPouredCount] = useState(0);
   const [friendCount, setFriendCount] = useState(0);
   const [division, setDivision] = useState<ProfileDivision | null>(null);
+  const [statsLoaded, setStatsLoaded] = useState(false);
   const [isGuest, setIsGuest] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -45,32 +56,81 @@ export function ProfileScreen({ navigation }: Props) {
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [bio, setBio] = useState('');
+  const [location, setLocation] = useState('');
+  const [favouriteDrink, setFavouriteDrink] = useState('');
+  const [activeStat, setActiveStat] = useState<ProfileActivityKind | null>(null);
+  const [activity, setActivity] = useState<PublicProfileActivity[]>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityLoadingMore, setActivityLoadingMore] = useState(false);
+  const [activityHasMore, setActivityHasMore] = useState(false);
+  const [activityMoreError, setActivityMoreError] = useState(false);
+  const [activityError, setActivityError] = useState(false);
+  const activityCache = useRef(new Map<ProfileActivityKind, { rows: PublicProfileActivity[]; hasMore: boolean }>());
+  const activityRowsRef = useRef<PublicProfileActivity[]>([]);
+  const activityLoadingMoreRef = useRef(false);
+  const activityVersion = useRef(0);
+  const loadVersion = useRef(0);
 
   const load = useCallback(async () => {
-    const { profile: nextProfile } = await getMyProfile();
-    setProfile(nextProfile);
-    setIsGuest(await isGuestAccount());
-    setName(nextProfile?.display_name ?? '');
-    setHandle(nextProfile?.handle ?? '');
-    setBio(nextProfile?.bio ?? '');
+    const version = ++loadVersion.current;
+    activityCache.current.clear();
+    setStatsLoaded(false);
+    setDivision(null);
+    setLoadError(null);
+    try {
+      const [{ profile: nextProfile, error }, guest] = await withTimeout(Promise.all([
+        viewedProfileId ? getProfile(viewedProfileId) : getMyProfile(),
+        isOwnProfile ? isGuestAccount().catch(() => false) : Promise.resolve(false),
+      ]), PROFILE_LOAD_TIMEOUT_MS, 'The profile request timed out.');
+      if (version !== loadVersion.current) return;
+      if (error) throw error;
+      if (!nextProfile) throw new Error('Profile not found.');
 
-    if (supabase && nextProfile) {
-      const [all, completed, friendList, nextDivision] = await Promise.all([
-        supabase.from('events').select('id', { count: 'exact', head: true }).eq('owner_id', nextProfile.id),
-        supabase.from('events').select('id', { count: 'exact', head: true }).eq('owner_id', nextProfile.id).eq('status', 'completed'),
-        getFriends(),
-        getProfileDivision(nextProfile.id),
-      ]);
-      setEventCount(all.count ?? 0);
-      setCompletedCount(completed.count ?? 0);
-      setFriendCount(friendList.length);
-      setDivision(nextDivision);
+      setProfile(nextProfile);
+      setIsGuest(guest);
+      setEditing(false);
+      setName(nextProfile?.display_name ?? '');
+      setHandle(nextProfile?.handle ?? '');
+      setBio(nextProfile?.bio ?? '');
+      setLocation(nextProfile.location ?? '');
+      setFavouriteDrink(nextProfile.favourite_drink ?? '');
+      // Identity is the page. Decorative counts must never keep it behind a spinner.
+      setLoading(false);
+      setRefreshing(false);
+
+      if (supabase && nextProfile) {
+        // Counts and ranking arrive after the profile is visible. Each branch resolves to a safe
+        // fallback, and the version guard prevents an old profile request overwriting a new one.
+        const [statsResult, divisionResult] = await withTimeout(Promise.allSettled([
+          getProfileStats(nextProfile.id),
+          getProfileDivision(nextProfile.id),
+        ]), PROFILE_LOAD_TIMEOUT_MS, 'Profile statistics could not be refreshed.');
+        if (version !== loadVersion.current) return;
+        if (statsResult.status === 'fulfilled') {
+          setEventCount(statsResult.value.events);
+          setFriendCount(statsResult.value.friends);
+          setDrinkCount(statsResult.value.drinks);
+          setPouredCount(statsResult.value.pours);
+          setStatsLoaded(true);
+        }
+        if (divisionResult.status === 'fulfilled') setDivision(divisionResult.value);
+        if (statsResult.status === 'rejected') setLoadError('Profile statistics could not be refreshed. Tap to retry.');
+      }
+    } catch (error) {
+      if (version !== loadVersion.current) return;
+      setLoadError(errorText(error, 'Check your connection and try again.'));
+    } finally {
+      if (version === loadVersion.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-    setLoading(false);
-    setRefreshing(false);
-  }, []);
+  }, [isOwnProfile, viewedProfileId]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    void load();
+    return () => { loadVersion.current += 1; };
+  }, [load]));
 
   const save = async () => {
     const cleanName = name.trim();
@@ -89,7 +149,7 @@ export function ProfileScreen({ navigation }: Props) {
       }
       const { data, error } = await supabase
         .from('profiles')
-        .update({ display_name: cleanName, handle: cleanHandle, bio: bio.trim() || null, updated_at: new Date().toISOString() })
+        .update({ display_name: cleanName, handle: cleanHandle, bio: bio.trim() || null, location: location.trim() || null, favourite_drink: favouriteDrink.trim() || null, updated_at: new Date().toISOString() })
         .eq('id', profile.id)
         .select()
         .single();
@@ -106,28 +166,30 @@ export function ProfileScreen({ navigation }: Props) {
     }
   };
 
+  const signOut = async () => {
+    try {
+      await unregisterPushNotifications();
+      const { error } = await withTimeout(supabase?.auth.signOut({ scope: 'local' }) ?? Promise.resolve({ error: null }), 15_000, 'Logout timed out. Please try again.');
+      if (error) throw error;
+    } catch (error) { Alert.alert('Could not log out', errorText(error)); }
+  };
+
   const logout = () => {
     // A guest account has no email to sign back in with, so logging out really is the end of it.
     if (isGuest) {
       Alert.alert('Log out for good?', 'You joined as a guest, so there is no way back into this account. Your events and drinks go with it.', [
         { text: 'Stay', style: 'cancel' },
-        { text: 'Log out anyway', style: 'destructive', onPress: () => void supabase?.auth.signOut() },
+        { text: 'Log out anyway', style: 'destructive', onPress: () => void signOut() },
       ]);
       return;
     }
     Alert.alert('Log out?', 'You can sign back in at any time.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Log out', style: 'destructive', onPress: () => void supabase?.auth.signOut() },
+      { text: 'Log out', style: 'destructive', onPress: () => void signOut() },
     ]);
   };
 
   const changeProfilePhoto = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Photo access needed', 'Allow photo access to choose a profile picture.');
-      return;
-    }
-
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: true,
@@ -148,13 +210,94 @@ export function ProfileScreen({ navigation }: Props) {
     }
   };
 
+  const openStat = async (kind: ProfileActivityKind) => {
+    if (!profile) return;
+    const version = ++activityVersion.current;
+    void Haptics.selectionAsync();
+    setActiveStat(kind);
+    setActivityError(false);
+    setActivityMoreError(false);
+    activityLoadingMoreRef.current = false;
+    setActivityLoadingMore(false);
+    const cached = activityCache.current.get(kind);
+    if (cached) {
+      activityRowsRef.current = cached.rows;
+      setActivity(cached.rows);
+      setActivityHasMore(cached.hasMore);
+      setActivityLoading(false);
+      return;
+    }
+    activityRowsRef.current = [];
+    setActivity([]);
+    setActivityHasMore(false);
+    setActivityLoading(true);
+    try {
+      const rows = await getProfileActivity(profile.id, kind, 0);
+      if (version !== activityVersion.current) return;
+      const hasMore = rows.length === PROFILE_ACTIVITY_PAGE_SIZE;
+      activityCache.current.set(kind, { rows, hasMore });
+      activityRowsRef.current = rows;
+      setActivity(rows);
+      setActivityHasMore(hasMore);
+    } catch {
+      if (version !== activityVersion.current) return;
+      setActivityError(true);
+    } finally {
+      if (version === activityVersion.current) setActivityLoading(false);
+    }
+  };
+
+  const loadMoreActivity = async (retry = false) => {
+    if (!profile || !activeStat || activityLoading || !activityHasMore || activityLoadingMoreRef.current || (activityMoreError && !retry)) return;
+    const version = activityVersion.current;
+    const kind = activeStat;
+    activityLoadingMoreRef.current = true;
+    setActivityLoadingMore(true);
+    setActivityMoreError(false);
+    try {
+      const next = await getProfileActivity(profile.id, kind, activityRowsRef.current.length);
+      if (version !== activityVersion.current) return;
+      const rows = [...activityRowsRef.current, ...next];
+      const hasMore = next.length === PROFILE_ACTIVITY_PAGE_SIZE;
+      activityCache.current.set(kind, { rows, hasMore });
+      activityRowsRef.current = rows;
+      setActivity(rows);
+      setActivityHasMore(hasMore);
+    } catch {
+      if (version === activityVersion.current) setActivityMoreError(true);
+    } finally {
+      if (version === activityVersion.current) {
+        activityLoadingMoreRef.current = false;
+        setActivityLoadingMore(false);
+      }
+    }
+  };
+
   if (loading) {
     return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
   }
 
-  const initial = (profile?.display_name || 'D').charAt(0).toUpperCase();
-  const joined = profile ? new Intl.DateTimeFormat('en-NZ', { month: 'long', year: 'numeric' }).format(new Date(profile.created_at)) : '';
+  if (!profile) {
+    return (
+      <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
+        <View style={styles.errorHeader}>
+          <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
+        </View>
+        <View style={styles.errorState}>
+          <View style={styles.errorIcon}><WiggleIcon color={colors.inverse} name="person-outline" size={24} /></View>
+          <Text accessibilityRole="header" style={styles.errorTitle}>Profile unavailable.</Text>
+          <Text style={styles.errorMessage}>{loadError ?? 'Check your connection and try again.'}</Text>
+          <SpringPressable onPress={() => { setLoading(true); void load(); }} style={styles.retryButton}>
+            <Text style={styles.retryText}>Try again</Text>
+          </SpringPressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
+  const initial = (profile?.display_name || 'D').charAt(0).toUpperCase();
+  const visibleDivision = division ?? (statsLoaded ? divisionFromServes(profile.id, pouredCount, profile.is_elite) : null);
+  const hasEliteRank = profile.is_elite || visibleDivision?.division_name === 'Elite';
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
@@ -167,15 +310,18 @@ export function ProfileScreen({ navigation }: Props) {
           <View style={styles.header}>
             <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
             <Text style={styles.wordmark}>PROFILE</Text>
-            <Pressable accessibilityLabel={editing ? 'Cancel editing' : 'Edit profile'} hitSlop={12} onPress={() => setEditing((value) => !value)} style={({ pressed }) => [styles.headerButton, styles.headerButtonRight, pressed && styles.pressed]}>
-              <WiggleIcon color={colors.ink} name={editing ? 'close' : 'create-outline'} size={20} />
-            </Pressable>
+            {isOwnProfile ? <View style={styles.headerActions}>
+              {!editing ? <IconButton accessibilityLabel="Open settings" color={colors.ink} hitSlop={10} name="settings-outline" onPress={() => navigation.navigate('Settings')} size={20} style={styles.headerActionButton} /> : null}
+              <Pressable accessibilityLabel={editing ? 'Cancel editing' : 'Edit profile'} hitSlop={12} onPress={() => setEditing((value) => !value)} style={({ pressed }) => [styles.headerActionButton, pressed && styles.pressed]}>
+                <WiggleIcon color={colors.ink} name={editing ? 'close' : 'create-outline'} size={20} />
+              </Pressable>
+            </View> : <View style={styles.headerActions} />}
           </View>
 
           <View style={styles.identity}>
             <Pressable
-              accessibilityLabel={editing ? 'Change profile photo' : 'Profile photo'}
-              disabled={!editing || uploadingAvatar}
+              accessibilityLabel={editing ? 'Change profile photo' : `${profile?.display_name ?? 'Member'} profile photo`}
+              disabled={!isOwnProfile || !editing || uploadingAvatar}
               onPress={() => void changeProfilePhoto()}
               style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
             >
@@ -191,6 +337,8 @@ export function ProfileScreen({ navigation }: Props) {
                 <TextInput onChangeText={setName} placeholder="Display name" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.nameInput} value={name} />
                 <View style={styles.handleInputRow}><Text style={styles.at}>@</Text><TextInput autoCapitalize="none" autoCorrect={false} maxLength={20} onChangeText={(value) => setHandle(normalizeHandle(value))} placeholder="handle" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.handleInput} value={handle} /></View>
                 <TextInput maxLength={160} multiline onChangeText={setBio} placeholder="A short bio" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.bioInput} value={bio} />
+                <TextInput accessibilityLabel="Location" maxLength={60} onChangeText={setLocation} placeholder="City / location" placeholderTextColor={colors.faint} style={styles.nameInput} value={location} />
+                <TextInput accessibilityLabel="Favourite drink" maxLength={80} onChangeText={setFavouriteDrink} placeholder="Your signature drink" placeholderTextColor={colors.faint} style={styles.nameInput} value={favouriteDrink} />
                 <SpringPressable disabled={saving} onPress={save} style={[styles.saveButton, saving && styles.pressed]}>
                   <Text style={styles.saveText}>{saving ? 'Saving' : 'Save profile'}</Text>
                   {saving ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={18} />}
@@ -200,36 +348,139 @@ export function ProfileScreen({ navigation }: Props) {
               <>
                 <Text accessibilityRole="header" style={styles.name}>{profile?.display_name || 'Your profile'}</Text>
                 <Text style={styles.handle}>@{profile?.handle || 'choose_handle'}</Text>
+                {hasEliteRank ? <EliteBadge /> : null}
                 {!!profile?.bio && <Text style={styles.bio}>{profile.bio}</Text>}
+                {!!profile.location && <Text style={styles.bio}>{profile.location}</Text>}
+                {!!profile.favourite_drink && <Text style={styles.bio}>Signature drink · {profile.favourite_drink}</Text>}
+                <Text style={styles.joined}>MEMBER SINCE {new Date(profile.created_at).toLocaleDateString('en-NZ', { month: 'short', year: 'numeric' }).toUpperCase()}</Text>
                 <View style={styles.stats}>
-                  <Stat label="EVENTS" value={eventCount} />
+                  <Stat label="EVENTS" onPress={() => void openStat('events')} value={eventCount} />
                   <View style={styles.statRule} />
-                  <Stat label="DONE" value={completedCount} />
+                  <Stat label="DRINKS" onPress={() => void openStat('drinks')} value={drinkCount} />
                   <View style={styles.statRule} />
-                  <Stat label="AHEAD" value={Math.max(0, eventCount - completedCount)} />
+                  <Stat label="POURED" onPress={() => void openStat('pours')} value={visibleDivision?.serves ?? pouredCount} />
+                  <View style={styles.statRule} />
+                  <Stat label="FRIENDS" onPress={() => void openStat('friends')} value={friendCount} />
                 </View>
               </>
             )}
           </View>
 
-          {division ? <DivisionCard division={division} /> : null}
+          {loadError ? <SpringPressable onPress={() => void load()}><Text style={styles.errorMessage}>{loadError} Tap to retry.</Text></SpringPressable> : null}
+          {visibleDivision ? <DivisionCard division={visibleDivision} isElite={hasEliteRank} /> : null}
 
           <View style={styles.menu}>
-            <MenuRow label="Friends" onPress={() => navigation.navigate('Friends')} value={friendCount ? String(friendCount) : undefined} />
-            <MenuRow label="Events" onPress={() => navigation.navigate('EventHistory')} value={eventCount ? String(eventCount) : undefined} />
+            {isOwnProfile ? <MenuRow label="Friends" onPress={() => navigation.navigate('Friends')} value={friendCount ? String(friendCount) : undefined} /> : null}
+            <MenuRow label="Events" onPress={() => isOwnProfile ? navigation.navigate('EventHistory') : void openStat('events')} value={eventCount ? String(eventCount) : undefined} />
           </View>
 
-          <WigglePressable onPress={logout} style={styles.logout}>
+          {isOwnProfile ? <WigglePressable onPress={logout} style={styles.logout}>
             <Text style={styles.logoutText}>Log out</Text>
-          </WigglePressable>
+          </WigglePressable> : null}
         </ScrollView>
+        <ProfileActivitySheet
+          error={activityError}
+          kind={activeStat}
+          loading={activityLoading}
+          loadingMore={activityLoadingMore}
+          moreError={activityMoreError}
+          onClose={() => { activityVersion.current += 1; setActiveStat(null); }}
+          onLoadMore={() => void loadMoreActivity()}
+          onRetryMore={() => void loadMoreActivity(true)}
+          onOpenProfile={(profileId) => {
+            activityVersion.current += 1;
+            setActiveStat(null);
+            navigation.push('Profile', { profileId });
+          }}
+          rows={activity}
+        />
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
-  return <View style={styles.stat}><Text style={styles.statValue}>{value.toString().padStart(2, '0')}</Text><Text style={styles.statLabel}>{label}</Text></View>;
+function Stat({ label, onPress, value }: { label: string; onPress: () => void; value: number }) {
+  return <Pressable accessibilityHint={`Opens the ${label.toLowerCase()} list`} accessibilityLabel={`${value} ${label.toLowerCase()}`} accessibilityRole="button" hitSlop={5} onPress={onPress} style={({ pressed }) => [styles.stat, pressed && styles.statPressed]}><Text style={styles.statValue}>{value.toString().padStart(2, '0')}</Text><Text style={styles.statLabel}>{label}</Text></Pressable>;
+}
+
+const ACTIVITY_TITLES: Record<ProfileActivityKind, string> = {
+  events: 'Events', drinks: 'Drinks ordered', pours: 'Drinks poured', friends: 'Friends',
+};
+
+function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, onClose, onLoadMore, onOpenProfile, onRetryMore, rows }: {
+  error: boolean;
+  kind: ProfileActivityKind | null;
+  loading: boolean;
+  loadingMore: boolean;
+  moreError: boolean;
+  onClose: () => void;
+  onLoadMore: () => void;
+  onOpenProfile: (profileId: string) => void;
+  onRetryMore: () => void;
+  rows: PublicProfileActivity[];
+}) {
+  const insets = useSafeAreaInsets();
+  const renderRow = ({ item: row }: { item: PublicProfileActivity }) => {
+    const canOpen = row.activity_kind === 'friends' && Boolean(row.profile_id);
+    return <Pressable disabled={!canOpen} onPress={() => row.profile_id && onOpenProfile(row.profile_id)} style={({ pressed }) => [styles.activityRow, pressed && styles.statPressed]}>
+      {row.activity_kind === 'friends' ? <View style={styles.activityAvatar}>{row.avatar_url ? <Image source={{ uri: row.avatar_url }} style={styles.avatarImage} /> : <Text style={styles.activityInitial}>{row.title.charAt(0).toUpperCase()}</Text>}</View>
+        : <View style={styles.activityIcon}><WiggleIcon color={colors.ink} name={row.activity_kind === 'events' ? 'calendar-outline' : row.activity_kind === 'pours' ? 'beer-outline' : 'wine-outline'} size={18} /></View>}
+      <View style={styles.activityCopy}>
+        <Text numberOfLines={1} style={styles.activityName}>{row.title}</Text>
+        <Text numberOfLines={1} style={styles.activityMeta}>{[row.activity_kind === 'friends' ? `@${row.handle ?? ''}` : row.subtitle, row.activity_kind !== 'friends' && row.occurred_at ? new Date(row.occurred_at).toLocaleDateString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' }) : null].filter(Boolean).join('  ·  ')}</Text>
+      </View>
+      {canOpen ? <WiggleIcon color={colors.faint} name="chevron-forward" size={16} /> : null}
+    </Pressable>;
+  };
+  return <Modal animationType="slide" onRequestClose={onClose} statusBarTranslucent transparent visible={kind !== null}>
+    <View style={styles.activityBackdrop}>
+      <Pressable accessibilityLabel="Close list" onPress={onClose} style={StyleSheet.absoluteFill} />
+      <View style={[styles.activitySheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
+        <View style={styles.activityGrip} />
+        <View style={styles.activityHead}>
+          <Text accessibilityRole="header" style={styles.activityTitle}>{kind ? ACTIVITY_TITLES[kind] : ''}</Text>
+          <IconButton accessibilityLabel="Close list" color={colors.ink} name="close" onPress={onClose} size={19} style={styles.activityClose} />
+        </View>
+        {loading ? <View style={styles.activityState}><ActivityIndicator color={colors.ink} /></View>
+          : error ? <View style={styles.activityState}><Text style={styles.activityEmpty}>This list could not be loaded. Close it and try again.</Text></View>
+            : rows.length ? <FlatList
+              contentContainerStyle={styles.activityList}
+              data={rows}
+              keyExtractor={(row, index) => `${row.activity_kind}-${row.item_id ?? index}`}
+              ListFooterComponent={moreError
+                ? <SpringPressable onPress={onRetryMore} style={styles.activityFooter}><Text style={styles.activityEmpty}>Could not load more. Tap to retry.</Text></SpringPressable>
+                : loadingMore ? <ActivityIndicator color={colors.ink} style={styles.activityFooter} /> : null}
+              nestedScrollEnabled
+              onEndReached={onLoadMore}
+              onEndReachedThreshold={.35}
+              renderItem={renderRow}
+              showsVerticalScrollIndicator
+              style={styles.activityScroll}
+            />
+              : <View style={styles.activityState}><Text style={styles.activityEmpty}>Nothing here yet.</Text></View>}
+      </View>
+    </View>
+  </Modal>;
+}
+
+function EliteBadge() {
+  return (
+    <LinearGradient
+      accessibilityLabel="DRINK2 Elite member"
+      accessibilityRole="text"
+      colors={['#FFFFFFF0', '#F7F4EBE8', '#EDF4F3E8', '#FFFFFFF4']}
+      end={{ x: 1, y: 1 }}
+      start={{ x: 0, y: 0 }}
+      style={styles.eliteFrame}
+    >
+      <View style={styles.eliteInner}>
+        <View style={styles.eliteGem}>
+          <WiggleIcon color="#92753C" name="diamond-outline" size={9} />
+        </View>
+        <Text style={styles.eliteText}>ELITE</Text>
+      </View>
+    </LinearGradient>
+  );
 }
 
 function MenuRow({ label, onPress, value }: { label: string; onPress: () => void; value?: string }) {
@@ -240,41 +491,104 @@ function MenuRow({ label, onPress, value }: { label: string; onPress: () => void
   </WigglePressable>;
 }
 
-function DivisionCard({ division }: { division: ProfileDivision }) {
+function DivisionCard({ division, isElite }: { division: ProfileDivision; isElite: boolean }) {
   const previousAt = division.division_name === 'Headliner' ? 100 : division.division_name === 'Pour Pro' ? 50 : division.division_name === 'Mixer' ? 25 : division.division_name === 'Shaker' ? 10 : 0;
-  const progress = division.division_name === 'Elite' ? 1 : Math.max(0, Math.min(1, (division.serves - previousAt) / Math.max(1, division.next_at - previousAt)));
+  const elite = isElite || division.division_name === 'Elite';
+  const progress = elite ? 1 : Math.max(0, Math.min(1, (division.serves - previousAt) / Math.max(1, division.next_at - previousAt)));
   return <View style={styles.division}>
     <View style={styles.divisionHead}>
-      <Text style={styles.divisionName}>{division.division_name}</Text>
-      <Text style={styles.divisionCount}>{division.division_name === 'Elite' ? `${division.serves} poured` : `${division.serves} / ${division.next_at}`}</Text>
+      <Text style={[styles.divisionName, elite && styles.divisionNameElite]}>{elite ? 'Elite' : division.division_name}</Text>
+      <Text style={[styles.divisionCount, elite && styles.divisionCountElite]}>{elite ? 'ELITE STATUS' : `${division.serves} / ${division.next_at}`}</Text>
     </View>
-    <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(3, progress * 100)}%` }]} /></View>
+    <View style={[styles.progressTrack, elite && styles.progressTrackElite]}>
+      {elite ? <LinearGradient colors={['#B98A31', '#F7E8B2', '#C4E2E0', '#A77A25']} end={{ x: 1, y: 0 }} start={{ x: 0, y: 0 }} style={[styles.progressFill, { width: '100%' }]} />
+        : <View style={[styles.progressFill, { width: `${Math.max(3, progress * 100)}%` }]} />}
+    </View>
   </View>;
+}
+
+const PROFILE_LOAD_TIMEOUT_MS = 10_000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string) {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
   screen: { flex: 1, backgroundColor: colors.canvas },
+  errorHeader: { height: 56, paddingHorizontal: 20, justifyContent: 'center' },
+  errorState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34, paddingBottom: 70 },
+  errorIcon: { width: 54, height: 54, borderRadius: 19, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  errorTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 38, letterSpacing: -1.2, marginTop: 20 },
+  errorMessage: { maxWidth: 280, color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 8 },
+  retryButton: { height: 52, borderRadius: 18, backgroundColor: colors.ink, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center', marginTop: 24 },
+  retryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
   content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 15, paddingBottom: 28 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 58, height: 36, alignItems: 'flex-start', justifyContent: 'center' },
-  headerButtonRight: { alignItems: 'flex-end' },
+  headerActions: { width: 76, height: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 10 },
+  headerActionButton: { width: 28, height: 36, alignItems: 'center', justifyContent: 'center' },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 2.3 },
   identity: { alignItems: 'center', paddingTop: 36, paddingBottom: 8 },
   avatar: { width: 92, height: 92, borderRadius: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, marginBottom: 22, overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%' },
-  avatarEditOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' },
+  avatarEditOverlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' },
   avatarInitial: { color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 44 },
   division: { marginTop: 34 },
   divisionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   divisionName: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, letterSpacing: -.4 },
+  divisionNameElite: { color: '#80601F', fontFamily: fonts.semibold, letterSpacing: .4 },
   divisionCount: { color: colors.faint, fontFamily: fonts.medium, fontSize: 10 },
+  divisionCountElite: { color: '#8D7137', fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.4 },
   progressTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 12, overflow: 'hidden' },
+  progressTrackElite: { height: 4, borderRadius: 2, backgroundColor: '#EFE8D9', shadowColor: '#B98A31', shadowOpacity: .18, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
   progressFill: { height: '100%', backgroundColor: colors.ink },
   divisionCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 10 },
   name: { color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 42, letterSpacing: -1.6, textAlign: 'center' },
   handle: { color: colors.faint, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, marginTop: 4 },
+  eliteFrame: {
+    borderRadius: 14,
+    padding: 1,
+    marginTop: 11,
+    borderWidth: 1,
+    borderColor: '#FFFFFFD9',
+    shadowColor: '#6E634B',
+    shadowOpacity: .08,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
+  },
+  eliteInner: {
+    minWidth: 102,
+    height: 27,
+    borderRadius: 12,
+    paddingHorizontal: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#D6CCB960',
+    backgroundColor: '#FFFFFF96',
+  },
+  eliteGem: {
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#A88A4B38',
+    backgroundColor: '#FFFFFF64',
+  },
+  eliteText: { color: '#75633D', fontFamily: fonts.extraBold, fontSize: 8, letterSpacing: 1.9 },
   bio: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, textAlign: 'center', maxWidth: 280, marginTop: 14 },
   joined: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, lineHeight: 12, letterSpacing: 1.15, marginTop: 17 },
   editFields: { width: '100%', gap: 9 },
@@ -287,6 +601,7 @@ const styles = StyleSheet.create({
   saveText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
   stats: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', marginTop: 34, paddingVertical: 22, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line },
   stat: { flex: 1, alignItems: 'center' },
+  statPressed: { opacity: .5 },
   statRule: { width: 1, height: 28, backgroundColor: colors.line },
   statValue: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, lineHeight: 34, letterSpacing: -1.3 },
   statLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.3, marginTop: 7 },
@@ -295,6 +610,24 @@ const styles = StyleSheet.create({
   menuCopy: { flex: 1 },
   menuLabel: { color: colors.ink, fontFamily: fonts.medium, fontSize: 18, letterSpacing: -.6 },
   menuValue: { color: colors.faint, fontFamily: fonts.medium, fontSize: 15, marginRight: 13 },
+  activityBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+  activitySheet: { height: '78%', borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingBottom: 28 },
+  activityGrip: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: colors.line, marginTop: 10 },
+  activityHead: { height: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  activityTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, letterSpacing: -1.2 },
+  activityClose: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  activityList: { paddingBottom: 24 },
+  activityScroll: { flex: 1 },
+  activityFooter: { paddingVertical: 24, alignItems: 'center' },
+  activityRow: { minHeight: 68, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.line },
+  activityIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  activityAvatar: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  activityInitial: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14 },
+  activityCopy: { flex: 1, marginLeft: 13, marginRight: 8 },
+  activityName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.25 },
+  activityMeta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 5 },
+  activityState: { minHeight: 200, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 30 },
+  activityEmpty: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, textAlign: 'center' },
   
   
   

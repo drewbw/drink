@@ -13,6 +13,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  Switch,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -30,23 +31,28 @@ import {
   setBarItem,
   setBarItems,
   slugify,
+  TOP_POUR_KEYS,
   tintFor,
   type BarItem,
   type BarKind,
 } from '../lib/bar';
+import { getGuestFullMenu, setGuestFullMenu } from '../lib/events';
 import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
+import { LoadFailure } from '../components/LoadFailure';
+import { withTimeout } from '../lib/network';
+import { errorText } from '../lib/errors';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'BarStock'>;
-type Shelf = { kind: BarKind; label: string; unit: string; caption: string; placeholder: string };
+type Shelf = { kind: BarKind; label: string; unit: string; placeholder: string };
 type Line = { key: string; name: string; detail: string | null; tint: string; group: string; on: boolean; custom: boolean; id?: string };
 
 const SHELVES: Shelf[] = [
-  { kind: 'alcohol', label: 'Pours', unit: 'spirits', caption: 'Tap a bottle to put it on the menu. Only what you actually carried in.', placeholder: 'Sloe gin' },
-  { kind: 'mixer', label: 'Mixers', unit: 'mixers', caption: 'Softs, juices and everything else behind the bar.', placeholder: 'Passionfruit' },
-  { kind: 'water', label: 'Water', unit: 'waters', caption: 'Guests order these on their own or alongside a pour.', placeholder: 'Coconut water' },
-  { kind: 'cocktail', label: 'Cocktails', unit: 'cocktails', caption: 'These appear on their own as you stock the ingredients. Switch off anything you would rather not pour.', placeholder: 'House spritz' },
+  { kind: 'alcohol', label: 'Pours', unit: 'spirits', placeholder: 'Sloe gin' },
+  { kind: 'mixer', label: 'Mixers', unit: 'mixers', placeholder: 'Passionfruit' },
+  { kind: 'water', label: 'Water', unit: 'waters', placeholder: 'Coconut water' },
+  { kind: 'cocktail', label: 'Cocktails', unit: 'cocktails', placeholder: 'House spritz' },
 ];
 const CUSTOM_POSITION = 900;
 const MINE = 'Yours';
@@ -54,18 +60,27 @@ const MINE = 'Yours';
 export function BarStockScreen({ navigation, route }: Props) {
   const { eventId } = route.params;
   const [items, setItems] = useState<BarItem[]>([]);
+  const [fullMenu, setFullMenu] = useState(false);
+  const [savingFullMenu, setSavingFullMenu] = useState(false);
   const [shelf, setShelf] = useState<BarKind>('alcohol');
   const [adding, setAdding] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftDetail, setDraftDetail] = useState('');
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError(false);
     try {
-      setItems(await getEventBar(eventId));
+      const [nextItems, unrestricted] = await withTimeout(Promise.all([
+        getEventBar(eventId),
+        getGuestFullMenu(eventId),
+      ]));
+      setItems(nextItems);
+      setFullMenu(unrestricted);
     } catch {
-      Alert.alert('Bar unavailable', 'Check your connection and try again.');
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -79,12 +94,14 @@ export function BarStockScreen({ navigation, route }: Props) {
     const channel = client
       .channel(`bar-stock-${eventId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${eventId}` },
-        () => void getEventBar(eventId).then(setItems).catch(() => undefined))
+        () => void load())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
+        () => void getGuestFullMenu(eventId).then(setFullMenu).catch(() => undefined))
       .subscribe();
     return () => { void client.removeChannel(channel); };
-  }, [eventId]);
+  }, [eventId, load]);
 
-  const menu = useMemo(() => buildBarMenu(items), [items]);
+  const menu = useMemo(() => buildBarMenu(items, fullMenu), [fullMenu, items]);
   const active = SHELVES.find((item) => item.kind === shelf) ?? SHELVES[0];
   const counts: Record<BarKind, number> = {
     alcohol: menu.pours.length,
@@ -94,7 +111,7 @@ export function BarStockScreen({ navigation, route }: Props) {
   };
 
   /** Optimistic on purpose: a bottle that waits on the network feels like a broken shelf. */
-  const persist = async (input: { kind: BarKind; itemKey: string; name: string; detail?: string | null; available: boolean; custom?: boolean; position?: number }) => {
+  const persist = async (input: { kind: BarKind; itemKey: string; name: string; detail?: string | null; available: boolean; guestDisabled?: boolean; custom?: boolean; position?: number }) => {
     setItems((current) => {
       const index = current.findIndex((item) => item.kind === input.kind && item.item_key === input.itemKey);
       const row: BarItem = {
@@ -105,6 +122,7 @@ export function BarStockScreen({ navigation, route }: Props) {
         name: input.name,
         detail: input.detail ?? null,
         available: input.available,
+        guest_disabled: input.guestDisabled ?? current[index]?.guest_disabled ?? false,
         custom: input.custom ?? current[index]?.custom ?? false,
         position: input.position ?? current[index]?.position ?? 0,
         quantity: current[index]?.quantity ?? null,
@@ -115,8 +133,8 @@ export function BarStockScreen({ navigation, route }: Props) {
       const saved = await setBarItem(eventId, input);
       setItems((current) => current.map((item) => (item.kind === saved.kind && item.item_key === saved.item_key ? saved : item)));
       return true;
-    } catch {
-      Alert.alert('Could not update the bar', 'Only the host and the bartenders can change the menu.');
+    } catch (error) {
+      Alert.alert('Could not update the bar', errorText(error, 'Check your connection and try again.'));
       void load();
       return false;
     }
@@ -124,12 +142,12 @@ export function BarStockScreen({ navigation, route }: Props) {
 
   const groups = useMemo<Array<{ name: string; lines: Line[] }>>(() => {
     if (shelf === 'cocktail') {
-      const poured = makeableCocktails(items).map<Line>((drink) => ({
+      const poured = makeableCocktails(items, fullMenu).map<Line>((drink) => ({
         key: drink.key,
         name: drink.name,
         detail: [drink.alcohol, drink.detail].filter(Boolean).join(' · '),
         tint: drink.tint,
-        group: 'Ready to pour',
+        group: fullMenu ? 'Full menu' : 'Ready to pour',
         on: drink.on,
         custom: false,
       }));
@@ -143,44 +161,74 @@ export function BarStockScreen({ navigation, route }: Props) {
         custom: true,
         id: item.id,
       }));
-      return [{ name: 'Ready to pour', lines: poured }, { name: MINE, lines: house }];
+      return [{ name: fullMenu ? 'Full menu' : 'Ready to pour', lines: poured }, { name: MINE, lines: house }];
     }
 
     // Ice is permanent and lives on the stock tab, so it is never offered as a bottle to switch on.
-    const catalog = CATALOGS[shelf].filter((entry) => entry.key !== ICE);
+    const catalog = CATALOGS[shelf]
+      .filter((entry) => entry.key !== ICE)
+      .sort((a, b) => {
+        if (shelf !== 'alcohol') return 0;
+        const aPriority = TOP_POUR_KEYS.indexOf(a.key as typeof TOP_POUR_KEYS[number]);
+        const bPriority = TOP_POUR_KEYS.indexOf(b.key as typeof TOP_POUR_KEYS[number]);
+        if (aPriority >= 0 && bPriority >= 0) return aPriority - bPriority;
+        if (aPriority >= 0) return -1;
+        if (bPriority >= 0) return 1;
+        return 0;
+      });
     const known = new Set([...catalog.map((entry) => entry.key), ICE]);
     const ordered: Array<{ name: string; lines: Line[] }> = [];
     for (const entry of catalog) {
+      const saved = items.find((item) => item.kind === shelf && item.item_key === entry.key);
+      const groupName = shelf === 'alcohol'
+        ? (TOP_POUR_KEYS.includes(entry.key as typeof TOP_POUR_KEYS[number]) ? 'Top pours' : 'More pours')
+        : entry.group;
       const line: Line = {
         key: entry.key,
         name: entry.name,
         detail: null,
         tint: entry.tint,
-        group: entry.group,
-        on: items.find((item) => item.kind === shelf && item.item_key === entry.key)?.available ?? false,
+        group: groupName,
+        on: fullMenu ? saved?.guest_disabled !== true : (saved?.available ?? false),
         custom: false,
       };
-      const group = ordered.find((candidate) => candidate.name === entry.group);
+      const group = ordered.find((candidate) => candidate.name === groupName);
       if (group) group.lines.push(line);
-      else ordered.push({ name: entry.group, lines: [line] });
+      else ordered.push({ name: groupName, lines: [line] });
     }
     const mine = items
       .filter((item) => item.kind === shelf && !known.has(item.item_key))
       .map<Line>((item) => ({ key: item.item_key, name: item.name, detail: item.detail, tint: tintFor(item.item_key), group: MINE, on: item.available, custom: true, id: item.id }));
     return [...ordered, { name: MINE, lines: mine }];
-  }, [items, shelf]);
+  }, [fullMenu, items, menu.cocktails, shelf]);
 
   const total = groups.reduce((sum, group) => sum + group.lines.length, 0);
+
+  const toggleFullMenu = async (enabled: boolean) => {
+    setFullMenu(enabled);
+    setSavingFullMenu(true);
+    try {
+      await setGuestFullMenu(eventId, enabled);
+      void Haptics.selectionAsync();
+    } catch (error) {
+      setFullMenu(!enabled);
+      Alert.alert('Could not change guest ordering', errorText(error, 'Check your connection and try again.'));
+    } finally {
+      setSavingFullMenu(false);
+    }
+  };
 
   const toggle = (line: Line) => {
     void Haptics.impactAsync(line.on ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium);
     const catalog = shelf === 'cocktail' ? [] : CATALOGS[shelf];
+    const saved = items.find((item) => item.kind === shelf && item.item_key === line.key);
     void persist({
       kind: shelf,
       itemKey: line.key,
       name: line.name,
       detail: line.detail,
-      available: !line.on,
+      available: fullMenu ? (saved?.available ?? false) : !line.on,
+      guestDisabled: fullMenu ? line.on : undefined,
       custom: line.custom,
       position: line.custom ? CUSTOM_POSITION : Math.max(0, catalog.findIndex((entry) => entry.key === line.key)),
     });
@@ -217,7 +265,10 @@ export function BarStockScreen({ navigation, route }: Props) {
       { text: 'Keep it', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => {
         setItems((current) => current.filter((item) => item.id !== line.id));
-        void removeBarItem(line.id!).catch(() => void load());
+        void removeBarItem(line.id!).catch((error) => {
+          Alert.alert('Could not remove the item', errorText(error, 'Check your connection and try again.'));
+          void load();
+        });
       } },
     ]);
   };
@@ -225,25 +276,41 @@ export function BarStockScreen({ navigation, route }: Props) {
   const clear = () => Alert.alert(`Clear the ${active.label.toLowerCase()}?`, 'Every line here comes off the guest menu at once.', [
     { text: 'Cancel', style: 'cancel' },
     { text: 'Clear', style: 'destructive', onPress: () => {
-      setItems((current) => current.map((item) => (item.kind === shelf && item.item_key !== ICE ? { ...item, available: false } : item)));
+      setItems((current) => current.map((item) => (item.kind === shelf && item.item_key !== ICE
+        ? (fullMenu ? { ...item, guest_disabled: true } : { ...item, available: false })
+        : item)));
       // A makeable cocktail is on the menu without a row of its own, so clearing that shelf means
       // writing the refusal down rather than flipping rows that do not exist yet.
-      const work = shelf === 'cocktail'
+      const work = fullMenu
         ? setBarItems(eventId, groups.flatMap((group) => group.lines).filter((line) => line.on).map((line) => ({
-            kind: 'cocktail' as const,
+            kind: shelf,
             itemKey: line.key,
             name: line.name,
             detail: line.detail,
-            available: false,
+            available: items.find((item) => item.kind === shelf && item.item_key === line.key)?.available ?? false,
+            guestDisabled: true,
             custom: line.custom,
             position: line.custom ? CUSTOM_POSITION : 0,
           })))
-        : clearBarKind(eventId, shelf);
-      void work.catch(() => undefined).then(() => load());
+        : shelf === 'cocktail'
+          ? setBarItems(eventId, groups.flatMap((group) => group.lines).filter((line) => line.on).map((line) => ({
+              kind: 'cocktail' as const,
+              itemKey: line.key,
+              name: line.name,
+              detail: line.detail,
+              available: false,
+              custom: line.custom,
+              position: line.custom ? CUSTOM_POSITION : 0,
+            })))
+          : clearBarKind(eventId, shelf);
+      void work.catch((error) => {
+        Alert.alert('Could not clear the shelf', errorText(error, 'Check your connection and try again.'));
+      }).finally(() => { void load(); });
     } },
   ]);
 
   if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
+  if (loadError) return <LoadFailure onBack={() => navigation.goBack()} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
@@ -255,7 +322,20 @@ export function BarStockScreen({ navigation, route }: Props) {
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text accessibilityRole="header" style={styles.title}>Stock the bar.</Text>
-        <Text style={styles.caption}>{active.caption}</Text>
+
+        <View style={styles.fullMenuRow}>
+          <Text style={styles.fullMenuLabel}>Let guests order anything</Text>
+          <Switch
+            accessibilityLabel="Let guests order anything"
+            accessibilityRole="switch"
+            accessibilityState={{ checked: fullMenu, disabled: savingFullMenu }}
+            disabled={savingFullMenu}
+            onValueChange={(enabled) => void toggleFullMenu(enabled)}
+            thumbColor={colors.inverse}
+            trackColor={{ false: colors.line, true: colors.ink }}
+            value={fullMenu}
+          />
+        </View>
 
         <ScrollView contentContainerStyle={styles.switchTrack} horizontal showsHorizontalScrollIndicator={false} style={styles.switchRail}>
           {SHELVES.map((item) => {
@@ -404,9 +484,10 @@ const styles = StyleSheet.create({
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 1.8 },
   content: { paddingHorizontal: 24, paddingTop: 14, paddingBottom: 48 },
   title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 36, lineHeight: 44, letterSpacing: -1.7 },
-  caption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11.5, lineHeight: 19, marginTop: 10, maxWidth: 320 },
+  fullMenuRow: { minHeight: 58, borderRadius: 19, backgroundColor: colors.surface, paddingHorizontal: 17, marginTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  fullMenuLabel: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
 
-  switchRail: { flexGrow: 0, marginHorizontal: -24, marginTop: 22 },
+  switchRail: { flexGrow: 0, marginHorizontal: -24, marginTop: 18 },
   switchTrack: { gap: 7, paddingHorizontal: 24 },
   switchPill: { height: 42, paddingLeft: 16, paddingRight: 9, borderRadius: 14, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 9 },
   switchPillOn: { backgroundColor: colors.ink, borderColor: colors.ink },

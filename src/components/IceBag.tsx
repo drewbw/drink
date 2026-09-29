@@ -1,110 +1,125 @@
 import { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
-
-import { colors } from '../theme';
+import { Animated, StyleSheet } from 'react-native';
+import Svg, { ClipPath, Defs, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 type Props = { level: number };
 
-const BODY = 46;
-const NECK = 20;
+const BAG_SHAPE = 'M22 24 C16 27 13 37 12 48 L8 73 C7 83 17 88 35 88 C53 88 63 83 62 73 L59 48 C58 37 54 27 47 24 C41 27 28 27 22 24 Z';
 
-/**
- * Cubes bottom-up, in the order they leave the bag. There is deliberately no fill layer: a flat
- * animated waterline is the single most container-like thing you can draw, and it was what made
- * earlier attempts read as a jar. The count of cubes is the level.
- */
 const CUBES = [
-  { left: 6, bottom: 3, size: 13, tilt: '-10deg' },
-  { left: 19, bottom: 2, size: 12, tilt: '13deg' },
-  { left: 29, bottom: 5, size: 11, tilt: '-6deg' },
-  { left: 11, bottom: 14, size: 12, tilt: '17deg' },
-  { left: 24, bottom: 16, size: 13, tilt: '-9deg' },
-  { left: 8, bottom: 26, size: 11, tilt: '7deg' },
-  { left: 21, bottom: 28, size: 12, tilt: '-14deg' },
+  { x: 13, y: 67, size: 15, rotation: -11 },
+  { x: 28, y: 69, size: 14, rotation: 9 },
+  { x: 43, y: 66, size: 13, rotation: -7 },
+  { x: 17, y: 53, size: 14, rotation: 13 },
+  { x: 34, y: 53, size: 15, rotation: -10 },
+  { x: 12, y: 39, size: 13, rotation: 6 },
+  { x: 27, y: 38, size: 14, rotation: -14 },
+  { x: 43, y: 40, size: 12, rotation: 10 },
 ];
 
+/** A tied, soft-sided party ice sack with loose cubes visible through the plastic. */
 export function IceBag({ level }: Props) {
-  const filled = Math.round(Math.max(0, Math.min(1, level)) * CUBES.length);
-  const slump = useRef(new Animated.Value(level)).current;
+  const normalizedLevel = Math.max(0, Math.min(1, level));
+  const filled = Math.round(normalizedLevel * CUBES.length);
+  const slump = useRef(new Animated.Value(normalizedLevel)).current;
 
   useEffect(() => {
-    Animated.spring(slump, { toValue: level, damping: 14, stiffness: 120, mass: .9, useNativeDriver: true }).start();
-  }, [level, slump]);
+    Animated.spring(slump, {
+      toValue: normalizedLevel,
+      damping: 14,
+      stiffness: 120,
+      mass: 0.9,
+      useNativeDriver: true,
+    }).start();
+  }, [normalizedLevel, slump]);
 
   return (
     <Animated.View
-      style={[styles.stack, {
-        transform: [
-          { scaleY: slump.interpolate({ inputRange: [0, 1], outputRange: [.86, 1] }) },
-          { scaleX: slump.interpolate({ inputRange: [0, 1], outputRange: [1.05, 1] }) },
-        ],
-      }]}
+      style={[
+        styles.bag,
+        {
+          transform: [
+            { scaleY: slump.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }) },
+            { scaleX: slump.interpolate({ inputRange: [0, 1], outputRange: [1.06, 1] }) },
+          ],
+        },
+      ]}
     >
-      {/* Heat seal: a row of welded teeth, wider than the neck it closes. */}
-      <View style={styles.seal}>
-        {[0, 1, 2, 3, 4, 5].map((tooth) => <View key={tooth} style={styles.tooth} />)}
-      </View>
+      <Svg width="100%" height="100%" viewBox="0 0 70 92">
+        <Defs>
+          <LinearGradient id="bagFill" x1="0" y1="0" x2="0.8" y2="1">
+            <Stop offset="0" stopColor="#FBFEFF" stopOpacity="0.96" />
+            <Stop offset="0.58" stopColor="#E4F5FA" stopOpacity="0.8" />
+            <Stop offset="1" stopColor="#BFDDEA" stopOpacity="0.74" />
+          </LinearGradient>
+          <LinearGradient id="iceFill" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.96" />
+            <Stop offset="1" stopColor="#CFEAF4" stopOpacity="0.88" />
+          </LinearGradient>
+          <ClipPath id="bagClip">
+            <Path d={BAG_SHAPE} />
+          </ClipPath>
+        </Defs>
 
-      {/* Gathered top. Sitting over the body's shoulder line is what gives the bag its taper —
-          narrow where it is held, flaring out to a heavy base. */}
-      <View style={styles.neck} />
+        <Path d={BAG_SHAPE} fill="url(#bagFill)" stroke="#8CB8C9" strokeWidth="1.5" />
 
-      <View style={styles.body}>
-        <View style={styles.chill} />
-        {CUBES.map((cube, at) => <Cube key={`${cube.left}-${cube.bottom}`} cube={cube} shown={at < filled} />)}
-        <View pointerEvents="none" style={styles.sheen} />
-        <View pointerEvents="none" style={styles.crease} />
-      </View>
+        <G clipPath="url(#bagClip)">
+          {CUBES.map((cube, index) => (
+            <G
+              key={`${cube.x}-${cube.y}`}
+              opacity={index < filled ? 0.92 : 0.08}
+              transform={`rotate(${cube.rotation} ${cube.x + cube.size / 2} ${cube.y + cube.size / 2})`}
+            >
+              <Rect
+                x={cube.x}
+                y={cube.y}
+                width={cube.size}
+                height={cube.size}
+                rx="3.5"
+                fill="url(#iceFill)"
+                stroke="#A8CFDD"
+                strokeWidth="1"
+              />
+              <Path
+                d={`M${cube.x + 3} ${cube.y + 5} Q${cube.x + cube.size / 2} ${cube.y + 2} ${cube.x + cube.size - 3} ${cube.y + 4}`}
+                fill="none"
+                stroke="#FFFFFF"
+                strokeOpacity="0.9"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+              />
+            </G>
+          ))}
+
+          <Path d="M15 75 C24 81 47 82 57 74" fill="none" stroke="#7FAFC1" strokeOpacity="0.36" strokeWidth="1.1" />
+          <Path d="M16 36 C19 46 18 62 14 76" fill="none" stroke="#FFFFFF" strokeOpacity="0.8" strokeWidth="2.4" strokeLinecap="round" />
+          <Path d="M52 34 C48 46 51 59 57 70" fill="none" stroke="#6E9EAF" strokeOpacity="0.25" strokeWidth="1" />
+          <Path d="M25 28 C23 39 26 47 24 59" fill="none" stroke="#7BA8BA" strokeOpacity="0.22" strokeWidth="0.9" />
+          <Path d="M45 28 C47 35 43 44 45 52" fill="none" stroke="#FFFFFF" strokeOpacity="0.62" strokeWidth="1.2" />
+        </G>
+
+        <Path d="M22 24 C28 27 41 27 47 24" fill="none" stroke="#7FAFC0" strokeOpacity="0.72" strokeWidth="1.2" />
+        <Path d="M25 25 C29 21 30 18 30 15 M44 25 C41 21 40 18 40 15" fill="none" stroke="#92BCCA" strokeWidth="1.1" strokeLinecap="round" />
+
+        <Path
+          d="M30 18 C27 13 26 7 30 3 C34 7 35 12 35 17 C38 11 43 7 48 9 C46 15 42 19 40 21 Z"
+          fill="#EAF7FB"
+          fillOpacity="0.9"
+          stroke="#8EB8C8"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        <Path d="M30 18 C34 20 38 20 41 18 L42 22 C38 24 32 24 28 21 Z" fill="#B9DBE7" stroke="#7DAABC" strokeWidth="1.1" />
+        <Path d="M32 8 C34 12 34 15 34 18 M44 11 C40 14 38 17 37 20" fill="none" stroke="#FFFFFF" strokeOpacity="0.8" strokeWidth="1" strokeLinecap="round" />
+      </Svg>
     </Animated.View>
   );
 }
 
-function Cube({ cube, shown }: { cube: (typeof CUBES)[number]; shown: boolean }) {
-  const pop = useRef(new Animated.Value(shown ? 1 : 0)).current;
-  useEffect(() => {
-    Animated.spring(pop, { toValue: shown ? 1 : 0, damping: 13, stiffness: 220, mass: .5, useNativeDriver: true }).start();
-  }, [pop, shown]);
-  return <Animated.View
-    style={[styles.cube, {
-      left: cube.left,
-      bottom: cube.bottom,
-      width: cube.size,
-      height: cube.size,
-      opacity: pop,
-      transform: [{ rotate: cube.tilt }, { scale: pop.interpolate({ inputRange: [0, 1], outputRange: [.35, 1], extrapolate: 'clamp' }) }],
-    }]}
-  />;
-}
-
 const styles = StyleSheet.create({
-  stack: { width: BODY + 4, alignItems: 'center', justifyContent: 'flex-end' },
-  seal: { flexDirection: 'row', gap: 1.5, zIndex: 3, marginBottom: -1 },
-  tooth: { width: 4, height: 7, backgroundColor: colors.line, transform: [{ rotate: '45deg' }] },
-  neck: {
-    width: NECK,
-    height: 13,
-    borderLeftWidth: 1.5,
-    borderRightWidth: 1.5,
-    borderColor: colors.line,
-    backgroundColor: colors.canvas,
-    zIndex: 2,
-    marginBottom: -1.5,
+  bag: {
+    width: 66,
+    height: 88,
+    transformOrigin: 'bottom',
   },
-  body: {
-    width: BODY,
-    height: 50,
-    borderWidth: 1.5,
-    borderColor: colors.line,
-    // Shoulders round hard off the neck; the base is broad and barely rounded, so it sits and spreads.
-    borderTopLeftRadius: 23,
-    borderTopRightRadius: 23,
-    borderBottomLeftRadius: 9,
-    borderBottomRightRadius: 9,
-    backgroundColor: colors.canvas,
-    overflow: 'hidden',
-  },
-  chill: { ...StyleSheet.absoluteFillObject, backgroundColor: '#EDF6FA' },
-  cube: { position: 'absolute', borderRadius: 3.5, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CDE3EE' },
-  sheen: { position: 'absolute', left: 9, top: 16, bottom: 12, width: 4, borderRadius: 2, backgroundColor: '#FFFFFFA6' },
-  crease: { position: 'absolute', right: 11, top: 14, width: 1.5, height: 18, borderRadius: 1, backgroundColor: '#00000012', transform: [{ rotate: '20deg' }] },
 });

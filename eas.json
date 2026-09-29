@@ -1,35 +1,50 @@
 {
   "cli": {
-    "version": ">= 16.0.0"
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
   },
   "build": {
     "development": {
+      "node": "22.14.0",
       "developmentClient": true,
       "distribution": "internal",
       "environment": "development",
       "env": {
         "EXPO_PUBLIC_SUPABASE_URL": "https://aanlrvuwtmunkbmejoeg.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_peC3YWZqVIEWev77cuN4xw_EcfjLn23"
+        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_peC3YWZqVIEWev77cuN4xw_EcfjLn23",
+        "EXPO_PUBLIC_GOOGLE_AUTH_WEB_CLIENT_ID": "481998175815-dc57apb7e8k0fmctb5lj2jm3k38smc8d.apps.googleusercontent.com"
       }
     },
     "preview": {
+      "node": "22.14.0",
       "distribution": "internal",
       "environment": "preview",
       "env": {
         "EXPO_PUBLIC_SUPABASE_URL": "https://aanlrvuwtmunkbmejoeg.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_peC3YWZqVIEWev77cuN4xw_EcfjLn23"
+        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_peC3YWZqVIEWev77cuN4xw_EcfjLn23",
+        "EXPO_PUBLIC_GOOGLE_AUTH_WEB_CLIENT_ID": "481998175815-dc57apb7e8k0fmctb5lj2jm3k38smc8d.apps.googleusercontent.com"
       }
     },
     "production": {
+      "node": "22.14.0",
       "autoIncrement": true,
       "environment": "production",
+      "android": {
+        "buildType": "app-bundle"
+      },
       "env": {
         "EXPO_PUBLIC_SUPABASE_URL": "https://aanlrvuwtmunkbmejoeg.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_peC3YWZqVIEWev77cuN4xw_EcfjLn23"
+        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_peC3YWZqVIEWev77cuN4xw_EcfjLn23",
+        "EXPO_PUBLIC_GOOGLE_AUTH_WEB_CLIENT_ID": "481998175815-dc57apb7e8k0fmctb5lj2jm3k38smc8d.apps.googleusercontent.com"
       }
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "draft"
+      }
+    }
   }
 }

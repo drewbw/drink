@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getSessionUser, supabase } from './supabase';
 import type { DrinkStrength } from './drinks';
 
 /**
@@ -21,6 +21,8 @@ export type BarItem = {
   name: string;
   detail: string | null;
   available: boolean;
+  /** Independent full-menu opt-out. Normal stock state must not empty the unrestricted menu. */
+  guest_disabled: boolean;
   custom: boolean;
   position: number;
   /** Bottles left. Null means stocked but uncounted; zero takes the line off the menu. */
@@ -87,6 +89,9 @@ export const ALCOHOL_CATALOG: StockEntry[] = [
   { key: 'hard-seltzer', name: 'Hard seltzer', group: 'Wine & beer', tint: '#EDE9E4', fizzy: true },
 ];
 
+/** The short first shelf; everything else remains available under More pours. */
+export const TOP_POUR_KEYS = ['brandy', 'dark-rum', 'bourbon', 'whiskey', 'scotch', 'gin', 'aperol', 'beer', 'red-wine', 'white-wine'] as const;
+
 export const MIXER_CATALOG: StockEntry[] = [
   { key: 'coke', name: 'Coke', group: 'Soft drinks', tint: '#3A1F14', fizzy: true },
   { key: 'diet-coke', name: 'Diet coke', group: 'Soft drinks', tint: '#3A1F14', fizzy: true },
@@ -95,7 +100,8 @@ export const MIXER_CATALOG: StockEntry[] = [
   { key: 'ginger-beer', name: 'Ginger beer', group: 'Soft drinks', tint: '#E3B168', fizzy: true },
   { key: 'ginger-ale', name: 'Ginger ale', group: 'Soft drinks', tint: '#EBCE96', fizzy: true },
   { key: 'grapefruit-soda', name: 'Grapefruit soda', group: 'Soft drinks', tint: '#F2A08C', fizzy: true },
-  { key: 'energy-drink', name: 'Energy drink', group: 'Soft drinks', tint: '#C9E070', fizzy: true },
+  { key: 'red-bull', name: 'Red Bull', group: 'Soft drinks', tint: '#D6E7F1', fizzy: true },
+  { key: 'v-energy', name: 'V', group: 'Soft drinks', tint: '#72B64A', fizzy: true },
   { key: 'iced-tea', name: 'Iced tea', group: 'Soft drinks', tint: '#B5762F' },
   { key: 'orange-juice', name: 'Orange juice', group: 'Juices', tint: '#F09A22' },
   { key: 'pineapple-juice', name: 'Pineapple juice', group: 'Juices', tint: '#F2C64B' },
@@ -165,7 +171,8 @@ export const COCKTAIL_CATALOG: Recipe[] = [
   { key: 'screwdriver', name: 'Screwdriver', spirit: 'Vodka', mix: 'Orange juice', needs: ['vodka', 'orange-juice'], strength: 'standard' },
   { key: 'sea-breeze', name: 'Sea breeze', spirit: 'Vodka', mix: 'Cranberry, grapefruit', needs: ['vodka', 'cranberry-juice', 'grapefruit-juice'], strength: 'standard' },
   { key: 'moscow-mule', name: 'Moscow mule', spirit: 'Vodka', mix: 'Ginger beer, lime', needs: ['vodka', 'ginger-beer'], strength: 'standard' },
-  { key: 'vodka-energy', name: 'Vodka energy', spirit: 'Vodka', mix: 'Energy drink', needs: ['vodka', 'energy-drink'], strength: 'strong' },
+  { key: 'vodka-red-bull', name: 'Vodka Red Bull', spirit: 'Vodka', mix: 'Red Bull', needs: ['vodka', 'red-bull'], strength: 'strong' },
+  { key: 'vodka-v', name: 'Vodka V', spirit: 'Vodka', mix: 'V', needs: ['vodka', 'v-energy'], strength: 'strong' },
   { key: 'vodka-martini', name: 'Vodka martini', spirit: 'Vodka', mix: 'Dry vermouth', needs: ['vodka', 'dry-vermouth'], strength: 'strong' },
   { key: 'espresso-martini', name: 'Espresso martini', spirit: 'Vodka', mix: 'Coffee liqueur, espresso', needs: ['vodka', 'coffee-liqueur', 'espresso'], strength: 'strong' },
   { key: 'white-russian', name: 'White Russian', spirit: 'Vodka', mix: 'Coffee liqueur, cream', needs: ['vodka', 'coffee-liqueur', 'cream'], strength: 'strong' },
@@ -233,13 +240,25 @@ function requireClient() {
   return supabase;
 }
 
-const BAR_COLUMNS = 'id,event_id,kind,item_key,name,detail,available,custom,position';
+const BAR_COLUMNS = 'id,event_id,kind,item_key,name,detail,available,guest_disabled,custom,position';
 /**
  * Bottle counts arrived in a later migration than the bar itself. A project that has not run it yet
  * must still be able to pour drinks, so the first 42703 downgrades every later read instead of
  * emptying the whole menu.
  */
 let counting = true;
+const barCache = new Map<string, BarItem[]>();
+
+/** Lets the order screens paint the menu from the event dashboard immediately, then refresh quietly. */
+export function getCachedEventBar(eventId: string) {
+  const rows = barCache.get(eventId);
+  return rows ? rows.map((row) => ({ ...row })) : undefined;
+}
+
+function rememberBar(eventId: string, rows: BarItem[]) {
+  barCache.set(eventId, rows.map((row) => ({ ...row })));
+  return rows;
+}
 
 export function bottleCountsReady() {
   return counting;
@@ -265,13 +284,13 @@ export async function getEventBar(eventId: string) {
 
   if (counting) {
     const { data, error } = await read(`${BAR_COLUMNS},quantity`);
-    if (!error) return (data ?? []) as unknown as BarItem[];
+    if (!error) return rememberBar(eventId, (data ?? []) as unknown as BarItem[]);
     if (!missingColumn(error)) throw error;
     counting = false;
   }
   const { data, error } = await read(BAR_COLUMNS);
   if (error) throw error;
-  return ((data ?? []) as unknown as Array<Omit<BarItem, 'quantity'>>).map((row) => ({ ...row, quantity: null }));
+  return rememberBar(eventId, ((data ?? []) as unknown as Array<Omit<BarItem, 'quantity'>>).map((row) => ({ ...row, quantity: null })));
 }
 
 export type BarItemInput = {
@@ -280,6 +299,7 @@ export type BarItemInput = {
   name: string;
   detail?: string | null;
   available: boolean;
+  guestDisabled?: boolean;
   custom?: boolean;
   position?: number;
 };
@@ -287,7 +307,7 @@ export type BarItemInput = {
 /** One switch per line. Flipping it on puts the line on the guest menu; off pulls it straight back. */
 export async function setBarItem(eventId: string, input: BarItemInput) {
   const client = requireClient();
-  const { data: userData } = await client.auth.getUser();
+  const { data: userData } = await getSessionUser();
   const { data, error } = await client
     .from('event_bar_items')
     .upsert({
@@ -297,6 +317,7 @@ export async function setBarItem(eventId: string, input: BarItemInput) {
       name: input.name.trim(),
       detail: input.detail?.trim() || null,
       available: input.available,
+      ...(input.guestDisabled === undefined ? {} : { guest_disabled: input.guestDisabled }),
       custom: input.custom ?? false,
       position: input.position ?? 0,
       created_by: userData.user?.id ?? null,
@@ -312,7 +333,7 @@ export async function setBarItem(eventId: string, input: BarItemInput) {
 export async function setBarItems(eventId: string, inputs: BarItemInput[]) {
   if (!inputs.length) return;
   const client = requireClient();
-  const { data: userData } = await client.auth.getUser();
+  const { data: userData } = await getSessionUser();
   const { error } = await client
     .from('event_bar_items')
     .upsert(inputs.map((input) => ({
@@ -322,6 +343,7 @@ export async function setBarItems(eventId: string, inputs: BarItemInput[]) {
       name: input.name.trim(),
       detail: input.detail?.trim() || null,
       available: input.available,
+      ...(input.guestDisabled === undefined ? {} : { guest_disabled: input.guestDisabled }),
       custom: input.custom ?? false,
       position: input.position ?? 0,
       created_by: userData.user?.id ?? null,
@@ -334,7 +356,9 @@ export async function setBarQuantity(itemId: string, quantity: number) {
   const { error } = await requireClient()
     .from('event_bar_items')
     .update({ quantity: Math.max(0, Math.min(999, quantity)) })
-    .eq('id', itemId);
+    .eq('id', itemId)
+    .select('id')
+    .single();
   if (!error) return;
   if (missingColumn(error)) {
     counting = false;
@@ -384,7 +408,40 @@ function recipeToDrink(recipe: Recipe): MenuDrink {
  * off. Absence of a row means "yes, if we can make it" — so stocking gin and tonic is enough, and
  * pulling the gin & tonic line is a single deliberate switch.
  */
-export function buildBarMenu(items: BarItem[]): BarMenu {
+export function buildBarMenu(items: BarItem[], fullMenu = false): BarMenu {
+  if (fullMenu) {
+    const eventId = items[0]?.event_id ?? '';
+    const disabled = new Set(items.filter((item) => item.guest_disabled).map((item) => `${item.kind}:${item.item_key}`));
+    const catalogItems = (kind: Exclude<BarKind, 'cocktail'>, entries: StockEntry[]) => entries
+      .filter((entry) => !disabled.has(`${kind}:${entry.key}`))
+      .map<BarItem>((entry, position) => ({
+      id: `catalog-${kind}-${entry.key}`,
+      event_id: eventId,
+      kind,
+      item_key: entry.key,
+      name: entry.name,
+      detail: null,
+      available: true,
+      guest_disabled: false,
+      custom: false,
+      position,
+      quantity: null,
+      }));
+    const catalogKeys = new Set([...ALCOHOL_CATALOG, ...MIXER_CATALOG, ...WATER_CATALOG].map((entry) => entry.key));
+    const custom = items.filter((item) => item.custom && inStock(item) && (item.kind === 'cocktail' || !catalogKeys.has(item.item_key)));
+    const pours = [...catalogItems('alcohol', ALCOHOL_CATALOG), ...custom.filter((item) => item.kind === 'alcohol')];
+    const mixers = [...catalogItems('mixer', MIXER_CATALOG), ...custom.filter((item) => item.kind === 'mixer')];
+    const waters = [...catalogItems('water', WATER_CATALOG), ...custom.filter((item) => item.kind === 'water')];
+    const stocked = new Set([...pours, ...mixers, ...waters].map((item) => item.item_key));
+    const houseCocktails = custom
+      .filter((item) => item.kind === 'cocktail')
+      .map<MenuDrink>((item) => ({ key: item.item_key, name: item.name, alcohol: null, mixer: item.detail, strength: 'standard', detail: item.detail, tint: DEFAULT_TINT }));
+    const cocktails = COCKTAIL_CATALOG
+      .filter((recipe) => !disabled.has(`cocktail:${recipe.key}`))
+      .map(recipeToDrink);
+    return { pours, mixers, waters, cocktails: [...houseCocktails, ...cocktails], stocked };
+  }
+
   // A counted line that has run out is off the menu without anyone having to remember to switch it.
   const live = items.filter((item) => (item.kind === 'cocktail' ? item.available : inStock(item)));
   const pours = live.filter((item) => item.kind === 'alcohol');
@@ -406,11 +463,13 @@ export function buildBarMenu(items: BarItem[]): BarMenu {
 }
 
 /** Every recipe the current stock can reach, with the bar team's on/off decision resolved. */
-export function makeableCocktails(items: BarItem[]) {
+export function makeableCocktails(items: BarItem[], fullMenu = false) {
   const { stocked } = buildBarMenu(items);
-  const pulled = new Set(items.filter((item) => item.kind === 'cocktail' && !item.available).map((item) => item.item_key));
+  const pulled = new Set(items
+    .filter((item) => item.kind === 'cocktail' && (fullMenu ? item.guest_disabled : !item.available))
+    .map((item) => item.item_key));
   return COCKTAIL_CATALOG
-    .filter((recipe) => recipe.needs.every((need) => stocked.has(need)))
+    .filter((recipe) => fullMenu || recipe.needs.every((need) => stocked.has(need)))
     .map((recipe) => ({ ...recipeToDrink(recipe), on: !pulled.has(recipe.key) }));
 }
 

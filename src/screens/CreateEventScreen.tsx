@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
@@ -11,65 +11,80 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import { createEvent, EVENT_TYPES, ROLE_LABELS, type DraftPerson, type EventRole, type EventType } from '../lib/events';
 import { getFriends, type FriendProfile } from '../lib/friends';
-import { copyInviteLink, createInviteUrl, getEventInvites, requestBartender } from '../lib/invites';
+import { requestBartender } from '../lib/invites';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
+import { getPreferences } from '../lib/preferences';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'CreateEvent'>;
-type Schedule = 'now' | 'tonight' | 'tomorrow' | 'weekend';
+type Schedule = 'now' | 'tonight' | 'custom';
 
 const ROLES: EventRole[] = ['host', 'bartender', 'guest'];
 /** Three ways to answer "when": right now, later tonight, or pick a day. */
-const SCHEDULES: Array<{ value: Schedule | 'later'; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
-  { value: 'now', label: 'Now', icon: 'flash-outline' },
-  { value: 'tonight', label: 'Tonight', icon: 'moon-outline' },
-  { value: 'later', label: 'Schedule', icon: 'calendar-outline' },
+const SCHEDULES: Array<{ value: Schedule; label: string; caption: string }> = [
+  { value: 'now', label: 'Now', caption: 'Start live' },
+  { value: 'tonight', label: 'Tonight', caption: '7:00 PM' },
+  { value: 'custom', label: 'Schedule', caption: 'Pick date + time' },
 ];
-const LATER: Array<{ value: Schedule; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
-  { value: 'tomorrow', label: 'Tomorrow', icon: 'sunny-outline' },
-  { value: 'weekend', label: 'Weekend', icon: 'calendar-outline' },
+const ROLE_OPTIONS: Array<{ value: EventRole; caption: string }> = [
+  { value: 'host', caption: 'Manage event' },
+  { value: 'bartender', caption: 'Serve drinks' },
+  { value: 'guest', caption: 'Attend event' },
 ];
-const ROLE_OPTIONS: Array<{ value: EventRole; caption: string; icon: keyof typeof Ionicons.glyphMap }> = [
-  { value: 'host', caption: 'Run the room', icon: 'sparkles-outline' },
-  { value: 'bartender', caption: 'Own the bar', icon: 'wine-outline' },
-  { value: 'guest', caption: 'Enjoy the night', icon: 'happy-outline' },
-];
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'short' });
+const MONTH_FORMATTER = new Intl.DateTimeFormat('en-NZ', { month: 'long', year: 'numeric' });
+const DAY_LABEL_FORMATTER = new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'long', year: 'numeric' });
+const TIME_FORMATTER = new Intl.DateTimeFormat('en-NZ', { hour: 'numeric', minute: '2-digit' });
 
-function scheduleDate(schedule: Schedule) {
+export function scheduleDate(schedule: Schedule, selectedDate: Date) {
   if (schedule === 'now') return new Date().toISOString();
+  return selectedDate.toISOString();
+}
+
+function tomorrowAtSix() {
   const date = new Date();
-  date.setMinutes(0, 0, 0);
-  if (schedule === 'tomorrow') date.setDate(date.getDate() + 1);
-  if (schedule === 'weekend') date.setDate(date.getDate() + ((6 - date.getDay() + 7) % 7 || 7));
-  date.setHours(schedule === 'tonight' ? 19 : 18);
-  return date.toISOString();
+  date.setDate(date.getDate() + 1);
+  date.setHours(18, 0, 0, 0);
+  return date;
+}
+
+function nextTonight() {
+  const date = new Date();
+  date.setHours(19, 0, 0, 0);
+  if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1);
+  return date;
+}
+
+function shortDate(date: Date) {
+  return SHORT_DATE_FORMATTER.format(date);
 }
 
 export function CreateEventScreen({ navigation }: Props) {
   const [title, setTitle] = useState('');
+  const [visibility, setVisibility] = useState<'public' | 'private'>(() => getPreferences().private_events ? 'private' : 'public');
   const [eventType, setEventType] = useState<EventType | null>(null);
   const [schedule, setSchedule] = useState<Schedule>('now');
-  const [scheduling, setScheduling] = useState(false);
+  const [selectedDate, setSelectedDate] = useState(tomorrowAtSix);
   const [ownRole, setOwnRole] = useState<EventRole>('host');
   const [people, setPeople] = useState<DraftPerson[]>([]);
   const [friends, setFriends] = useState<FriendProfile[]>([]);
   const [pickerRole, setPickerRole] = useState<EventRole | null>(null);
   const [actionRole, setActionRole] = useState<EventRole | null>(null);
-  const [instantQr, setInstantQr] = useState<{ eventId: string; eventTitle: string; role: EventRole; url: string } | null>(null);
+  const [qrPreviewRole, setQrPreviewRole] = useState<EventRole | null>(null);
+  const [pendingQrRole, setPendingQrRole] = useState<EventRole | null>(null);
   const [loadingFriends, setLoadingFriends] = useState(false);
   const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
 
   const openFriendPicker = async (role: EventRole) => {
     setPickerRole(role);
@@ -88,7 +103,7 @@ export function CreateEventScreen({ navigation }: Props) {
     setPeople((current) => {
       const existing = current.find((person) => person.role === pickerRole && person.userId === friend.profile_id);
       if (existing) return current.filter((person) => person.id !== existing.id);
-      return [...current, {
+      return [...current.filter((person) => person.userId !== friend.profile_id), {
         id: `${pickerRole}-${friend.profile_id}`,
         name: friend.display_name,
         handle: friend.handle,
@@ -102,8 +117,9 @@ export function CreateEventScreen({ navigation }: Props) {
   const createNow = async () => {
     const event = await createEvent({
         title,
+        visibility,
         eventType,
-        startsAt: scheduleDate(schedule),
+        startsAt: scheduleDate(schedule, selectedDate),
         ownRole,
         people: people.filter((person) => person.role !== 'bartender'),
     });
@@ -115,49 +131,37 @@ export function CreateEventScreen({ navigation }: Props) {
   };
 
   const submit = async () => {
+    if (submitting.current) return;
+    if (schedule !== 'now' && selectedDate.getTime() <= Date.now()) {
+      Alert.alert('Choose a future time', 'Scheduled events need to start after the current time.');
+      return;
+    }
+    submitting.current = true;
     setSaving(true);
     try {
       const { event, failed } = await createNow();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      navigation.replace('EventDetails', { eventId: event.id });
+      navigation.replace('EventDetails', { eventId: event.id, showInviteRole: pendingQrRole ?? undefined });
       if (failed) Alert.alert('Event created', `${failed} bartender invitation${failed === 1 ? '' : 's'} could not be sent.`);
     } catch {
       Alert.alert('Could not create event', 'Check your connection and try again.');
     } finally {
-      setSaving(false);
-    }
-  };
-
-  const showQrNow = async (role: EventRole) => {
-    if (saving) return;
-    setActionRole(null);
-    setSaving(true);
-    let createdEventId: string | null = null;
-    try {
-      const { event, failed } = await createNow();
-      createdEventId = event.id;
-      const invites = await getEventInvites(event.id);
-      const invite = invites.find((item) => item.role === role);
-      if (!invite) throw new Error('Role invite unavailable.');
-      setInstantQr({ eventId: event.id, eventTitle: event.title, role, url: createInviteUrl(invite.token, role) });
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      if (failed) Alert.alert('Event created', `${failed} bartender invitation${failed === 1 ? '' : 's'} could not be sent.`);
-    } catch {
-      if (createdEventId) navigation.replace('EventDetails', { eventId: createdEventId, showInviteRole: role });
-      else Alert.alert('Could not create QR', 'Check your connection and try again.');
-    } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-      <InstantInviteSheet invite={instantQr} onClose={() => {
-        if (!instantQr) return;
-        const eventId = instantQr.eventId;
-        setInstantQr(null);
-        navigation.replace('EventDetails', { eventId });
-      }} />
+      <PendingInviteSheet
+        onClose={() => setQrPreviewRole(null)}
+        onQueue={() => {
+          setPendingQrRole(qrPreviewRole);
+          setQrPreviewRole(null);
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }}
+        role={qrPreviewRole}
+      />
       <RoleFriendPicker
         friends={friends}
         loading={loadingFriends}
@@ -174,7 +178,11 @@ export function CreateEventScreen({ navigation }: Props) {
           setActionRole(null);
           void openFriendPicker(role);
         }}
-        onQr={() => { if (actionRole) void showQrNow(actionRole); }}
+        onQr={() => {
+          if (!actionRole) return;
+          setQrPreviewRole(actionRole);
+          setActionRole(null);
+        }}
         role={actionRole}
       />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
@@ -188,6 +196,7 @@ export function CreateEventScreen({ navigation }: Props) {
           <Entrance delay={60}><Text style={styles.eyebrow}>THE OCCASION</Text><Text accessibilityRole="header" style={styles.title}>Make it yours.</Text></Entrance>
 
           <Entrance delay={105}><Text style={styles.label}>EVENT NAME</Text><TextInput maxLength={80} onChangeText={setTitle} placeholder="Untitled event" placeholderTextColor={colors.faint} style={styles.titleInput} value={title} /></Entrance>
+          <SpringPressable accessibilityLabel="Change event visibility" onPress={() => setVisibility((value) => value === 'private' ? 'public' : 'private')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 20 }}><WiggleIcon name={visibility === 'private' ? 'lock-closed-outline' : 'globe-outline'} color={colors.ink} size={20} /><Text style={{ color: colors.ink, fontFamily: fonts.medium }}>{visibility === 'private' ? 'Private event' : 'Public event'}</Text></SpringPressable>
 
           <Entrance delay={145}><Text style={styles.label}>EVENT TYPE</Text><View style={styles.typeGrid}>
             {EVENT_TYPES.map((type) => {
@@ -204,29 +213,24 @@ export function CreateEventScreen({ navigation }: Props) {
           <Entrance delay={190}>
             <Text style={styles.label}>WHEN</Text>
             <View style={styles.choiceGrid}>{SCHEDULES.map((option) => {
-              const on = option.value === 'later' ? scheduling : !scheduling && schedule === option.value;
+              const on = schedule === option.value;
               return <ChoiceCard
-                icon={option.icon}
+                caption={on && option.value !== 'now' ? `${option.value === 'custom' ? `${shortDate(selectedDate)} · ` : ''}${TIME_FORMATTER.format(selectedDate)}` : option.caption}
                 key={option.value}
                 label={option.label}
                 onPress={() => {
-                  void Haptics.selectionAsync();
-                  setScheduling(option.value === 'later');
-                  setSchedule(option.value === 'later' ? 'tomorrow' : (option.value as Schedule));
+                  setSchedule(option.value);
+                  if (option.value === 'tonight') setSelectedDate(nextTonight());
+                  if (option.value === 'custom' && selectedDate.getTime() <= Date.now()) setSelectedDate(tomorrowAtSix());
                 }}
                 selected={on}
               />;
             })}</View>
-            {scheduling ? <View style={styles.laterGrid}>{LATER.map((option) => <ChoiceCard
-              icon={option.icon}
-              key={option.value}
-              label={option.label}
-              onPress={() => { void Haptics.selectionAsync(); setSchedule(option.value); }}
-              selected={schedule === option.value}
-            />)}</View> : null}
+            {schedule === 'custom' ? <MiniCalendar onSelect={setSelectedDate} selected={selectedDate} /> : null}
+            {schedule !== 'now' ? <TimePicker onChange={setSelectedDate} selected={selectedDate} /> : null}
           </Entrance>
 
-          <Entrance delay={235}><Text style={styles.label}>YOUR ROLE</Text><View style={styles.choiceGrid}>{ROLE_OPTIONS.map((role) => <ChoiceCard icon={role.icon} key={role.value} label={ROLE_LABELS[role.value].singular} onPress={() => setOwnRole(role.value)} selected={ownRole === role.value} />)}</View></Entrance>
+          <Entrance delay={235}><Text style={styles.label}>YOUR ROLE</Text><View style={styles.choiceGrid}>{ROLE_OPTIONS.map((role) => <ChoiceCard caption={role.caption} key={role.value} label={ROLE_LABELS[role.value].singular} onPress={() => setOwnRole(role.value)} selected={ownRole === role.value} />)}</View></Entrance>
 
           <View style={styles.peopleHeading}>
             <Text style={styles.label}>YOUR PEOPLE</Text>
@@ -244,7 +248,7 @@ export function CreateEventScreen({ navigation }: Props) {
           ))}
 
           <SpringPressable disabled={saving} onPress={() => void submit()} style={[styles.createButton, saving && styles.pressed]}>
-            <Text style={styles.createText}>{saving ? 'Creating event' : 'Create event'}</Text>
+            <Text style={styles.createText}>{saving ? 'Creating event' : pendingQrRole ? `Create + open ${pendingQrRole} QR` : 'Create event'}</Text>
             {saving ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
           </SpringPressable>
         </ScrollView>
@@ -253,30 +257,89 @@ export function CreateEventScreen({ navigation }: Props) {
   );
 }
 
-function InstantInviteSheet({ invite, onClose }: { invite: { eventId: string; eventTitle: string; role: EventRole; url: string } | null; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1900);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  const copy = (url: string) => {
-    copyInviteLink(url);
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setCopied(true);
-  };
-  return <Modal animationType="slide" onRequestClose={onClose} transparent visible={Boolean(invite)}><View style={styles.modalBackdrop}><View style={styles.qrSheet}>
-    <View style={styles.pickerHeader}><View><Text style={styles.pickerEyebrow}>{invite ? ROLE_LABELS[invite.role].singular.toUpperCase() : ''} INVITE</Text><Text style={styles.pickerTitle}>Scan to join.</Text></View><IconButton accessibilityLabel="Close QR" color={colors.ink} name="close" onPress={onClose} size={20} style={styles.pickerClose} /></View>
-    {invite ? <><Text numberOfLines={1} style={styles.qrEventTitle}>{invite.eventTitle}</Text><View style={styles.qrCode}><QRCode backgroundColor={colors.inverse} color={colors.ink} quietZone={10} size={220} value={invite.url} /></View><Text style={styles.qrHint}>Joins immediately as {invite.role}. The link keeps working for as long as the event is running.</Text><View style={styles.qrActions}><SpringPressable containerStyle={styles.qrActionWrap} onPress={() => copy(invite.url)} style={styles.copyQr}><WiggleIcon color={colors.ink} name={copied ? 'checkmark' : 'link-outline'} size={17} /><Text style={styles.copyQrText}>{copied ? 'Copied' : 'Copy link'}</Text></SpringPressable><SpringPressable containerStyle={styles.qrActionWrap} onPress={() => void Share.share({ message: `Join ${invite.eventTitle} as ${invite.role}: ${invite.url}` })} style={styles.shareQr}><WiggleIcon color={colors.inverse} name="share-outline" size={17} /><Text style={styles.shareQrText}>Share</Text></SpringPressable></View><Pressable onPress={onClose} style={styles.openEvent}><Text style={styles.openEventText}>Open event</Text></Pressable></> : null}
+function PendingInviteSheet({ onClose, onQueue, role }: { onClose: () => void; onQueue: () => void; role: EventRole | null }) {
+  return <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><View style={styles.pendingQrSheet}>
+    <View style={styles.pickerHeader}><View><Text style={styles.pickerEyebrow}>{role ? ROLE_LABELS[role].singular.toUpperCase() : ''} INVITE</Text><Text style={styles.pickerTitle}>Create first.</Text></View><IconButton accessibilityLabel="Close QR setup" color={colors.ink} name="close" onPress={onClose} size={20} style={styles.pickerClose} /></View>
+    <View style={styles.pendingQrMark}><WiggleIcon color={colors.inverse} name="qr-code-outline" size={34} /></View>
+    <Text style={styles.pendingQrCopy}>The invite becomes active only after you press Create event.</Text>
+    <SpringPressable onPress={onQueue} style={styles.pendingQrButton}><Text style={styles.pendingQrButtonText}>Open QR after creating</Text><WiggleIcon color={colors.inverse} name="arrow-forward" size={18} /></SpringPressable>
   </View></View></Modal>;
 }
 
-function ChoiceCard({ icon, label, onPress, selected }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; selected: boolean }) {
+function ChoiceCard({ caption, label, onPress, selected }: { caption: string; label: string; onPress: () => void; selected: boolean }) {
   return <SpringPressable accessibilityRole="radio" accessibilityState={{ selected }} containerStyle={styles.choiceContainer} onPress={() => { void Haptics.selectionAsync(); onPress(); }} scaleTo={.95} style={[styles.choiceCard, selected && styles.choiceCardSelected]}>
-    <View style={[styles.choiceIcon, selected && styles.choiceIconSelected]}><WiggleIcon color={selected ? colors.ink : colors.inverse} name={icon} size={17} /></View>
-    <Text numberOfLines={1} style={[styles.choiceTitle, selected && styles.choiceTitleSelected]}>{label}</Text>
-    {selected ? <Entrance distance={5} duration={220} style={styles.choiceCheck}><WiggleIcon color={colors.ink} name="checkmark" size={11} /></Entrance> : null}
+    <View style={styles.choiceCopy}>
+      <Text numberOfLines={1} style={[styles.choiceTitle, selected && styles.choiceTitleSelected]}>{label}</Text>
+      <Text numberOfLines={1} style={[styles.choiceCaption, selected && styles.choiceCaptionSelected]}>{caption}</Text>
+    </View>
+    <View style={[styles.radio, selected && styles.radioSelected]}>{selected ? <View style={styles.radioCore} /> : null}</View>
   </SpringPressable>;
+}
+
+function MiniCalendar({ onSelect, selected }: { onSelect: (date: Date) => void; selected: Date }) {
+  const [month, setMonth] = useState(() => new Date(selected.getFullYear(), selected.getMonth(), 1));
+  const firstDay = (month.getDay() + 6) % 7;
+  const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  const cells = Array.from({ length: 42 }, (_, index) => {
+    const day = index - firstDay + 1;
+    return day > 0 && day <= daysInMonth ? day : null;
+  });
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+  const canGoBack = month.getTime() > monthStart.getTime();
+
+  const moveMonth = (amount: number) => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + amount, 1));
+
+  return <View style={styles.calendar}>
+    <View style={styles.calendarHead}>
+      <Text style={styles.calendarMonth}>{MONTH_FORMATTER.format(month)}</Text>
+      <View style={styles.calendarNav}>
+        <IconButton accessibilityLabel="Previous month" color={canGoBack ? colors.ink : colors.faint} name="chevron-back" onPress={() => { if (canGoBack) moveMonth(-1); }} size={17} style={styles.calendarNavButton} />
+        <IconButton accessibilityLabel="Next month" color={colors.ink} name="chevron-forward" onPress={() => moveMonth(1)} size={17} style={styles.calendarNavButton} />
+      </View>
+    </View>
+    <View style={styles.weekdays}>{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>)}</View>
+    <View style={styles.calendarGrid}>{cells.map((day, index) => {
+      if (!day) return <View key={`empty-${index}`} style={styles.dayCell} />;
+      const date = new Date(month.getFullYear(), month.getMonth(), day, selected.getHours(), selected.getMinutes(), 0, 0);
+      const disabled = date.getTime() < today.getTime();
+      const active = selected.getFullYear() === date.getFullYear() && selected.getMonth() === date.getMonth() && selected.getDate() === day;
+      return <Pressable
+        accessibilityLabel={DAY_LABEL_FORMATTER.format(date)}
+        accessibilityRole="button"
+        accessibilityState={{ disabled, selected: active }}
+        disabled={disabled}
+        key={date.toISOString()}
+        onPress={() => { void Haptics.selectionAsync(); onSelect(date); }}
+        style={styles.dayCell}
+      ><View style={[styles.day, active && styles.dayActive]}><Text style={[styles.dayText, disabled && styles.dayDisabled, active && styles.dayTextActive]}>{day}</Text></View></Pressable>;
+    })}</View>
+  </View>;
+}
+
+function TimePicker({ onChange, selected }: { onChange: (date: Date) => void; selected: Date }) {
+  const hour24 = selected.getHours();
+  const hour12 = hour24 % 12 || 12;
+  const period: 'AM' | 'PM' = hour24 >= 12 ? 'PM' : 'AM';
+  const setTime = (nextHour = hour12, nextMinute = selected.getMinutes(), nextPeriod = period) => {
+    const date = new Date(selected);
+    date.setHours((nextHour % 12) + (nextPeriod === 'PM' ? 12 : 0), nextMinute, 0, 0);
+    onChange(date);
+    void Haptics.selectionAsync();
+  };
+  return <View style={styles.timePicker}>
+    <View style={styles.timeHead}><Text style={styles.timeLabel}>START TIME</Text><Text style={styles.timeValue}>{TIME_FORMATTER.format(selected)}</Text></View>
+    <ScrollView contentContainerStyle={styles.timeTrack} horizontal showsHorizontalScrollIndicator={false}>
+      {Array.from({ length: 12 }, (_, index) => index + 1).map((hour) => <Pressable accessibilityRole="radio" accessibilityState={{ selected: hour === hour12 }} key={hour} onPress={() => setTime(hour)} style={[styles.timeChip, hour === hour12 && styles.timeChipOn]}><Text style={[styles.timeChipText, hour === hour12 && styles.timeChipTextOn]}>{hour}</Text></Pressable>)}
+    </ScrollView>
+    <View style={styles.minuteRow}>
+      <ScrollView contentContainerStyle={styles.minuteTrack} horizontal showsHorizontalScrollIndicator={false}>
+        {Array.from({ length: 12 }, (_, index) => index * 5).map((minute) => <Pressable accessibilityLabel={`${minute} minutes`} accessibilityRole="radio" accessibilityState={{ selected: minute === selected.getMinutes() }} key={minute} onPress={() => setTime(hour12, minute)} style={[styles.minuteChip, minute === selected.getMinutes() && styles.timeChipOn]}><Text style={[styles.minuteText, minute === selected.getMinutes() && styles.timeChipTextOn]}>{String(minute).padStart(2, '0')}</Text></Pressable>)}
+      </ScrollView>
+      <View style={styles.periodPicker}>{(['AM', 'PM'] as const).map((value) => <Pressable key={value} onPress={() => setTime(hour12, selected.getMinutes(), value)} style={[styles.period, value === period && styles.periodOn]}><Text style={[styles.periodText, value === period && styles.periodTextOn]}>{value}</Text></Pressable>)}</View>
+    </View>
+  </View>;
 }
 
 function RolePeople({ onAdd, onRemove, people, role }: { onAdd: () => void; onRemove: (id: string) => void; people: DraftPerson[]; role: EventRole }) {
@@ -351,34 +414,56 @@ const styles = StyleSheet.create({
   typeContainer: { width: '31.5%' },
   typeButton: { minHeight: 70, borderRadius: 18, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 7 },
   typeButtonSelected: { backgroundColor: colors.ink }, typeText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10 }, typeTextSelected: { color: colors.inverse },
-  laterGrid: { flexDirection: 'row', gap: 9, marginTop: 9 },
-  selectionHead: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
-  selectionHint: { color: colors.faint, fontFamily: fonts.regular, fontSize: 8, marginBottom: 10 },
   choiceGrid: { flexDirection: 'row', gap: 8 },
-  scheduleToggle: { minHeight: 76, borderRadius: 22, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
-  nowMark: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  scheduleCopy: { flex: 1, marginLeft: 13, marginRight: 10 },
-  scheduleTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
-  scheduleCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 4 },
-  scheduleLink: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, textDecorationLine: 'underline' },
-  scheduleBack: { height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 4 },
-  scheduleBackText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9 },
   choiceContainer: { flex: 1 },
-  choiceCard: { minHeight: 116, borderRadius: 22, backgroundColor: colors.surface, padding: 12, justifyContent: 'flex-end', overflow: 'hidden' },
-  choiceCardSelected: { backgroundColor: colors.ink },
-  choiceIcon: { position: 'absolute', left: 12, top: 12, width: 34, height: 34, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  choiceIconSelected: { backgroundColor: colors.inverse },
-  choiceTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10 },
+  choiceCard: { minHeight: 82, borderRadius: 18, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 13, paddingVertical: 14, flexDirection: 'row', alignItems: 'center' },
+  choiceCardSelected: { backgroundColor: colors.ink, borderColor: colors.ink },
+  choiceCopy: { flex: 1, minWidth: 0 },
+  choiceTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: -.15 },
   choiceTitleSelected: { color: colors.inverse },
-  choiceCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 7, marginTop: 3 },
-  choiceCaptionSelected: { color: '#A9AAA5' },
-  choiceCheck: { position: 'absolute', right: 11, top: 11, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' },
+  choiceCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 8, marginTop: 5 },
+  choiceCaptionSelected: { color: colors.onInk },
+  radio: { width: 15, height: 15, borderRadius: 8, borderWidth: 1, borderColor: colors.faint, marginLeft: 7, alignItems: 'center', justifyContent: 'center' },
+  radioSelected: { borderColor: colors.inverse },
+  radioCore: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.inverse },
+  calendar: { borderRadius: 22, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, paddingTop: 15, paddingBottom: 12, marginTop: 12 },
+  calendarHead: { height: 34, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  calendarMonth: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12, letterSpacing: -.2 },
+  calendarNav: { flexDirection: 'row', gap: 5 },
+  calendarNavButton: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  weekdays: { flexDirection: 'row', marginTop: 9, marginBottom: 3 },
+  weekday: { width: '14.285%', color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, textAlign: 'center' },
+  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  timePicker: { borderRadius: 22, backgroundColor: colors.surface, paddingVertical: 16, marginTop: 12, overflow: 'hidden' },
+  timeHead: { paddingHorizontal: 17, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  timeLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 },
+  timeValue: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 16 },
+  timeTrack: { paddingHorizontal: 13, gap: 7, paddingTop: 15 },
+  timeChip: { width: 39, height: 39, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
+  timeChipOn: { backgroundColor: colors.ink },
+  timeChipText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 12 },
+  timeChipTextOn: { color: colors.inverse },
+  minuteRow: { flexDirection: 'row', alignItems: 'center', marginTop: 9 },
+  minuteTrack: { paddingLeft: 13, gap: 6, paddingRight: 10 },
+  minuteChip: { width: 36, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
+  minuteText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10 },
+  periodPicker: { flexDirection: 'row', marginRight: 13, borderRadius: 11, padding: 3, backgroundColor: colors.canvas },
+  period: { width: 38, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  periodOn: { backgroundColor: colors.ink },
+  periodText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8 },
+  periodTextOn: { color: colors.inverse },
+  dayCell: { width: '14.285%', height: 38, alignItems: 'center', justifyContent: 'center' },
+  day: { width: 31, height: 31, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  dayActive: { backgroundColor: colors.ink },
+  dayText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 10 },
+  dayDisabled: { color: colors.line },
+  dayTextActive: { color: colors.inverse, fontFamily: fonts.semibold },
   peopleHeading: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 10 }, peopleHint: { color: colors.faint, fontFamily: fonts.regular, fontSize: 10 }, peopleCount: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12 },
   roleBlock: { backgroundColor: colors.surface, borderRadius: 22, padding: 16, marginTop: 10 }, roleHeader: { flexDirection: 'row', alignItems: 'center' }, roleTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 }, roleCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 3, maxWidth: 245 },
   plusButton: { marginLeft: 'auto', width: 40, height: 40, borderRadius: 14, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, plusQr: { position: 'absolute', right: 5, bottom: 5 }, selectedList: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 13 },
   personChip: { backgroundColor: colors.canvas, paddingHorizontal: 11, height: 34, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }, personChipText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 10 },
   createButton: { height: 62, borderRadius: 21, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 26 }, createText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 }, pressed: { opacity: 0.62 },
-  qrSheet: { minHeight: 590, backgroundColor: colors.canvas, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 22 }, qrEventTitle: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10, textAlign: 'center', marginTop: 24 }, qrCode: { alignSelf: 'center', borderRadius: 22, overflow: 'hidden', marginTop: 14 }, qrHint: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, lineHeight: 15, textAlign: 'center', marginTop: 13, paddingHorizontal: 12 }, qrActions: { flexDirection: 'row', gap: 9, marginTop: 20 }, qrActionWrap: { flex: 1 }, copyQr: { height: 54, borderRadius: 18, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, copyQrText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 }, shareQr: { height: 54, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, shareQrText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 }, openEvent: { height: 45, alignItems: 'center', justifyContent: 'center' }, openEventText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10 },
+  pendingQrSheet: { marginHorizontal: 2, borderRadius: 30, backgroundColor: colors.canvas, padding: 22 }, pendingQrMark: { width: 76, height: 76, borderRadius: 25, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, marginTop: 26 }, pendingQrCopy: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12, lineHeight: 19, textAlign: 'center', marginTop: 18, paddingHorizontal: 18 }, pendingQrButton: { height: 58, borderRadius: 20, paddingHorizontal: 19, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.ink, marginTop: 24 }, pendingQrButtonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
   actionBackdrop: { flex: 1, padding: 24, justifyContent: 'center', backgroundColor: '#00000066' }, actionSheet: { borderRadius: 28, padding: 22, backgroundColor: colors.canvas }, actionKicker: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 }, actionTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 35, letterSpacing: -1.2, marginTop: 6, marginBottom: 15 }, actionRow: { minHeight: 70, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', marginTop: 8 }, actionIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, actionCopy: { flex: 1, marginLeft: 12 }, actionRowTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, actionRowCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 3 },
   modalBackdrop: { flex: 1, backgroundColor: '#00000066', justifyContent: 'flex-end' }, pickerSheet: { maxHeight: '78%', minHeight: 420, backgroundColor: colors.canvas, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 22 },
   pickerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, pickerEyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.3 }, pickerTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 37, letterSpacing: -1.2, marginTop: 4 }, pickerClose: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },

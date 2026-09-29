@@ -1,7 +1,13 @@
-import { supabase } from './supabase';
+import { getSessionUser, supabase } from './supabase';
 
 /** 'none' covers water, juice and every other order with no pour to measure. */
 export type DrinkStrength = 'none' | 'light' | 'standard' | 'strong';
+
+export type ManualServeDetails = {
+  ice: 'none' | 'light' | 'regular' | 'extra';
+  glass: 'auto' | 'rocks' | 'highball' | 'wine';
+  ratio: string;
+};
 
 export type DrinkOrder = {
   name: string;
@@ -9,15 +15,17 @@ export type DrinkOrder = {
   mixer: string | null;
   strength: DrinkStrength;
   notes?: string | null;
-  /** Who it is for. A name that matches somebody here makes the order theirs. */
+  /** Who it is for. An event-member handle makes the order theirs. */
   forName?: string | null;
   /** Walk-ups go to the whole bar instead of one bartender. */
   unassigned?: boolean;
+  /** Bartender-facing service notes for a manually queued drink. */
+  serve?: ManualServeDetails;
 };
 
 export type DrinkRequest = {
   request_id: string;
-  requester_id: string;
+  requester_id: string | null;
   requester_name: string;
   assigned_bartender_id: string | null;
   assigned_bartender_name: string;
@@ -48,11 +56,6 @@ function requireClient() {
   return supabase;
 }
 
-/** PostgREST cannot find a function whose signature the database has not been migrated to yet. */
-function missingFunction(error: { code?: string; message?: string }) {
-  return error.code === 'PGRST202' || Boolean(error.message?.includes('Could not find the function'));
-}
-
 export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
   const client = requireClient();
   /**
@@ -60,9 +63,11 @@ export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
    * walk-up migration has run, and until then this prefix is the only thing stopping a bartender's
    * own dashboard from claiming the drink they just keyed in for somebody else.
    */
-  const note = order.unassigned
-    ? (order.forName?.trim() ? `Walk-up for ${order.forName.trim()}` : 'Walk-up at the bar')
-    : (order.notes ?? '');
+  const walkUp = order.forName?.trim() ? `Walk-up for ${order.forName.trim()}` : 'Walk-up at the bar';
+  const serve = order.serve
+    ? `Serve: ${order.serve.ice} ice | ${order.serve.glass} glass | ${order.serve.ratio}`
+    : null;
+  const note = order.unassigned ? [walkUp, serve].filter(Boolean).join('\n') : (order.notes ?? '');
   const core = {
     target_event_id: eventId,
     target_preset_id: null,
@@ -72,31 +77,69 @@ export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
     requested_strength: order.strength,
     requested_notes: note,
   };
-  let { data, error } = await client.rpc('create_drink_request', {
+  const { data, error } = await client.rpc('create_drink_request', {
     ...core,
     requested_for: order.forName ?? '',
     requested_unassigned: order.unassigned ?? false,
   });
-  // An un-migrated project still takes orders; it just cannot route or attribute them yet.
-  if (error && missingFunction(error)) ({ data, error } = await client.rpc('create_drink_request', core));
   if (error) throw error;
   const request = Array.isArray(data) ? data[0] : data;
   if (!request?.request_id) throw new Error('Drink request was not created.');
-  // Fire and forget: a bartender push failing must never break the guest's order.
-  void Promise.resolve(client.functions.invoke('notify-drink-request', { body: { request_id: request.request_id } })).catch(() => undefined);
+  // The database transaction queues the notification, even if the app closes immediately.
   return request as { request_id: string; assigned_bartender_id: string | null; assigned_bartender_name: string };
+}
+
+/** Structured manual-order details stored in notes so older database functions remain compatible. */
+export function manualServeDetails(notes: string | null) {
+  const match = notes?.match(/(?:^|\n)Serve: ([^|\n]+)\| ([^|\n]+)\| ([^\n]+)/);
+  if (!match) return null;
+  return {
+    ice: match[1].trim().replace(/ ice$/, ''),
+    glass: match[2].trim().replace(/ glass$/, ''),
+    ratio: match[3].trim(),
+  };
 }
 
 /** Re-pings the assigned bartender. The edge function only lets the requester do this. */
 export async function nudgeDrinkRequest(requestId: string) {
-  const { error } = await requireClient().functions.invoke('notify-drink-request', { body: { request_id: requestId, nudge: true } });
+  const { error } = await requireClient().rpc('nudge_drink_request', { target_request_id: requestId });
   if (error) throw error;
 }
 
 export async function getEventDrinkRequests(eventId: string) {
-  const { data, error } = await requireClient().rpc('get_event_drink_requests', { target_event_id: eventId });
+  const client = requireClient();
+  const pageSize = 400;
+  const requests: DrinkRequest[] = [];
+  const seen = new Set<string>();
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await client.rpc('get_event_drink_requests', { target_event_id: eventId })
+      // The event screen only renders the live queue. Historical tickets belong in stats,
+      // and downloading them on every realtime refresh eventually stalls busy events.
+      .eq('request_status', 'assigned')
+      .order('request_id', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    for (const row of (data ?? []) as DrinkRequest[]) {
+      if (!seen.has(row.request_id)) {
+        seen.add(row.request_id);
+        requests.push(row);
+      }
+    }
+    if (!data || data.length < pageSize) break;
+  }
+  return requests.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.request_id.localeCompare(b.request_id));
+}
+
+/** Keep one recent delivered ticket for the guest's arrival moment without loading event history. */
+export async function getRecentCompletedDrinkRequest(eventId: string, userId: string) {
+  const { data, error } = await requireClient().rpc('get_event_drink_requests', { target_event_id: eventId })
+    .eq('requester_id', userId)
+    .eq('request_status', 'completed')
+    .gte('completed_at', new Date(Date.now() - 90_000).toISOString())
+    .order('completed_at', { ascending: false })
+    .limit(1);
   if (error) throw error;
-  return (data ?? []) as DrinkRequest[];
+  return ((data ?? [])[0] ?? null) as DrinkRequest | null;
 }
 
 export type SavedDrink = {
@@ -110,7 +153,7 @@ export type SavedDrink = {
 /** Combos this person deliberately kept. Their own rows only — the old shared list stays hidden. */
 export async function getSavedDrinks() {
   const client = requireClient();
-  const { data: userData } = await client.auth.getUser();
+  const { data: userData } = await getSessionUser();
   if (!userData.user) return [];
   const { data, error } = await client
     .from('drink_presets')
@@ -123,7 +166,7 @@ export async function getSavedDrinks() {
 
 export async function saveDrink(order: DrinkOrder) {
   const client = requireClient();
-  const { data: userData, error: userError } = await client.auth.getUser();
+  const { data: userData, error: userError } = await getSessionUser();
   if (userError || !userData.user) throw userError ?? new Error('Authentication required.');
   const { data, error } = await client
     .from('drink_presets')
@@ -151,7 +194,7 @@ export async function forgetSavedDrink(savedId: string) {
  */
 export async function getMyRecentDrinks(limit = 4) {
   const client = requireClient();
-  const { data: userData } = await client.auth.getUser();
+  const { data: userData } = await getSessionUser();
   if (!userData.user) return [];
   const { data, error } = await client
     .from('drink_requests')

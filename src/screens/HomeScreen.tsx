@@ -10,9 +10,10 @@ import { Entrance, SpringPressable, WiggleIcon } from '../components/Motion';
 import { EVENT_TYPES, getActiveEvents, type DrinkEvent } from '../lib/events';
 import { getPendingBartenderRequests, respondToBartenderRequest, type BartenderRequest } from '../lib/invites';
 import { getMyProfile } from '../lib/profile';
-import { supabase } from '../lib/supabase';
+import { getSessionUser, supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
+import { withTimeout } from '../lib/network';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
 
@@ -30,36 +31,41 @@ export function HomeScreen({ navigation }: Props) {
   const [request, setRequest] = useState<BartenderRequest | null>(null);
   const [activeEvent, setActiveEvent] = useState<DrinkEvent | null>(null);
   const [responding, setResponding] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [salutation, phrase] = useMemo(() => greeting(new Date().getHours()), []);
   const today = useMemo(() => new Intl.DateTimeFormat('en-NZ', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()), []);
 
   const load = useCallback(async () => {
     if (!supabase) return;
-    const [{ data }, { profile }] = await Promise.all([supabase.auth.getUser(), getMyProfile()]);
-    if (!data.user) return;
-    const fallback = data.user.user_metadata?.display_name as string | undefined ?? data.user.email?.split('@')[0];
-    setFirstName((profile?.display_name || fallback || 'there').trim().split(/\s+/)[0].slice(0, 22));
-    setAvatarUrl(profile?.avatar_url ?? null);
+    try {
+      const [{ data }, { profile, error }] = await withTimeout(Promise.all([getSessionUser(), getMyProfile()]));
+      if (error) throw error;
+      if (!data.user) return;
+      const fallback = data.user.user_metadata?.display_name as string | undefined ?? data.user.email?.split('@')[0];
+      setFirstName((profile?.display_name || fallback || 'there').trim().split(/\s+/)[0].slice(0, 22));
+      setAvatarUrl(profile?.avatar_url ?? null);
+    } catch { setLoadError(true); }
   }, []);
   const loadRequest = useCallback(async () => {
-    try { setRequest((await getPendingBartenderRequests())[0] ?? null); } catch { /* Keep home available. */ }
+    try { setRequest((await withTimeout(getPendingBartenderRequests()))[0] ?? null); } catch { setLoadError(true); }
   }, []);
   const loadActive = useCallback(async () => {
-    try { setActiveEvent((await getActiveEvents())[0] ?? null); } catch { /* Keep home available. */ }
+    try { setActiveEvent((await withTimeout(getActiveEvents()))[0] ?? null); } catch { setLoadError(true); }
   }, []);
-  useFocusEffect(useCallback(() => { void load(); void loadRequest(); void loadActive(); }, [load, loadActive, loadRequest]));
+  useFocusEffect(useCallback(() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }, [load, loadActive, loadRequest]));
 
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
+    let active = true;
     let channel: ReturnType<typeof client.channel> | null = null;
-    void client.auth.getUser().then(({ data }) => {
-      if (!data.user) return;
+    void getSessionUser().then(({ data }) => {
+      if (!active || !data.user) return;
       channel = client.channel(`bartender-requests-${data.user.id}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'bartender_requests', filter: `invitee_id=eq.${data.user.id}` }, () => void loadRequest())
         .subscribe();
-    });
-    return () => { if (channel) void client.removeChannel(channel); };
+    }).catch(() => undefined);
+    return () => { active = false; if (channel) void client.removeChannel(channel); };
   }, [loadRequest]);
 
   const answer = async (accept: boolean) => {
@@ -75,7 +81,7 @@ export function HomeScreen({ navigation }: Props) {
   };
 
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-    <Modal animationType="fade" transparent visible={Boolean(request)}>
+    <Modal animationType="fade" transparent visible={Boolean(request)} onRequestClose={() => setRequest(null)}>
       <View style={styles.backdrop}><Entrance key={request?.request_id} distance={28} style={styles.requestCard}>
         <View style={styles.requestIcon}><Ionicons color={colors.inverse} name="wine-outline" size={21} /></View>
         <Text style={styles.requestLabel}>BARTENDER REQUEST</Text><Text style={styles.requestTitle}>Help at {request?.event_title}?</Text>
@@ -84,10 +90,11 @@ export function HomeScreen({ navigation }: Props) {
       </Entrance></View>
     </Modal>
 
-    <Entrance delay={30}><View style={styles.header}><Text style={styles.wordmark}>DRINK</Text><SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={.9} style={styles.avatar}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatarImage} /> : <Text style={styles.avatarText}>{firstName.charAt(0).toUpperCase()}</Text>}</SpringPressable></View></Entrance>
+    <Entrance delay={30}><View style={styles.header}><Text style={styles.wordmark}>DRINK2</Text><SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={.9} style={styles.avatar}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatarImage} /> : <Text style={styles.avatarText}>{firstName.charAt(0).toUpperCase()}</Text>}</SpringPressable></View></Entrance>
 
     <View style={styles.welcome}><Entrance delay={80}><Text style={styles.date}>{today.toUpperCase()}</Text></Entrance><Entrance delay={135} distance={24}><Text accessibilityRole="header" adjustsFontSizeToFit minimumFontScale={.72} numberOfLines={2} style={styles.title}>{salutation},{`\n`}{firstName}.</Text></Entrance><Entrance delay={205}></Entrance></View>
 
+    {loadError ? <SpringPressable onPress={() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }} style={{ paddingVertical: 14 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }}>Couldn’t refresh everything. Tap to retry.</Text></SpringPressable> : null}
     {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
       <LiveEventCard event={activeEvent} onPress={() => navigation.navigate('EventDetails', { eventId: activeEvent.id })} />
     </Entrance> : null}

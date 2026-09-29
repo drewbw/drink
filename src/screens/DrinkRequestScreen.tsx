@@ -23,6 +23,7 @@ import { OptionDrum, type DrumItem } from '../components/OptionDrum';
 import {
   buildBarMenu,
   DEFAULT_TINT,
+  getCachedEventBar,
   getEventBar,
   ICE,
   isFizzy,
@@ -42,9 +43,14 @@ import {
   type SavedDrink,
 } from '../lib/drinks';
 import { errorText } from '../lib/errors';
+import { getGuestFullMenu } from '../lib/events';
 import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
+import { getPreferences } from '../lib/preferences';
+import { LoadFailure } from '../components/LoadFailure';
+import { withTimeout } from '../lib/network';
+import { playSound } from '../lib/sounds';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DrinkRequest'>;
 type Mode = 'beverage' | 'cocktails';
@@ -68,7 +74,9 @@ const STEP_COPY: Record<Step, { label: string; prompt: string }> = {
 };
 
 export function DrinkRequestScreen({ navigation, route }: Props) {
-  const [stock, setStock] = useState<BarItem[]>([]);
+  const initialStock = useRef(getCachedEventBar(route.params.eventId)).current;
+  const [stock, setStock] = useState<BarItem[]>(initialStock ?? []);
+  const [fullMenu, setFullMenu] = useState(route.params.fullMenu ?? false);
   const [saved, setSaved] = useState<SavedDrink[]>([]);
   const [usuals, setUsuals] = useState<Combo[]>([]);
   const [mode, setMode] = useState<Mode>('beverage');
@@ -81,8 +89,11 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [stageHeight, setStageHeight] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialStock === undefined);
+  const [loadError, setLoadError] = useState(false);
+  const loadVersion = useRef(0);
   const [sending, setSending] = useState(false);
+  const submitting = useRef(false);
   const [keeping, setKeeping] = useState(false);
   const [kept, setKept] = useState(false);
   const [success, setSuccess] = useState<{ bartender: string; drink: string } | null>(null);
@@ -90,23 +101,30 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
   const anim = useRef(createSuccessAnimation()).current;
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
+    setLoadError(false);
     try {
-      const [bar, mine, recent] = await Promise.all([
+      const [bar, unrestricted] = await withTimeout(Promise.all([
         getEventBar(route.params.eventId),
-        getSavedDrinks().catch(() => [] as SavedDrink[]),
-        getMyRecentDrinks().catch(() => []),
-      ]);
+        typeof route.params.fullMenu === 'boolean'
+          ? Promise.resolve(route.params.fullMenu)
+          : getGuestFullMenu(route.params.eventId),
+      ]));
+      if (version !== loadVersion.current) return;
       setStock(bar);
-      setSaved(mine);
-      setUsuals(recent.map((row) => ({ id: null, name: row.drink_name, alcohol: row.alcohol, mixer: row.mixer, strength: row.strength })));
+      setFullMenu(unrestricted);
+      void withTimeout(getSavedDrinks()).then((mine) => { if (version === loadVersion.current) setSaved(mine); }).catch(() => undefined);
+      void withTimeout(getMyRecentDrinks()).then((recent) => {
+        if (version === loadVersion.current) setUsuals(recent.map((row) => ({ id: null, name: row.drink_name, alcohol: row.alcohol, mixer: row.mixer, strength: row.strength })));
+      }).catch(() => undefined);
     } catch {
-      Alert.alert('Menu unavailable', 'Check your connection and try again.');
+      if (version === loadVersion.current) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
-  }, [route.params.eventId]);
+  }, [route.params.eventId, route.params.fullMenu]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => { void load(); return () => { loadVersion.current += 1; }; }, [load]));
   // A bottle running dry mid-party must take the line off this screen without a refresh.
   useEffect(() => {
     if (!supabase) return;
@@ -115,11 +133,13 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
       .channel(`bar-menu-${route.params.eventId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${route.params.eventId}` },
         () => void getEventBar(route.params.eventId).then(setStock).catch(() => undefined))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${route.params.eventId}` },
+        () => void getGuestFullMenu(route.params.eventId).then(setFullMenu).catch(() => undefined))
       .subscribe();
     return () => { void client.removeChannel(channel); };
   }, [route.params.eventId]);
 
-  const menu = useMemo(() => buildBarMenu(stock), [stock]);
+  const menu = useMemo(() => buildBarMenu(stock, fullMenu), [fullMenu, stock]);
   const hasPours = menu.pours.length > 0;
 
   // The base wheel always exists, even on a bar with nothing poured yet — an absent step reads as a
@@ -128,14 +148,15 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     ...menu.pours.map((item) => ({ key: item.item_key, label: item.name, note: 'On the shelf', tint: tintFor(item.item_key) })),
     { key: NO_ALCOHOL, label: 'No alcohol', note: 'Soft all the way', tint: null, icon: 'leaf-outline' as const },
   ], [menu.pours]);
-  const withItems = useMemo<DrumItem[]>(() => [
-    ...menu.waters.map((item) => ({ key: item.item_key, label: item.name, note: item.item_key === ICE ? 'On the rocks' : 'Water', tint: tintFor(item.item_key) })),
-    ...menu.mixers.map((item) => ({ key: item.item_key, label: item.name, note: 'Mixer', tint: tintFor(item.item_key) })),
-    { key: STRAIGHT, label: 'Straight up', note: 'Nothing added', tint: null, icon: 'remove-outline' as const },
-  ], [menu.mixers, menu.waters]);
-
   const basePick = baseItems[Math.min(baseAt, baseItems.length - 1)] ?? baseItems[0];
   const alcoholic = hasPours && basePick?.key !== NO_ALCOHOL;
+  const withItems = useMemo<DrumItem[]>(() => [
+    ...menu.waters
+      .filter((item) => item.item_key !== ICE || alcoholic)
+      .map((item) => ({ key: item.item_key, label: item.name, note: item.item_key === ICE ? 'On the rocks' : 'Water', tint: tintFor(item.item_key) })),
+    ...menu.mixers.map((item) => ({ key: item.item_key, label: item.name, note: 'Mixer', tint: tintFor(item.item_key) })),
+    { key: STRAIGHT, label: 'Straight up', note: 'Nothing added', tint: null, icon: 'remove-outline' as const },
+  ], [alcoholic, menu.mixers, menu.waters]);
   const mixPick = withItems[Math.min(mixAt, withItems.length - 1)] ?? withItems[0];
   const strength = POURS[Math.min(pourAt, POURS.length - 1)]?.value ?? 'standard';
 
@@ -285,8 +306,13 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     };
   }, [anim, leave, success]);
 
-  const send = async () => {
-    if (!order) return;
+  const send = async (confirmed = false) => {
+    if (!order || submitting.current) return;
+    if (!confirmed && getPreferences().confirm_orders) {
+      Alert.alert('Send this order?', order.name, [{ text: 'Cancel', style: 'cancel' }, { text: 'Send order', onPress: () => void send(true) }]);
+      return;
+    }
+    submitting.current = true;
     setSending(true);
     try {
       const result = await createDrinkRequest(route.params.eventId, {
@@ -297,9 +323,11 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
         notes: note.trim() || null,
       });
       setSuccess({ bartender: result.assigned_bartender_name, drink: order.name });
+      playSound('success');
     } catch (error) {
       Alert.alert('Could not request drink', errorText(error));
     } finally {
+      submitting.current = false;
       setSending(false);
     }
   };
@@ -332,9 +360,11 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
   };
 
   if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
+  if (loadError) return <LoadFailure onBack={() => navigation.goBack()} onRetry={() => { setLoading(true); void load(); }} />;
 
-  const barIsEmpty = !menu.cocktails.length && !menu.pours.length && !menu.mixers.length && !menu.waters.length;
-  const glassHeight = Math.round(Math.max(104, Math.min(226, stageHeight - 92)));
+  const guestWaters = menu.waters.filter((item) => item.item_key !== ICE);
+  const barIsEmpty = !menu.cocktails.length && !menu.pours.length && !menu.mixers.length && !guestWaters.length;
+  const glassHeight = Math.round(Math.max(128, Math.min(260, stageHeight - 68)));
   const spec = order ? [order.alcohol, order.mixer, order.strength === 'none' ? null : `${order.strength} pour`].filter(Boolean).join('  ·  ') : null;
   const more = mode === 'beverage' && at < flow.length - 1;
   const drum = current === 'base' ? { items: baseItems, index: Math.min(baseAt, baseItems.length - 1), set: setBaseAt }
@@ -438,7 +468,7 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
                     <Text numberOfLines={1} style={[styles.cocktailName, on && styles.cocktailNameOn]}>{drink.name}</Text>
                     <Text numberOfLines={1} style={[styles.cocktailNote, on && styles.cocktailNoteOn]}>{[drink.alcohol, drink.detail].filter(Boolean).join(' · ')}</Text>
                   </View>
-                  <WiggleIcon color={on ? colors.inverse : colors.faint} name={on ? 'checkmark-circle' : 'add-circle-outline'} size={21} />
+                  <WiggleIcon color={on ? colors.ink : colors.faint} name={on ? 'checkmark-circle' : 'add-circle-outline'} size={21} />
                 </WigglePressable>
               </Entrance>;
             }) : <View style={styles.emptyCard}>
@@ -547,10 +577,10 @@ const styles = StyleSheet.create({
   headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   wordmark: { flex: 1, textAlign: 'center', color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.8 },
 
-  modes: { height: 50, marginHorizontal: 20, marginTop: 4, padding: 4, borderRadius: 17, backgroundColor: colors.surface, flexDirection: 'row' },
-  modeHighlight: { position: 'absolute', left: 4, top: 4, bottom: 4, borderRadius: 13, backgroundColor: colors.ink },
+  modes: { height: 42, marginHorizontal: 20, marginTop: 2, padding: 3, borderRadius: 15, backgroundColor: colors.surface, flexDirection: 'row' },
+  modeHighlight: { position: 'absolute', left: 3, top: 3, bottom: 3, borderRadius: 12, backgroundColor: colors.ink },
   mode: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  modeText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11.5 },
+  modeText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10.5 },
   modeTextOn: { color: colors.inverse },
 
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
@@ -563,46 +593,45 @@ const styles = StyleSheet.create({
   sheetName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, letterSpacing: -.3 },
   sheetSpec: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 3 },
 
-  // The glass takes every pixel the fixed furniture does not need, so nothing is ever forced to overlap.
-  stage: { flex: 1, minHeight: 148, alignItems: 'center', justifyContent: 'center' },
-  stageCopy: { alignItems: 'center', marginTop: 20, paddingHorizontal: 24 },
-  stageName: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 33, letterSpacing: -1.2, textAlign: 'center' },
-  stageSpec: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10, letterSpacing: .2, marginTop: 7, textTransform: 'capitalize' },
+  stage: { flex: 1, minHeight: 188, alignItems: 'center', justifyContent: 'center', paddingTop: 8 },
+  stageCopy: { alignItems: 'center', marginTop: 13, paddingHorizontal: 24 },
+  stageName: { color: colors.ink, fontFamily: fonts.regular, fontSize: 25, lineHeight: 30, letterSpacing: -1.1, textAlign: 'center' },
+  stageSpec: { color: colors.muted, fontFamily: fonts.medium, fontSize: 9, letterSpacing: .25, marginTop: 5, textTransform: 'capitalize' },
 
-  rail: { flexDirection: 'row', gap: 8, paddingHorizontal: 20, marginTop: 10 },
-  railStep: { flex: 1, gap: 8 },
-  railText: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 },
+  rail: { flexDirection: 'row', gap: 8, paddingHorizontal: 20, marginTop: 3, marginBottom: 2 },
+  railStep: { flex: 1, gap: 5 },
+  railText: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.2 },
   railTextOn: { color: colors.ink },
   railBar: { height: 3, borderRadius: 2, backgroundColor: colors.line },
   railBarOn: { backgroundColor: colors.ink },
   hint: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10.5, paddingHorizontal: 20, marginTop: 12 },
 
-  cocktailList: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 20, gap: 7 },
-  cocktail: { minHeight: 68, borderRadius: 21, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
-  cocktailOn: { backgroundColor: colors.ink, borderColor: colors.ink },
-  cocktailSwatch: { width: 38, height: 38, borderRadius: 19 },
+  cocktailList: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16, gap: 6 },
+  cocktail: { minHeight: 62, borderRadius: 19, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' },
+  cocktailOn: { backgroundColor: colors.surface, borderColor: colors.ink },
+  cocktailSwatch: { width: 34, height: 34, borderRadius: 17 },
   cocktailCopy: { flex: 1, marginHorizontal: 13 },
   cocktailName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.3 },
-  cocktailNameOn: { color: colors.inverse },
+  cocktailNameOn: { color: colors.ink },
   cocktailNote: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 3 },
-  cocktailNoteOn: { color: colors.onInk },
+  cocktailNoteOn: { color: colors.muted },
 
   emptyScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
   emptyCard: { borderRadius: 22, backgroundColor: colors.surface, padding: 24, alignItems: 'center' },
   emptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, marginTop: 13 },
   emptyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 7 },
 
-  footer: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8, backgroundColor: colors.canvas },
+  footer: { paddingHorizontal: 20, paddingTop: 9, paddingBottom: 7, backgroundColor: colors.canvas },
   noteInput: { height: 48, borderRadius: 15, backgroundColor: colors.surface, paddingHorizontal: 15, marginBottom: 9, color: colors.ink, fontFamily: fonts.medium, fontSize: 12.5 },
   footerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  chipButton: { width: 56, height: 58, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  chipButton: { width: 48, height: 54, borderRadius: 18, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   chipButtonOn: { backgroundColor: colors.ink, borderColor: colors.ink },
   sendWrap: { flex: 1 },
-  send: { height: 58, borderRadius: 19, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18 },
+  send: { height: 54, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 17 },
   sendText: { flex: 1, marginRight: 10, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
   dimmed: { opacity: .4 },
 
-  successLayer: { ...StyleSheet.absoluteFillObject, zIndex: 10, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.scrim },
+  successLayer: { ...StyleSheet.absoluteFill, zIndex: 10, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.scrim },
   successCard: { width: '100%', borderRadius: 32, backgroundColor: colors.canvas, paddingHorizontal: 28, paddingTop: 38, paddingBottom: 24, alignItems: 'center', overflow: 'hidden' },
   successIconStage: { width: 66, height: 66, alignItems: 'center', justifyContent: 'center' },
   successRing: { position: 'absolute', width: 66, height: 66, borderRadius: 33, borderWidth: 1, borderColor: colors.ink },

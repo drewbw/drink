@@ -1,0 +1,39 @@
+# Dependencies and local Expo output
+node_modules/
+.expo/
+.expo-*/
+dist/
+web-build/
+builds/
+
+# Local release artifacts and crash dumps must never be re-uploaded into a build.
+release/
+*.aab
+*.apk
+hs_err_pid*.log
+replay_pid*.log
+
+# Local-only state
+.env
+.env*.local
+supabase/.temp/
+.kotlin/
+credentials.json
+credentials/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Generated native projects; EAS prebuilds these from app.json.
+/android
+/ios
+
+# Unrelated companion site and OS/editor noise
+landing/
+.DS_Store
+*.tsbuildinfo
+npm-debug.*
+yarn-debug.*
+yarn-error.*

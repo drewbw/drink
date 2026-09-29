@@ -1,10 +1,11 @@
 import { Clipboard } from 'react-native';
-import * as Linking from 'expo-linking';
 
-import { supabase, supabaseUrl } from './supabase';
+import { supabase } from './supabase';
 import type { EventRole } from './events';
 
 export type InviteRole = EventRole;
+
+export const INVITE_URL = 'https://drink2.co/';
 
 export type EventInvite = {
   id: string;
@@ -45,10 +46,10 @@ export async function getEventInvites(eventId: string) {
 }
 
 export function createInviteUrl(token: string, role?: EventRole) {
-  if (!supabaseUrl) throw new Error('Supabase is not configured.');
-  const appRedirect = Linking.createURL(`invite/${token}`, role ? { queryParams: { role } } : undefined);
-  const functionsBase = supabaseUrl.replace('.supabase.co', '.supabase.co/functions/v1');
-  return `${functionsBase}/event-invite/${token}?redirect=${encodeURIComponent(appRedirect)}`;
+  const inviteUrl = new URL(INVITE_URL);
+  inviteUrl.searchParams.set('invite', token.toLowerCase());
+  if (role) inviteUrl.searchParams.set('role', role);
+  return inviteUrl.toString();
 }
 
 /** Invite tokens never expire, so a copied link keeps working for the whole life of the event. */

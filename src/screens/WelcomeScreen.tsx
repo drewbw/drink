@@ -19,16 +19,13 @@ export function WelcomeScreen({ navigation }: Props) {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.wordmark}>DRINK</Text>
+        <Text accessibilityRole="header" style={styles.wordmark}>DRINK2</Text>
       </View>
 
       <View style={styles.hero}>
-        <View style={styles.heroRule} />
-        <Text style={styles.kicker}>A CLEARER DAILY RHYTHM</Text>
-        <Text style={styles.title}>Drink with{`\n`}intention.</Text>
-        <Text style={styles.description}>
-          A focused place to understand what you drink and the habits behind it.
-        </Text>
+        <View style={styles.statement}>
+          <Text accessibilityRole="header" style={styles.title}>The whole{`\n`}night,{`\n`}together.</Text>
+        </View>
       </View>
 
       <View style={styles.actions}>
@@ -97,50 +94,37 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   header: {
-    paddingTop: 16,
+    paddingTop: 18,
     flexDirection: 'row',
     alignItems: 'center',
   },
   wordmark: {
     color: colors.ink,
-    fontFamily: fonts.medium,
-    fontSize: 14,
-    letterSpacing: 4.4,
-    marginLeft: 4.4,
+    fontFamily: fonts.semibold,
+    fontSize: 16,
+    letterSpacing: 4.8,
+    marginLeft: 4.8,
   },
   hero: {
     flex: 1,
     justifyContent: 'center',
-    paddingBottom: 8,
+    paddingBottom: 18,
   },
-  heroRule: {
-    width: 28,
-    height: 1,
-    backgroundColor: colors.ink,
-    marginBottom: 25,
-  },
-  kicker: {
-    color: colors.muted,
-    fontFamily: fonts.medium,
-    fontSize: 9,
-    letterSpacing: 1.55,
-    marginBottom: 18,
+  statement: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.ink,
+    paddingHorizontal: 5,
+    paddingTop: 8,
+    paddingBottom: 28,
+    marginHorizontal: -5,
   },
   title: {
     color: colors.ink,
     fontFamily: fonts.regular,
-    fontSize: 57,
+    fontSize: 46,
     lineHeight: 60,
-    letterSpacing: -3.1,
-  },
-  description: {
-    color: colors.muted,
-    fontFamily: fonts.regular,
-    fontSize: 14,
-    lineHeight: 22,
-    letterSpacing: -0.1,
-    maxWidth: 310,
-    marginTop: 24,
+    letterSpacing: -2.1,
+    paddingVertical: 4,
   },
   actions: { gap: 10 },
   button: {
@@ -160,8 +144,8 @@ const styles = StyleSheet.create({
   },
   buttonLabel: {
     fontFamily: fonts.semibold,
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 21,
     letterSpacing: -0.15,
   },
   primaryLabel: { color: colors.inverse },

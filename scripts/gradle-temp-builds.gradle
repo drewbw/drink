@@ -1,0 +1,23 @@
+// OneDrive can hold Kotlin compiler outputs open between Gradle workers on Windows. Redirect the
+// app and Expo Gradle-plugin outputs that hit that lock, but leave native-library codegen outputs
+// in their conventional paths because React Native's generated CMake file refers to them directly.
+gradle.beforeProject { project ->
+  def outputRoot = System.getenv('DRINK2_GRADLE_BUILD_ROOT')
+  if (!outputRoot) return
+
+  // Expo writes android/build/generated/autolinking/autolinking.json and reads that exact root path
+  // while configuring :app. Relocating the main root build directory breaks that contract.
+  def androidRoot = System.getenv('DRINK2_ANDROID_ROOT')
+  if (androidRoot && project.projectDir.canonicalFile == new File(androidRoot).canonicalFile) return
+
+  def normalizedPath = project.projectDir.absolutePath.replace('\\', '/').toLowerCase()
+  def isAndroidApp = androidRoot &&
+      project.projectDir.canonicalFile == new File(androidRoot, 'app').canonicalFile
+  def isExpoModule = normalizedPath.contains('/node_modules/expo-') ||
+      normalizedPath.contains('/node_modules/@expo/') ||
+      normalizedPath.endsWith('/node_modules/expo/android')
+  if (!isAndroidApp && !isExpoModule) return
+
+  def projectKey = Integer.toUnsignedString(project.projectDir.absolutePath.toLowerCase().hashCode())
+  project.layout.buildDirectory.set(new File(outputRoot, "${project.rootProject.name}/${projectKey}"))
+}

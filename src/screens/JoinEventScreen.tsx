@@ -5,6 +5,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -52,17 +53,22 @@ export function JoinEventScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0} style={styles.flex}>
         <View style={styles.header}>
           <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
           <Text style={styles.wordmark}>JOIN EVENT</Text>
           <View style={styles.headerButton} />
         </View>
 
-        <View style={styles.content}>
+        <ScrollView
+          automaticallyAdjustKeyboardInsets
+          contentContainerStyle={styles.content}
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           <Text style={styles.eyebrow}>YOUR INVITATION</Text>
           <Text accessibilityRole="header" style={styles.title}>Enter a code{`\n`}or scan the QR.</Text>
-          <Text style={styles.intro}>The host's eight-character code brings you straight into their event.</Text>
 
           {scannerOpen ? (
             <View style={styles.cameraWrap}>
@@ -91,7 +97,6 @@ export function JoinEventScreen({ navigation }: Props) {
               <View style={styles.scanIcon}><WiggleIcon color={colors.inverse} name="qr-code-outline" size={24} /></View>
               <View style={styles.scanCopy}>
                 <Text style={styles.scanTitle}>Scan QR code</Text>
-                <Text style={styles.scanCaption}>Use your camera</Text>
               </View>
               <WiggleIcon color={colors.ink} name="arrow-forward" size={18} />
             </SpringPressable>
@@ -125,7 +130,7 @@ export function JoinEventScreen({ navigation }: Props) {
             <Text style={styles.joinText}>Choose your role</Text>
             <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />
           </SpringPressable>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -137,15 +142,13 @@ const styles = StyleSheet.create({
   header: { height: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 2.2 },
-  content: { flex: 1, paddingHorizontal: 24, paddingTop: 38 },
+  content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 38, paddingBottom: 28 },
   eyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.5 },
   title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 40, lineHeight: 46, letterSpacing: -1.8, marginTop: 14 },
-  intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, maxWidth: 300, marginTop: 14, marginBottom: 30 },
-  scanButton: { minHeight: 82, borderRadius: 23, backgroundColor: colors.surface, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' },
+  scanButton: { minHeight: 82, borderRadius: 23, backgroundColor: colors.surface, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', marginTop: 30 },
   scanIcon: { width: 50, height: 50, borderRadius: 17, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   scanCopy: { flex: 1, marginLeft: 14 },
   scanTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
-  scanCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, marginTop: 3 },
   cameraWrap: { height: 270, borderRadius: 24, overflow: 'hidden', backgroundColor: colors.ink },
   camera: { flex: 1 },
   scanFrame: { position: 'absolute', width: 160, height: 160, left: '50%', top: '50%', marginLeft: -80, marginTop: -80, borderWidth: 2, borderColor: colors.inverse, borderRadius: 22 },

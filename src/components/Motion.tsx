@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useRef, type PropsWithChildren, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import { playSound } from '../lib/sounds';
+import { getPreferences } from '../lib/preferences';
 import {
   AccessibilityInfo,
   Animated,
@@ -26,9 +28,11 @@ export function Entrance({ children, delay = 0, distance = 18, duration = 460, s
 
   useEffect(() => {
     let alive = true;
+    // Accessibility/native bridge delays must not leave the entire screen transparent.
+    const reveal = setTimeout(() => { if (alive) progress.setValue(1); }, delay + duration + 500);
     void reducedMotionPreference.then((reduced) => {
       if (!alive) return;
-      if (reduced) {
+      if (reduced || getPreferences().quiet_entrances) {
         progress.setValue(1);
         return;
       }
@@ -39,9 +43,12 @@ export function Entrance({ children, delay = 0, distance = 18, duration = 460, s
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
+    }).catch(() => {
+      if (alive) progress.setValue(1);
     });
     return () => {
       alive = false;
+      clearTimeout(reveal);
       progress.stopAnimation();
     };
   }, [delay, duration, progress]);
@@ -110,7 +117,7 @@ export function IconButton({ accessibilityLabel, color, hitSlop = 10, name, onPr
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       hitSlop={hitSlop}
-      onPress={onPress}
+      onPress={() => { playSound(); onPress(); }}
       onPressIn={() => runWiggle(pulse)}
       style={style}
     >
@@ -122,11 +129,12 @@ export function IconButton({ accessibilityLabel, color, hitSlop = 10, name, onPr
 type WigglePressableProps = Omit<PressableProps, 'children'> & { children: ReactNode };
 
 /** A plain Pressable that lets any WiggleIcon inside it react to the touch. */
-export function WigglePressable({ children, onPressIn, ...props }: WigglePressableProps) {
+export function WigglePressable({ children, onPress, onPressIn, ...props }: WigglePressableProps) {
   const pulse = useRef(new Animated.Value(0)).current;
   return (
     <Pressable
       {...props}
+      onPress={(event) => { if (onPress) { playSound(); onPress(event); } }}
       onPressIn={(event) => {
         runWiggle(pulse);
         onPressIn?.(event);
@@ -144,7 +152,7 @@ type SpringPressableProps = Omit<PressableProps, 'children' | 'style'> & {
   style?: StyleProp<ViewStyle>;
 };
 
-export function SpringPressable({ children, containerStyle, onPressIn, onPressOut, scaleTo = .975, style, ...props }: SpringPressableProps) {
+export function SpringPressable({ children, containerStyle, onPress, onPressIn, onPressOut, scaleTo = .975, style, ...props }: SpringPressableProps) {
   const scale = useRef(new Animated.Value(1)).current;
   const pulse = useRef(new Animated.Value(0)).current;
 
@@ -162,6 +170,7 @@ export function SpringPressable({ children, containerStyle, onPressIn, onPressOu
     <Animated.View style={[styles.container, containerStyle, { transform: [{ scale }] }]}>
       <Pressable
         {...props}
+        onPress={(event) => { if (onPress) { playSound(); onPress(event); } }}
         onPressIn={(event) => {
           spring(scaleTo);
           runWiggle(pulse);
