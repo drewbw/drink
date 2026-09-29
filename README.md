@@ -2,6 +2,8 @@
 
 A native iOS and Android app built with Expo, React Native, and Supabase Auth.
 
+The `website/` directory contains the source for the DRINK2 homepage at [drink2.co](https://drink2.co/). The live site is deployed from its separate Sites project; changes in this GitHub repo do not automatically deploy the website.
+
 ## Run locally
 
 1. Copy `.env.example` to `.env`.

@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.drink2.mobile",
+      "sha256_cert_fingerprints": [
+        "C9:A1:16:23:32:AC:C5:CD:98:BA:22:C9:74:A9:B8:61:69:10:03:69:30:23:4D:CA:F6:A7:AB:94:E3:08:B7:EF",
+        "21:06:E2:85:3B:F8:D1:ED:05:7B:11:8B:1A:EE:ED:D3:30:A1:2F:A7:8A:B7:B6:20:15:E5:AA:F3:2D:84:76:B1"
+      ]
+    }
+  }
+]
