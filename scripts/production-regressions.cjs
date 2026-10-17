@@ -22,6 +22,7 @@ function sourceModule(path, dependencies = {}, globals = {}) {
       if (id in dependencies) return dependencies[id];
       if (id.startsWith('.')) {
         const base = nodePath.resolve(nodePath.dirname(path), id);
+        if (/\.(png|jpe?g|webp)$/.test(id)) { assert.ok(fs.existsSync(base), `Missing bundled image: ${base}`); return base; }
         const file = [base + '.ts', base + '.tsx'].find((candidate) => fs.existsSync(candidate));
         if (file) return sourceModule(file, dependencies, { ...globals, __testExports: [] });
       }

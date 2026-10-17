@@ -111,18 +111,20 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
     await act(async () => { enter.props.onPress(); enter.props.onPress(); }); assert.equal(joins, 1);
     await act(async () => tree.unmount()); await act(async () => { resolveJoin({ event_id: eventId }); await pause(1); }); assert.equal(opens, 0);
   });
-  await test('V illustrations distinguish Blue and Original and stop motion in the background', async () => {
+  await test('V product images distinguish Blue and Original and stop motion in the background', async () => {
     let stateListener, starts = 0, stops = 0;
     const { VEnergyCan } = sourceModule('src/components/VEnergyCan.tsx', {
       ...common, '../lib/motionPreferences': { useReducedMotion: () => false },
-      'react-native-svg': { ...common['react-native-svg'], Text: 'SvgText' },
+      '../../assets/drinks/v-green.png': 'green-product-image', '../../assets/drinks/v-blue.png': 'blue-product-image',
       'react-native': { ...native, AppState: { currentState: 'active', addEventListener: (_name, callback) => { stateListener = callback; return { remove() {} }; } }, Animated: { ...native.Animated, loop: () => ({ start() { starts++; }, stop() { stops++; } }) } },
     });
     let tree; await act(async () => { tree = create(React.createElement(VEnergyCan, { blue: true })); });
-    assert.ok(tree.root.findAllByType('SvgText').some((row) => row.children.join('') === 'BLUE')); assert.equal(starts, 1);
+    assert.equal(tree.root.findByType('Image').props.source, 'blue-product-image'); assert.equal(tree.root.findByType('Image').props.resizeMode, 'contain'); assert.equal(starts, 1);
     await act(async () => stateListener('background')); assert.equal(stops, 1);
     await act(async () => tree.update(React.createElement(VEnergyCan, { blue: false })));
-    assert.ok(tree.root.findAllByType('SvgText').some((row) => row.children.join('') === 'ORIGINAL'));
+    assert.equal(tree.root.findByType('Image').props.source, 'green-product-image');
+    await act(async () => stateListener('active')); assert.equal(starts, 2);
     await act(async () => tree.unmount());
+    assert.equal(stops, 2);
   });
 };
