@@ -5,7 +5,7 @@ import { useReducedMotion } from '../lib/motionPreferences';
 const GREEN_CAN = require('../../assets/drinks/v-green.png');
 const BLUE_CAN = require('../../assets/drinks/v-blue.png');
 
-/** Generated product cutouts referenced from the real Original and Blue packaging. */
+/** Generated cartoon versions of the real packaging, animated without moving their controls. */
 export const VEnergyCan = memo(function VEnergyCan({ blue = false, height = 100 }: { blue?: boolean; height?: number }) {
   const reduced = useReducedMotion();
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
@@ -20,7 +20,7 @@ export const VEnergyCan = memo(function VEnergyCan({ blue = false, height = 100 
     ]));
     loop.start(); return () => { loop.stop(); motion.stopAnimation(); };
   }, [foreground, motion, reduced]);
-  return <Animated.View style={{ width: height * .72, height, transform: [{ translateY: motion.interpolate({ inputRange: [0, 1], outputRange: [0, -1.5] }) }, { rotate: motion.interpolate({ inputRange: [0, 1], outputRange: ['-.7deg', '.7deg'] }) }] }}>
+  return <Animated.View style={{ width: height * .72, height, transform: [{ translateY: motion.interpolate({ inputRange: [0, 1], outputRange: [0, -3] }) }, { rotate: motion.interpolate({ inputRange: [0, 1], outputRange: ['-1.25deg', '1.25deg'] }) }] }}>
     <Image source={blue ? BLUE_CAN : GREEN_CAN} resizeMode="contain" style={{ width: '100%', height: '100%' }} accessible={false} />
   </Animated.View>;
 });
