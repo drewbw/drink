@@ -6,7 +6,7 @@ export const metadata = {
 export default function TermsOfUse() {
   return (
     <main className="legal-page">
-      <header className="legal-header"><Brand /><Link href="/">Back home</Link></header>
+      <header className="legal-header"><Brand /><a href="/">Back home</a></header>
       <article>
         <p className="eyebrow">LEGAL · EFFECTIVE 15 AUGUST 2026</p>
         <h1>Terms of use.</h1>
@@ -43,5 +43,5 @@ export default function TermsOfUse() {
     </main>
   );
 }
-import Link from "next/link";
+
 import { Brand } from "../Brand";

@@ -1,10 +1,11 @@
+import { AppAlert as Alert } from '../lib/dialogs';
+import { goBackSafely } from '../navigation/actions';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -310,12 +311,12 @@ export function BarStockScreen({ navigation, route }: Props) {
   ]);
 
   if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
-  if (loadError) return <LoadFailure onBack={() => navigation.goBack()} onRetry={() => { setLoading(true); void load(); }} />;
+  if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
-        <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
+        <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
         <Text style={styles.wordmark}>THE BAR</Text>
         <View style={styles.headerButton} />
       </View>

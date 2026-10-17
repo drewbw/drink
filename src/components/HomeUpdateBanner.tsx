@@ -1,0 +1,24 @@
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import * as Updates from 'expo-updates';
+import { useAvailableUpdate } from '../lib/updateAvailability';
+import { AppAlert } from '../lib/dialogs';
+import { colors, fonts } from '../theme';
+import { WiggleIcon } from './Motion';
+export function HomeUpdateBanner() {
+  const update = useAvailableUpdate();
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  if (!update) return null;
+  const install = async () => {
+    if (lock.current) return;
+    lock.current = true; setBusy(true);
+    try {
+      if (update.kind === 'store' && update.url) await Linking.openURL(update.url);
+      else { const downloaded = await Updates.fetchUpdateAsync(); if (!downloaded.isNew && !downloaded.isRollBackToEmbedded) throw new Error('Update unavailable'); await Updates.reloadAsync(); }
+    } catch { AppAlert.alert('Could not update', 'Check your connection and try again.'); }
+    finally { lock.current = false; setBusy(false); }
+  };
+  return <Pressable accessibilityRole="button" accessibilityLabel="Update DRINK2" accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={() => void install()} style={styles.banner}><View style={{ flex: 1 }}><Text style={styles.title}>A fresh DRINK2 is ready{update.version ? ` · ${update.version}` : ''}</Text><Text numberOfLines={1} style={styles.detail}>Update for the latest improvements</Text></View>{busy ? <ActivityIndicator size="small" color={colors.ink} /> : <WiggleIcon name="arrow-up-circle-outline" size={24} color={colors.ink} />}</Pressable>;
+}
+const styles = StyleSheet.create({ banner: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: colors.line, borderRadius: 17, padding: 14, marginTop: 15, backgroundColor: colors.surface }, title: { fontFamily: fonts.semibold, fontSize: 11, color: colors.ink }, detail: { fontFamily: fonts.regular, fontSize: 10, color: colors.muted, marginTop: 4 } });

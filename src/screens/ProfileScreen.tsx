@@ -1,4 +1,9 @@
+import { ProfileAvatar } from '../components/ProfileAvatar';
+import { AppAlert as Alert } from '../lib/dialogs';
+import { goBackSafely } from '../navigation/actions';
 import { useCallback, useRef, useState } from 'react';
+import { CountUp } from '../components/CountUp';
+import { AVATAR_TEMPLATES, avatarTemplateUri } from '../lib/avatarTemplates';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
@@ -6,7 +11,6 @@ import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -51,13 +55,14 @@ export function ProfileScreen({ navigation, route }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [avatarDraft, setAvatarDraft] = useState<string | null>(null);
+  const [statsReplay, setStatsReplay] = useState(0);
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [bio, setBio] = useState('');
   const [location, setLocation] = useState('');
-  const [favouriteDrink, setFavouriteDrink] = useState('');
   const [activeStat, setActiveStat] = useState<ProfileActivityKind | null>(null);
   const [activity, setActivity] = useState<PublicProfileActivity[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
@@ -87,13 +92,13 @@ export function ProfileScreen({ navigation, route }: Props) {
       if (!nextProfile) throw new Error('Profile not found.');
 
       setProfile(nextProfile);
+      setAvatarDraft(nextProfile.avatar_url);
       setIsGuest(guest);
       setEditing(false);
       setName(nextProfile?.display_name ?? '');
       setHandle(nextProfile?.handle ?? '');
       setBio(nextProfile?.bio ?? '');
       setLocation(nextProfile.location ?? '');
-      setFavouriteDrink(nextProfile.favourite_drink ?? '');
       // Identity is the page. Decorative counts must never keep it behind a spinner.
       setLoading(false);
       setRefreshing(false);
@@ -128,6 +133,7 @@ export function ProfileScreen({ navigation, route }: Props) {
   }, [isOwnProfile, viewedProfileId]);
 
   useFocusEffect(useCallback(() => {
+    setStatsReplay((value) => value + 1);
     void load();
     return () => { loadVersion.current += 1; };
   }, [load]));
@@ -149,7 +155,7 @@ export function ProfileScreen({ navigation, route }: Props) {
       }
       const { data, error } = await supabase
         .from('profiles')
-        .update({ display_name: cleanName, handle: cleanHandle, bio: bio.trim() || null, location: location.trim() || null, favourite_drink: favouriteDrink.trim() || null, updated_at: new Date().toISOString() })
+        .update({ display_name: cleanName, handle: cleanHandle, avatar_url: avatarDraft, bio: bio.trim() || null, location: location.trim() || null, updated_at: new Date().toISOString() })
         .eq('id', profile.id)
         .select()
         .single();
@@ -202,6 +208,7 @@ export function ProfileScreen({ navigation, route }: Props) {
     try {
       const nextProfile = await uploadProfilePhoto(result.assets[0].uri);
       setProfile(nextProfile);
+      setAvatarDraft(nextProfile.avatar_url);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
       Alert.alert('Photo not updated', 'Your profile photo could not be uploaded. Try again.');
@@ -212,6 +219,10 @@ export function ProfileScreen({ navigation, route }: Props) {
 
   const openStat = async (kind: ProfileActivityKind) => {
     if (!profile) return;
+    if (kind === 'friends') {
+      navigation.navigate('Friends', isOwnProfile ? undefined : { profileId: profile.id, displayName: profile.display_name });
+      return;
+    }
     const version = ++activityVersion.current;
     void Haptics.selectionAsync();
     setActiveStat(kind);
@@ -281,7 +292,7 @@ export function ProfileScreen({ navigation, route }: Props) {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
         <View style={styles.errorHeader}>
-          <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
+          <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
         </View>
         <View style={styles.errorState}>
           <View style={styles.errorIcon}><WiggleIcon color={colors.inverse} name="person-outline" size={24} /></View>
@@ -308,7 +319,7 @@ export function ProfileScreen({ navigation, route }: Props) {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.header}>
-            <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
+            <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
             <Text style={styles.wordmark}>PROFILE</Text>
             {isOwnProfile ? <View style={styles.headerActions}>
               {!editing ? <IconButton accessibilityLabel="Open settings" color={colors.ink} hitSlop={10} name="settings-outline" onPress={() => navigation.navigate('Settings')} size={20} style={styles.headerActionButton} /> : null}
@@ -325,7 +336,7 @@ export function ProfileScreen({ navigation, route }: Props) {
               onPress={() => void changeProfilePhoto()}
               style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
             >
-              {profile?.avatar_url ? <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} /> : <Text style={styles.avatarInitial}>{initial}</Text>}
+              <ProfileAvatar name={profile?.display_name} uri={editing ? avatarDraft : profile?.avatar_url} size={92} />
               {editing ? (
                 <View style={styles.avatarEditOverlay}>
                   {uploadingAvatar ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="camera" size={20} />}
@@ -334,11 +345,13 @@ export function ProfileScreen({ navigation, route }: Props) {
             </Pressable>
             {editing ? (
               <View style={styles.editFields}>
+                <View accessibilityLabel="Choose a profile avatar" style={{ flexDirection: 'row', alignSelf: 'center', gap: 6, marginBottom: 12 }}>
+                  {AVATAR_TEMPLATES.map((avatar) => <Pressable key={avatar.key} accessibilityRole="button" accessibilityLabel={`${avatar.name} avatar`} accessibilityState={{ selected: avatarDraft === avatarTemplateUri(avatar.key), disabled: saving || uploadingAvatar }} disabled={saving || uploadingAvatar} onPress={() => { setAvatarDraft(avatarTemplateUri(avatar.key)); void Haptics.selectionAsync(); }} style={{ padding: 3, borderRadius: 18, borderWidth: 1.5, borderColor: avatarDraft === avatarTemplateUri(avatar.key) ? colors.ink : 'transparent' }}><ProfileAvatar name={avatar.name} uri={avatarTemplateUri(avatar.key)} size={38} /></Pressable>)}
+                </View>
                 <TextInput onChangeText={setName} placeholder="Display name" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.nameInput} value={name} />
                 <View style={styles.handleInputRow}><Text style={styles.at}>@</Text><TextInput autoCapitalize="none" autoCorrect={false} maxLength={20} onChangeText={(value) => setHandle(normalizeHandle(value))} placeholder="handle" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.handleInput} value={handle} /></View>
                 <TextInput maxLength={160} multiline onChangeText={setBio} placeholder="A short bio" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.bioInput} value={bio} />
                 <TextInput accessibilityLabel="Location" maxLength={60} onChangeText={setLocation} placeholder="City / location" placeholderTextColor={colors.faint} style={styles.nameInput} value={location} />
-                <TextInput accessibilityLabel="Favourite drink" maxLength={80} onChangeText={setFavouriteDrink} placeholder="Your signature drink" placeholderTextColor={colors.faint} style={styles.nameInput} value={favouriteDrink} />
                 <SpringPressable disabled={saving} onPress={save} style={[styles.saveButton, saving && styles.pressed]}>
                   <Text style={styles.saveText}>{saving ? 'Saving' : 'Save profile'}</Text>
                   {saving ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={18} />}
@@ -351,16 +364,15 @@ export function ProfileScreen({ navigation, route }: Props) {
                 {hasEliteRank ? <EliteBadge /> : null}
                 {!!profile?.bio && <Text style={styles.bio}>{profile.bio}</Text>}
                 {!!profile.location && <Text style={styles.bio}>{profile.location}</Text>}
-                {!!profile.favourite_drink && <Text style={styles.bio}>Signature drink · {profile.favourite_drink}</Text>}
                 <Text style={styles.joined}>MEMBER SINCE {new Date(profile.created_at).toLocaleDateString('en-NZ', { month: 'short', year: 'numeric' }).toUpperCase()}</Text>
                 <View style={styles.stats}>
-                  <Stat label="EVENTS" onPress={() => void openStat('events')} value={eventCount} />
+                  <Stat label="EVENTS" replay={statsReplay} onPress={() => void openStat('events')} value={eventCount} />
                   <View style={styles.statRule} />
-                  <Stat label="DRINKS" onPress={() => void openStat('drinks')} value={drinkCount} />
+                  <Stat label="DRINKS" replay={statsReplay} onPress={() => void openStat('drinks')} value={drinkCount} />
                   <View style={styles.statRule} />
-                  <Stat label="POURED" onPress={() => void openStat('pours')} value={visibleDivision?.serves ?? pouredCount} />
+                  <Stat label="POURED" replay={statsReplay} onPress={() => void openStat('pours')} value={visibleDivision?.serves ?? pouredCount} />
                   <View style={styles.statRule} />
-                  <Stat label="FRIENDS" onPress={() => void openStat('friends')} value={friendCount} />
+                  <Stat label="FRIENDS" replay={statsReplay} onPress={() => void openStat('friends')} value={friendCount} />
                 </View>
               </>
             )}
@@ -399,8 +411,8 @@ export function ProfileScreen({ navigation, route }: Props) {
   );
 }
 
-function Stat({ label, onPress, value }: { label: string; onPress: () => void; value: number }) {
-  return <Pressable accessibilityHint={`Opens the ${label.toLowerCase()} list`} accessibilityLabel={`${value} ${label.toLowerCase()}`} accessibilityRole="button" hitSlop={5} onPress={onPress} style={({ pressed }) => [styles.stat, pressed && styles.statPressed]}><Text style={styles.statValue}>{value.toString().padStart(2, '0')}</Text><Text style={styles.statLabel}>{label}</Text></Pressable>;
+function Stat({ label, onPress, value, replay }: { label: string; onPress: () => void; value: number; replay: number }) {
+  return <Pressable accessibilityHint={`Opens the ${label.toLowerCase()} list`} accessibilityLabel={`${value} ${label.toLowerCase()}`} accessibilityRole="button" hitSlop={5} onPress={onPress} style={({ pressed }) => [styles.stat, pressed && styles.statPressed]}><CountUp value={value} replay={replay} style={styles.statValue} /><Text style={styles.statLabel}>{label}</Text></Pressable>;
 }
 
 const ACTIVITY_TITLES: Record<ProfileActivityKind, string> = {
@@ -423,7 +435,7 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
   const renderRow = ({ item: row }: { item: PublicProfileActivity }) => {
     const canOpen = row.activity_kind === 'friends' && Boolean(row.profile_id);
     return <Pressable disabled={!canOpen} onPress={() => row.profile_id && onOpenProfile(row.profile_id)} style={({ pressed }) => [styles.activityRow, pressed && styles.statPressed]}>
-      {row.activity_kind === 'friends' ? <View style={styles.activityAvatar}>{row.avatar_url ? <Image source={{ uri: row.avatar_url }} style={styles.avatarImage} /> : <Text style={styles.activityInitial}>{row.title.charAt(0).toUpperCase()}</Text>}</View>
+      {row.activity_kind === 'friends' ? <View style={styles.activityAvatar}><ProfileAvatar name={row.title} uri={row.avatar_url} size={36} /></View>
         : <View style={styles.activityIcon}><WiggleIcon color={colors.ink} name={row.activity_kind === 'events' ? 'calendar-outline' : row.activity_kind === 'pours' ? 'beer-outline' : 'wine-outline'} size={18} /></View>}
       <View style={styles.activityCopy}>
         <Text numberOfLines={1} style={styles.activityName}>{row.title}</Text>

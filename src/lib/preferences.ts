@@ -4,7 +4,7 @@ import { withTimeout } from './network';
 
 export const DEFAULT_PREFERENCES = {
   push_enabled: true, new_orders: true, drink_ready: true, order_nudges: true,
-  friend_requests: true, bartender_invites: true, notification_sound: true, sound_effects: true,
+  friend_requests: true, bartender_invites: true, event_ended: true, important_activity: true, notification_sound: true, sound_effects: true,
   runner_mode: false, private_events: true, confirm_orders: false, quiet_entrances: false,
 };
 export type NotificationPreferences = typeof DEFAULT_PREFERENCES;
@@ -61,8 +61,17 @@ export function notificationEnabled(kind: unknown) {
     case 'new-order': return current.new_orders;
     case 'drink-ready': return current.drink_ready;
     case 'nudge': return current.order_nudges;
-    case 'friend-request': return current.friend_requests;
+    // Keep the existing invitation preference so older installs retain their opt-out.
+    case 'event-invite':
     case 'bartender-invite': return current.bartender_invites;
-    default: return true;
+    case 'event-ended': return current.event_ended;
+    case 'event-access':
+    case 'event-update':
+    case 'order-cancelled': return current.important_activity;
+    case 'stock-empty':
+    case 'limited-drink':
+    case 'pace-warning':
+    case 'safe-ride': return current.important_activity;
+    default: return false;
   }
 }

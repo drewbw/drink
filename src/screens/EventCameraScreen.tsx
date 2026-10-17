@@ -1,15 +1,18 @@
+import { AppAlert as Alert } from '../lib/dialogs';
+import { goBackSafely } from '../navigation/actions';
 import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Entrance, IconButton } from '../components/Motion';
 import { uploadEventPhoto } from '../lib/gallery';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
+import { errorText } from '../lib/errors';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EventCamera'>;
 
@@ -20,16 +23,21 @@ export function EventCameraScreen({ navigation, route }: Props) {
   const [saving, setSaving] = useState(false);
   const [flash, setFlash] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [ready, setReady] = useState(false);
+  const busy = useRef(false);
+  const active = useRef(true);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navigationTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => () => {
+  useEffect(() => { active.current = true; return () => {
+    active.current = false;
     if (flashTimer.current) clearTimeout(flashTimer.current);
     if (navigationTimer.current) clearTimeout(navigationTimer.current);
-  }, []);
+  }; }, []);
 
   const takePhoto = async () => {
-    if (!cameraRef.current || saving) return;
+    if (!cameraRef.current || !ready || busy.current) return;
+    busy.current = true;
     setSaving(true);
     try {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
@@ -45,6 +53,7 @@ export function EventCameraScreen({ navigation, route }: Props) {
       });
       if (!photo?.uri) throw new Error('No photo was captured.');
       await uploadEventPhoto(route.params.eventId, photo.uri, takenAt.toISOString());
+      if (!active.current) return;
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setSaved(true);
       navigationTimer.current = setTimeout(() => navigation.popTo('EventDetails', {
@@ -52,9 +61,9 @@ export function EventCameraScreen({ navigation, route }: Props) {
           openTab: 'gallery',
           galleryRefreshKey: Date.now(),
         }), 620);
-    } catch {
-      Alert.alert('Photo not saved', 'The photo could not be added to the event gallery. Try again.');
-      setSaving(false);
+    } catch (error) {
+      if (active.current) { Alert.alert('Photo not saved', errorText(error)); setSaving(false); }
+      busy.current = false;
     }
   };
 
@@ -69,25 +78,25 @@ export function EventCameraScreen({ navigation, route }: Props) {
         <Text accessibilityRole="header" style={styles.permissionTitle}>Use the drink2 camera.</Text>
         <Text style={styles.permissionText}>Camera access lets everyone at the event add photos directly to the shared gallery.</Text>
         <Pressable onPress={() => void requestPermission()} style={styles.permissionButton}><Text style={styles.permissionButtonText}>Allow camera</Text></Pressable>
-        <Pressable onPress={() => navigation.goBack()} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable>
+        <Pressable onPress={() => goBackSafely(navigation)} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable>
       </SafeAreaView>
     );
   }
 
   return (
     <View style={styles.screen}>
-      <CameraView facing={facing} mode="picture" ref={cameraRef} style={StyleSheet.absoluteFill} />
+      <CameraView facing={facing} mode="picture" ref={cameraRef} onCameraReady={() => setReady(true)} onMountError={({ message }) => { setReady(false); Alert.alert('Camera unavailable', message); }} style={StyleSheet.absoluteFill} />
       {flash ? <View pointerEvents="none" style={styles.flash} /> : null}
       {saved ? <View pointerEvents="none" style={styles.savedLayer}><Entrance distance={18} duration={300} style={styles.savedPill}><View style={styles.savedCheck}><Ionicons color={colors.inverse} name="checkmark" size={18} /></View><View><Text style={styles.savedTitle}>Added to gallery</Text><Text style={styles.savedCaption}>Everyone can see it now</Text></View></Entrance></View> : null}
       <SafeAreaView edges={['top', 'bottom']} style={styles.controls}>
         <View style={styles.topRow}>
-          <IconButton accessibilityLabel="Close camera" color={colors.inverse} name="close" onPress={() => { if (!saving) navigation.goBack(); }} size={24} style={styles.roundButton} />
+          <IconButton accessibilityLabel="Close camera" color={colors.inverse} name="close" onPress={() => { if (!saving) goBackSafely(navigation); }} size={24} style={styles.roundButton} />
           <Text style={styles.wordmark}>DRINK2 CAMERA</Text>
           <IconButton accessibilityLabel="Switch camera" color={colors.inverse} name="camera-reverse-outline" onPress={() => { if (!saving) setFacing((value) => value === 'back' ? 'front' : 'back'); }} size={23} style={styles.roundButton} />
         </View>
         <View style={styles.bottomRow}>
           <Text style={styles.caption}>Photos go straight to the shared gallery.</Text>
-          <Pressable accessibilityLabel="Take photo" disabled={saving} onPress={() => void takePhoto()} style={({ pressed }) => [styles.shutterOuter, pressed && styles.shutterPressed]}>
+          <Pressable accessibilityLabel="Take photo" disabled={saving || !ready} onPress={() => void takePhoto()} style={({ pressed }) => [styles.shutterOuter, pressed && styles.shutterPressed]}>
             {saving ? <ActivityIndicator color={colors.ink} /> : <View style={styles.shutterInner} />}
           </Pressable>
           <View style={styles.balance} />

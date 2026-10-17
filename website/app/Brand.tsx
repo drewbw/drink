@@ -1,4 +1,3 @@
-import Link from "next/link";
 
 export function MartiniIcon({ className }: { className?: string }) {
   return (
@@ -12,9 +11,8 @@ export function MartiniIcon({ className }: { className?: string }) {
 
 export function Brand() {
   return (
-    <Link aria-label="DRINK2 home" className="brand" href="/">
-      <span className="brand-symbol"><MartiniIcon /></span>
-      <span className="wordmark">DRINK2</span>
-    </Link>
+    <a aria-label="DRINK2 home" className="brand" href="/">
+      <span className="wordmark">drink2</span>
+    </a>
   );
 }

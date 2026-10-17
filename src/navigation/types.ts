@@ -7,15 +7,14 @@ export type RootStackParamList = {
   Home: undefined;
   Profile: { profileId?: string } | undefined;
   Settings: undefined;
-  Friends: undefined;
+  Friends: { profileId: string; displayName: string } | undefined;
   EventHistory: undefined;
   CreateEvent: undefined;
   JoinEvent: undefined;
   JoinRole: { token?: string; code?: string; role?: EventRole; autoJoin?: boolean };
-  EventDetails: { eventId: string; showInviteRole?: EventRole; openTab?: 'overview' | 'orders' | 'gallery' | 'top'; galleryRefreshKey?: number };
+  EventDetails: { eventId: string; showInviteRole?: EventRole; openTab?: 'overview' | 'orders' | 'gallery' | 'top' | 'stock'; galleryRefreshKey?: number; notificationRequestId?: string };
   DrinkRequest: { eventId: string; eventTitle: string; fullMenu?: boolean };
   BarStock: { eventId: string; eventTitle: string };
   EventWrapped: { eventId: string };
-  EventGallery: { eventId: string; eventTitle: string; canUpload: boolean };
   EventCamera: { eventId: string };
 };

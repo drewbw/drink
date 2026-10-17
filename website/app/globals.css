@@ -1,5 +1,27 @@
 @import "tailwindcss";
 
+.brand .wordmark { font-size: 27px; letter-spacing: -1.3px; font-weight: 800; }
+.invite-account-panel { min-height: calc(100svh - 88px); }
+.invite-account-panel .invite-copy { padding: 32px 0; }
+.invite-account-art { min-height: 470px; border-radius: 35px; padding: 42px; display: flex; flex-direction: column; justify-content: space-between; background: #F1EDDD; color: #292A21; }
+.invite-account-art > span { font-size: 36px; font-weight: 800; letter-spacing: -2px; }
+.invite-account-art p { margin: 0; font-size: clamp(42px, 5vw, 70px); line-height: .98; letter-spacing: -.065em; }
+.account-link { display: block; border: 0; background: none; color: var(--muted); font-size: 12px; padding: 18px 0 4px; text-decoration: underline; cursor: pointer; }
+.account-dialog { width: min(420px, calc(100vw - 36px)); max-height: calc(100svh - 36px); margin: auto; border: 0; border-radius: 27px; padding: 29px; color: var(--ink); background: white; overflow-y: auto; }
+.account-dialog::backdrop { background: #00000055; backdrop-filter: blur(5px); }
+.account-close { position: absolute; right: 16px; top: 14px; border: 0; background: none; width: 38px; height: 38px; font-size: 26px; color: var(--muted); cursor: pointer; }
+.account-wordmark { font-size: 26px; font-weight: 800; letter-spacing: -1.3px; }
+.account-dialog h2 { font-size: 29px; line-height: 1.1; letter-spacing: -1.3px; margin: 23px 0 10px; }
+.account-dialog > p { font-size: 12px; line-height: 1.65; color: var(--muted); margin-bottom: 20px; }
+.account-dialog form { display: flex; flex-direction: column; }
+.account-dialog label { font-size: 10px; font-weight: 600; margin: 10px 0 6px; }
+.account-dialog input { min-width: 0; border: 1px solid var(--line); border-radius: 13px; height: 43px; padding: 0 12px; font-size: 13px; color: var(--ink); background: #FAFAF7; }
+.account-dialog input:focus-visible, .account-dialog button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.account-dialog .primary { border: 0; margin-top: 19px; width: 100%; min-width: 0; height: 49px; padding: 0 19px; justify-content: center; cursor: pointer; }
+.invite-account-panel button.primary { border: 0; padding-right: 22px; cursor: pointer; }
+.account-dialog button:disabled, .invite-account-panel button:disabled { opacity: .5; cursor: wait; }
+@media (max-width: 700px) { .invite-account-panel { display: block; padding: 24px; } .invite-account-art { display: none; } .invite-account-panel .invite-copy { padding: 40px 0; } }
+
 @font-face { font-family: "Manrope"; src: url("/fonts/Manrope-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Manrope"; src: url("/fonts/Manrope-Medium.ttf") format("truetype"); font-weight: 500; font-display: swap; }
 @font-face { font-family: "Manrope"; src: url("/fonts/Manrope-SemiBold.ttf") format("truetype"); font-weight: 600; font-display: swap; }

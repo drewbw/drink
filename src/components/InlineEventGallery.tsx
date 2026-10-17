@@ -1,0 +1,84 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import * as Haptics from 'expo-haptics';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppAlert as Alert } from '../lib/dialogs';
+import { deleteEventPhotos, exportEventGallery, getEventPhotos, type EventPhoto } from '../lib/gallery';
+import { errorText } from '../lib/errors';
+import { GalleryImage, PhotoSelectionMark } from './GalleryImage';
+import { IconButton, SpringPressable, WiggleIcon } from './Motion';
+import { colors, fonts } from '../theme';
+
+type Props = { eventId: string; title: string; initialPhotos: EventPhoto[]; userId: string | null; manage: boolean; canUpload: boolean; onCamera: () => void };
+export function InlineEventGallery({ eventId, title, initialPhotos, userId, manage, canUpload, onCamera }: Props) {
+  const [photos, setPhotos] = useState(initialPhotos);
+  const [selected, setSelected] = useState(new Set<string>());
+  const [selecting, setSelecting] = useState(false);
+  const [preview, setPreview] = useState<EventPhoto | null>(null);
+  const [shown, setShown] = useState(18);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [progress, setProgress] = useState('');
+  const working = useRef(false);
+  const active = useRef(true);
+  const version = useRef(0);
+  const later = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reload = useCallback(async () => {
+    const current = ++version.current;
+    try {
+      const next = await getEventPhotos(eventId);
+      if (!active.current || current !== version.current) return;
+      setPhotos(next); setFailed(false);
+      setSelected((ids) => new Set([...ids].filter((id) => next.some((photo) => photo.id === id))));
+      setPreview((current) => current ? next.find((photo) => photo.id === current.id) ?? null : null);
+    } catch { if (active.current && current === version.current) setFailed(true); }
+  }, [eventId]);
+  const previewIds = initialPhotos.map((photo) => photo.id).join(',');
+  useEffect(() => { active.current = true; void reload(); return () => { active.current = false; version.current++; if (later.current) clearTimeout(later.current); }; }, [reload, previewIds]);
+  const toggle = (id: string) => { if (working.current) return; setSelected((current) => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; }); };
+  const begin = (id: string) => { if (working.current || selecting) return; setSelecting(true); setSelected(new Set([id])); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); };
+  const picked = photos.filter((photo) => selected.has(photo.id));
+  const canDelete = picked.length > 0 && picked.every((photo) => manage || photo.uploader_id === userId);
+  const save = async (ids: Set<string>) => {
+    if (working.current || !ids.size) return;
+    working.current = true; setBusy(true);
+    try {
+      const fresh = (await getEventPhotos(eventId)).filter((photo) => ids.has(photo.id));
+      if (!fresh.length) throw new Error('These photos are no longer available.');
+      const total = await exportEventGallery(fresh, title, (done, count) => { if (active.current) setProgress(`Saving ${done} of ${count}`); });
+      if (active.current) Alert.alert('Photos saved', `${total} ${total === 1 ? 'photo saved' : 'photos saved'} to your library.`);
+    } catch (error) { if (active.current) Alert.alert('Could not save photos', errorText(error)); }
+    finally { working.current = false; if (active.current) { setBusy(false); setProgress(''); } }
+  };
+  const erase = async (targets: EventPhoto[]) => {
+    if (working.current) return;
+    working.current = true; setBusy(true);
+    try { await deleteEventPhotos(eventId, targets); if (active.current) { setSelecting(false); setSelected(new Set()); } }
+    catch (error) { if (active.current) Alert.alert('Could not finish deleting', errorText(error)); }
+    finally { working.current = false; if (active.current) { setBusy(false); void reload(); } }
+  };
+  const confirmDelete = (targets: EventPhoto[]) => Alert.alert(`Delete ${targets.length === 1 ? 'photo' : `${targets.length} photos`}?`, 'This removes the originals from the event for everyone.', [{ text: 'Keep photos', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void erase(targets); } }]);
+  const afterPreview = (action: () => void) => { setPreview(null); later.current = setTimeout(() => { if (active.current) action(); }, 250); };
+  return <View>
+    <View style={styles.head}><Text style={styles.title}>{selecting ? `${selected.size} selected` : 'Tonight'}</Text><View style={styles.actions}>
+      {photos.length ? <IconButton name={selecting ? 'close' : 'checkmark-circle-outline'} color={colors.ink} accessibilityLabel={selecting ? 'Cancel photo selection' : 'Select photos'} onPress={() => { if (busy) return; setSelecting(!selecting); setSelected(new Set()); }} style={styles.icon} /> : null}
+      {canUpload && !selecting ? <SpringPressable accessibilityRole="button" accessibilityLabel="Take photo" containerStyle={styles.cameraWrap} onPress={onCamera} scaleTo={.9} style={styles.camera}><WiggleIcon color={colors.inverse} name="camera" size={18} /></SpringPressable> : null}
+      {selecting ? <Pressable accessibilityRole="button" accessibilityLabel="Select all photos" disabled={busy} onPress={() => setSelected(new Set(photos.map((photo) => photo.id)))} style={styles.textButton}><Text style={styles.actionText}>Select all</Text></Pressable> : null}
+    </View></View>
+    {failed ? <Pressable accessibilityRole="button" onPress={() => { void reload(); }} style={styles.retry}><Text style={styles.meta}>Photos couldn’t refresh. Tap to retry.</Text></Pressable> : null}
+    <View style={styles.grid}>{photos.slice(0, shown).map((photo, index) => <Pressable key={photo.id} accessibilityRole="button" accessibilityLabel={`Event photo ${index + 1}`} accessibilityState={{ selected: selected.has(photo.id) }} disabled={busy} delayLongPress={750} onLongPress={() => begin(photo.id)} onPress={() => selecting ? toggle(photo.id) : setPreview(photo)} style={styles.photoTarget}>
+      <GalleryImage photo={photo} style={styles.photo} />{selecting ? <PhotoSelectionMark selected={selected.has(photo.id)} /> : null}
+    </Pressable>)}</View>
+    {!photos.length && !failed ? <View style={styles.empty}><WiggleIcon name="images-outline" size={25} color={colors.muted} /><Text style={styles.meta}>No moments yet</Text></View> : null}
+    {photos.length > shown ? <Pressable accessibilityRole="button" onPress={() => setShown((value) => value + 18)} style={styles.more}><Text style={styles.actionText}>Show more photos</Text></Pressable> : null}
+    {selecting ? <View style={styles.footer}><Pressable accessibilityRole="button" accessibilityLabel="Save selected photos" disabled={busy || !picked.length} onPress={() => { void save(new Set(selected)); }} style={[styles.save, (!picked.length || busy) && styles.disabled]}><Text style={styles.saveText}>{busy ? progress || 'Working…' : `Save ${picked.length || ''} ${picked.length === 1 ? 'photo' : 'photos'}`}</Text></Pressable>{canDelete ? <IconButton name="trash-outline" color="#A44137" accessibilityLabel="Delete selected photos" onPress={() => { if (!busy) confirmDelete(picked); }} style={styles.icon} /> : null}</View> : null}
+    <Modal visible={Boolean(preview)} transparent animationType="fade" onRequestClose={() => setPreview(null)}><SafeAreaView style={styles.viewer}><View style={styles.head}><Text numberOfLines={1} style={styles.viewerTitle}>{title}</Text><IconButton name="close" color="#FFFFFF" accessibilityLabel="Close photo" onPress={() => setPreview(null)} style={styles.icon} /></View>{preview ? <GalleryImage photo={preview} contain style={styles.large} /> : null}<View style={styles.footer}><Pressable accessibilityRole="button" onPress={() => { const photo = preview; if (photo) afterPreview(() => { void save(new Set([photo.id])); }); }} style={styles.save}><Text style={styles.saveText}>Save photo</Text></Pressable>{preview && (manage || preview.uploader_id === userId) ? <IconButton name="trash-outline" color="#FFFFFF" accessibilityLabel="Delete photo" onPress={() => { const photo = preview; afterPreview(() => confirmDelete([photo])); }} style={styles.icon} /> : null}</View></SafeAreaView></Modal>
+  </View>;
+}
+const styles = StyleSheet.create({
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginVertical: 12, gap: 8 }, title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 17 }, actions: { flexDirection: 'row', alignItems: 'center', gap: 4 }, icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }, textButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }, actionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
+  cameraWrap: { alignSelf: 'auto' }, camera: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 7 }, photoTarget: { width: '49%', aspectRatio: .88 }, photo: { width: '100%', height: '100%' }, meta: { fontFamily: fonts.regular, color: colors.muted, fontSize: 11 }, retry: { paddingVertical: 16 }, empty: { minHeight: 140, justifyContent: 'center', alignItems: 'center', gap: 10 },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 }, save: { flex: 1, minHeight: 48, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, saveText: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 12 }, disabled: { opacity: .4 }, more: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  viewer: { flex: 1, backgroundColor: '#11110F', paddingHorizontal: 18 }, viewerTitle: { flex: 1, color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 12 }, large: { flex: 1, width: '100%', backgroundColor: '#11110F' },
+});

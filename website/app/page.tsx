@@ -1,7 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
-import { supabase } from "./supabase";
+import { useEffect, useState } from "react";
+import { InviteJoin } from "./InviteJoin";
 import { Brand, MartiniIcon } from "./Brand";
 
 type InviteTarget = {
@@ -9,12 +9,6 @@ type InviteTarget = {
   token: string | null;
   role: string | null;
 };
-
-type JoinState =
-  | { status: "idle" }
-  | { status: "joining" }
-  | { status: "joined"; eventTitle: string }
-  | { status: "error"; message: string };
 
 function Arrow() {
   return <span aria-hidden="true" className="arrow">→</span>;
@@ -36,8 +30,6 @@ function EspressoMartini() {
 
 export default function Home() {
   const [invite, setInvite] = useState<InviteTarget>({ appUrl: "drink2://", token: null, role: null });
-  const [name, setName] = useState("");
-  const [join, setJoin] = useState<JoinState>({ status: "idle" });
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -56,80 +48,9 @@ export default function Home() {
     });
   }, []);
 
-  const isGuestInvite = Boolean(invite.token && invite.role === "guest");
   const isAccountInvite = Boolean(invite.token && invite.role !== "guest");
 
-  async function joinFromBrowser(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const displayName = name.trim().slice(0, 50);
-    if (!invite.token || displayName.length < 2 || join.status === "joining") return;
-    setJoin({ status: "joining" });
-
-    try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      let userId = sessionData.session?.user.id;
-
-      if (!userId) {
-        const { data, error } = await supabase.auth.signInAnonymously({
-          options: { data: { display_name: displayName } },
-        });
-        if (error) throw error;
-        userId = data.user?.id;
-      } else {
-        const { error } = await supabase.auth.updateUser({ data: { display_name: displayName } });
-        if (error) throw error;
-        await supabase.from("profiles").update({ display_name: displayName }).eq("id", userId);
-      }
-
-      const { data, error } = await supabase.rpc("join_event_by_token", { invite_token: invite.token });
-      if (error) throw error;
-      const result = Array.isArray(data) ? data[0] : data;
-      if (!result?.event_id) throw new Error("This invitation is no longer available.");
-      setJoin({ status: "joined", eventTitle: result.title ?? "the event" });
-    } catch (error) {
-      const message = error instanceof Error && /anonymous|disabled/i.test(error.message)
-        ? "Guest joining is being enabled. Open the invitation in DRINK2 for now."
-        : error instanceof Error ? error.message : "Could not join this event. Try again.";
-      setJoin({ status: "error", message });
-    }
-  }
-
-  if (isGuestInvite) {
-    return (
-      <main className="invite-shell">
-        <header className="site-header"><Brand /><a className="quiet-link" href={invite.appUrl}>Open app <Arrow /></a></header>
-        <section className="invite-panel">
-          <div className="invite-art"><EspressoMartini /></div>
-          <div className="invite-copy">
-            {join.status === "joined" ? (
-              <>
-                <p className="eyebrow">YOU&apos;RE IN</p>
-                <h1>See you<br />at {join.eventTitle}.</h1>
-                <p className="short-copy">Your name is on the guest list. Open DRINK2 to see the bar and order.</p>
-                <a className="primary" href={invite.appUrl}><span>Open DRINK2</span><Arrow /></a>
-              </>
-            ) : (
-              <>
-                <p className="eyebrow">YOU&apos;RE INVITED</p>
-                <h1>What should<br />we call you?</h1>
-                <form className="join-form" onSubmit={joinFromBrowser}>
-                  <label htmlFor="guest-name">Your name</label>
-                  <div className="name-row">
-                    <input id="guest-name" autoCapitalize="words" autoComplete="name" maxLength={50} onChange={(event) => setName(event.target.value)} placeholder="Alex" value={name} />
-                    <button aria-label="Join event" disabled={name.trim().length < 2 || join.status === "joining"} type="submit">
-                      {join.status === "joining" ? <span className="spinner" /> : <Arrow />}
-                    </button>
-                  </div>
-                  {join.status === "error" ? <p className="form-error" role="alert">{join.message}</p> : null}
-                </form>
-                <p className="privacy-note">No email. No password. By joining, you agree to the <a href="/terms">terms</a> and <a href="/privacy">privacy policy</a>.</p>
-              </>
-            )}
-          </div>
-        </section>
-      </main>
-    );
-  }
+  if (invite.token) return <InviteJoin token={invite.token} appUrl={invite.appUrl} />;
 
   return (
     <main className="home-page">

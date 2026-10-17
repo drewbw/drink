@@ -44,9 +44,13 @@ export async function getPendingFriendRequests() {
 }
 
 export async function searchPotentialFriends(term: string) {
-  const { data, error } = await requireClient().rpc('search_profiles', { search_term: term.trim() });
+  const searchTerm = term.trim().replace(/^@+/, '').trim();
+  if (!searchTerm) return [];
+  const { data, error } = await requireClient().rpc('search_profiles', { search_term: searchTerm });
   if (error) throw error;
-  return ((data ?? []) as FriendSearchResult[]).filter((profile) => !/^member_[0-9a-f]{8,13}$/i.test(profile.handle));
+  const match = searchTerm.toLocaleLowerCase();
+  return ((data ?? []) as FriendSearchResult[]).filter((profile) => !/^member_[0-9a-f]{8,13}$/i.test(profile.handle)
+    && (profile.display_name.toLocaleLowerCase().includes(match) || profile.handle.toLocaleLowerCase().includes(match)));
 }
 
 export async function sendFriendRequest(profileId: string) {

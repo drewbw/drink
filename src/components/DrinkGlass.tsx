@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 
 import { colors } from '../theme';
@@ -11,6 +11,7 @@ type Props = {
   height: number;
   mixFill: number;
   mixTint: string | null;
+  ice?: boolean;
 };
 
 const BUBBLES = [0.22, 0.4, 0.55, 0.72, 0.86];
@@ -23,8 +24,8 @@ const BUBBLES = [0.22, 0.4, 0.55, 0.72, 0.86];
  * given and nothing inside it can push a sibling around — an earlier version let the pour stream
  * take up layout, which shunted the glass down the screen every time the mixer changed.
  */
-export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint }: Props) {
-  const width = Math.round(height * .61);
+export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint, ice = true }: Props) {
+  const width = Math.round(height * 1.02);
   const baseHeight = useRef(new Animated.Value(0)).current;
   const mixHeight = useRef(new Animated.Value(0)).current;
   const pour = useRef(new Animated.Value(0)).current;
@@ -50,11 +51,10 @@ export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint
     ]).start();
   }, [mixTint, pour]);
 
-  const total = Animated.add(baseHeight, mixHeight);
+  const total = useMemo(() => Animated.add(baseHeight, mixHeight), [baseHeight, mixHeight]);
 
   return (
     <View style={[styles.frame, { width, height }]}>
-      <View style={[styles.aura, { width: width * 1.55, height: width * 1.55, borderRadius: width }]} />
       <View style={[styles.floorShadow, { width: width * .82 }]} />
       <Animated.View
         pointerEvents="none"
@@ -73,6 +73,7 @@ export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint
           </View> : null}
         </Animated.View>
 
+        {ice ? <View pointerEvents="none" style={StyleSheet.absoluteFill}>{[[-13, 24, -15], [19, 49, 17], [-16, 71, -9]].map(([left, bottom, angle], index) => <View key={index} style={{ position: 'absolute', width: width * .31, height: width * .28, left: width * .36 + left, bottom: height * bottom / 120, borderRadius: 7, backgroundColor: '#FFFFFF70', borderWidth: 1.3, borderColor: '#FFFFFFBB', transform: [{ rotate: `${angle}deg` }] }} />)}</View> : null}
         <View pointerEvents="none" style={styles.shine} />
         <View pointerEvents="none" style={styles.edgeShine} />
         <View pointerEvents="none" style={styles.baseRefraction} />

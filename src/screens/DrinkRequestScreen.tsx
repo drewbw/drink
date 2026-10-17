@@ -1,647 +1,196 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import * as Haptics from 'expo-haptics';
-import {
-  ActivityIndicator,
-  Alert,
-  Animated,
-  Easing,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-
-import { DrinkGlass } from '../components/DrinkGlass';
-import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
-import { OptionDrum, type DrumItem } from '../components/OptionDrum';
-import {
-  buildBarMenu,
-  DEFAULT_TINT,
-  getCachedEventBar,
-  getEventBar,
-  ICE,
-  isFizzy,
-  isReorderable,
-  nameBuiltDrink,
-  tintFor,
-  type BarItem,
-  type MenuDrink,
-} from '../lib/bar';
-import {
-  createDrinkRequest,
-  forgetSavedDrink,
-  getMyRecentDrinks,
-  getSavedDrinks,
-  saveDrink,
-  type DrinkStrength,
-  type SavedDrink,
-} from '../lib/drinks';
-import { errorText } from '../lib/errors';
+import * as Haptics from 'expo-haptics';
+import { AppAlert as Alert } from '../lib/dialogs';
+import { CocktailArtwork } from '../components/DrinkArtwork';
+import { CocktailTile, IngredientTile } from '../components/DrinkMenu';
+import { DrinkOptionsSheet } from '../components/DrinkOptionsSheet';
+import { IconButton, WiggleIcon } from '../components/Motion';
+import { LoadFailure } from '../components/LoadFailure';
+import { buildBarMenu, getCachedEventBar, getEventBar, ICE, isReorderable, nameBuiltDrink, tintFor, TOP_POUR_KEYS, type BarItem } from '../lib/bar';
+import { createDrinkRequest, getMyRecentDrinks, getSavedDrinks, newOrderKey, saveDrink, type DrinkStrength, type FulfilmentMode } from '../lib/drinks';
 import { getGuestFullMenu } from '../lib/events';
 import { supabase } from '../lib/supabase';
+import { withTimeout } from '../lib/network';
+import { getPreferences } from '../lib/preferences';
+import { errorText } from '../lib/errors';
+import { playSound } from '../lib/sounds';
+import { goBackSafely } from '../navigation/actions';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
-import { getPreferences } from '../lib/preferences';
-import { LoadFailure } from '../components/LoadFailure';
-import { withTimeout } from '../lib/network';
-import { playSound } from '../lib/sounds';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DrinkRequest'>;
-type Mode = 'beverage' | 'cocktails';
-type Step = 'base' | 'with' | 'pour';
-type Combo = { id: string | null; name: string; alcohol: string | null; mixer: string | null; strength: DrinkStrength };
-
-const NO_ALCOHOL = 'no-alcohol';
-const STRAIGHT = 'straight-up';
-/** How much of the glass each pour takes, before the mixer tops it up. */
-const POUR_FILL: Record<DrinkStrength, number> = { none: 0, light: .15, standard: .23, strong: .33 };
-const FULL = .8;
-const POURS: Array<{ value: DrinkStrength; label: string; note: string; icon: DrumItem['icon'] }> = [
-  { value: 'light', label: 'Light', note: 'Half a shot', icon: 'partly-sunny-outline' },
-  { value: 'standard', label: 'Standard', note: 'One shot', icon: 'speedometer-outline' },
-  { value: 'strong', label: 'Strong', note: 'Double pour', icon: 'flame-outline' },
-];
-const STEP_COPY: Record<Step, { label: string; prompt: string }> = {
-  base: { label: 'Base', prompt: 'What is it built on?' },
-  with: { label: 'With', prompt: 'What goes in with it?' },
-  pour: { label: 'Pour', prompt: 'How heavy a hand?' },
-};
+type Mode = 'build' | 'cocktails' | 'recent';
+type Recipe = { name: string; alcohol: string | null; mixer: string | null; strength: DrinkStrength };
+const POUR_RANK = new Map<string, number>(TOP_POUR_KEYS.map((key, index) => [key, index]));
+export const recipeKey = (item: Recipe) => JSON.stringify([item.name, item.alcohol, item.mixer, item.strength]);
 
 export function DrinkRequestScreen({ navigation, route }: Props) {
-  const initialStock = useRef(getCachedEventBar(route.params.eventId)).current;
-  const [stock, setStock] = useState<BarItem[]>(initialStock ?? []);
+  const { eventId, eventTitle } = route.params;
+  const [stock, setStock] = useState<BarItem[]>(() => getCachedEventBar(eventId) ?? []);
   const [fullMenu, setFullMenu] = useState(route.params.fullMenu ?? false);
-  const [saved, setSaved] = useState<SavedDrink[]>([]);
-  const [usuals, setUsuals] = useState<Combo[]>([]);
-  const [mode, setMode] = useState<Mode>('beverage');
-  const [step, setStep] = useState<Step>('base');
-  const [baseAt, setBaseAt] = useState(0);
-  const [mixAt, setMixAt] = useState(0);
-  const [pourAt, setPourAt] = useState(1);
-  const [cocktailKey, setCocktailKey] = useState<string | null>(null);
-  const [note, setNote] = useState('');
-  const [noteOpen, setNoteOpen] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [stageHeight, setStageHeight] = useState(0);
-  const [loading, setLoading] = useState(initialStock === undefined);
-  const [loadError, setLoadError] = useState(false);
-  const loadVersion = useRef(0);
+  const [recent, setRecent] = useState<Recipe[]>([]);
+  const [saved, setSaved] = useState<Recipe[]>([]);
+  const [mode, setMode] = useState<Mode>('build');
+  const [baseKey, setBaseKey] = useState('bourbon');
+  const [mixerKey, setMixerKey] = useState('coke');
+  const [strength, setStrength] = useState<DrinkStrength>('standard');
+  const [ice, setIce] = useState(true);
+  const [fulfilment, setFulfilment] = useState<FulfilmentMode>('delivery');
+  const [selected, setSelected] = useState<Recipe | null>(null);
+  const [notes, setNotes] = useState('');
+  const [search, setSearch] = useState('');
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [loading, setLoading] = useState(() => getCachedEventBar(eventId) === undefined);
+  const [failed, setFailed] = useState(false);
   const [sending, setSending] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const active = useRef(true);
+  const version = useRef(0);
   const submitting = useRef(false);
-  const [keeping, setKeeping] = useState(false);
-  const [kept, setKept] = useState(false);
-  const [success, setSuccess] = useState<{ bartender: string; drink: string } | null>(null);
-  const leaving = useRef(false);
-  const anim = useRef(createSuccessAnimation()).current;
-
+  const confirming = useRef(false);
+  const action = useRef<{ signature: string; key: string } | null>(null);
+  useEffect(() => { active.current = true; return () => { active.current = false; version.current++; }; }, []);
   const load = useCallback(async () => {
-    const version = ++loadVersion.current;
-    setLoadError(false);
+    const epoch = ++version.current;
+    setFailed(false);
     try {
-      const [bar, unrestricted] = await withTimeout(Promise.all([
-        getEventBar(route.params.eventId),
-        typeof route.params.fullMenu === 'boolean'
-          ? Promise.resolve(route.params.fullMenu)
-          : getGuestFullMenu(route.params.eventId),
-      ]));
-      if (version !== loadVersion.current) return;
-      setStock(bar);
-      setFullMenu(unrestricted);
-      void withTimeout(getSavedDrinks()).then((mine) => { if (version === loadVersion.current) setSaved(mine); }).catch(() => undefined);
-      void withTimeout(getMyRecentDrinks()).then((recent) => {
-        if (version === loadVersion.current) setUsuals(recent.map((row) => ({ id: null, name: row.drink_name, alcohol: row.alcohol, mixer: row.mixer, strength: row.strength })));
-      }).catch(() => undefined);
-    } catch {
-      if (version === loadVersion.current) setLoadError(true);
-    } finally {
-      if (version === loadVersion.current) setLoading(false);
-    }
-  }, [route.params.eventId, route.params.fullMenu]);
-
-  useFocusEffect(useCallback(() => { void load(); return () => { loadVersion.current += 1; }; }, [load]));
-  // A bottle running dry mid-party must take the line off this screen without a refresh.
+      const [bar, unrestricted] = await withTimeout(Promise.all([getEventBar(eventId), getGuestFullMenu(eventId)]));
+      if (epoch !== version.current) return;
+      setStock(bar); setFullMenu(unrestricted); setLoading(false);
+      const [history, kept] = await Promise.allSettled([getMyRecentDrinks(20, eventId), getSavedDrinks()]);
+      if (epoch !== version.current) return;
+      if (history.status === 'fulfilled') setRecent(history.value.map((item) => ({ name: item.drink_name, alcohol: item.alcohol, mixer: item.mixer, strength: item.strength })));
+      if (kept.status === 'fulfilled') setSaved(kept.value);
+    } catch { if (epoch === version.current) setFailed(true); }
+    finally { if (epoch === version.current) setLoading(false); }
+  }, [eventId]);
+  useFocusEffect(useCallback(() => { void load(); return () => { version.current++; }; }, [load]));
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
-    const channel = client
-      .channel(`bar-menu-${route.params.eventId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${route.params.eventId}` },
-        () => void getEventBar(route.params.eventId).then(setStock).catch(() => undefined))
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${route.params.eventId}` },
-        () => void getGuestFullMenu(route.params.eventId).then(setFullMenu).catch(() => undefined))
-      .subscribe();
+    const channel = client.channel('guest-menu-' + eventId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: 'event_id=eq.' + eventId }, () => { void load(); })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: 'id=eq.' + eventId }, () => { void load(); }).subscribe();
     return () => { void client.removeChannel(channel); };
-  }, [route.params.eventId]);
-
-  const menu = useMemo(() => buildBarMenu(stock, fullMenu), [fullMenu, stock]);
-  const hasPours = menu.pours.length > 0;
-
-  // The base wheel always exists, even on a bar with nothing poured yet — an absent step reads as a
-  // broken app, where a single honest card plus the line below it reads as an unstocked bar.
-  const baseItems = useMemo<DrumItem[]>(() => [
-    ...menu.pours.map((item) => ({ key: item.item_key, label: item.name, note: 'On the shelf', tint: tintFor(item.item_key) })),
-    { key: NO_ALCOHOL, label: 'No alcohol', note: 'Soft all the way', tint: null, icon: 'leaf-outline' as const },
-  ], [menu.pours]);
-  const basePick = baseItems[Math.min(baseAt, baseItems.length - 1)] ?? baseItems[0];
-  const alcoholic = hasPours && basePick?.key !== NO_ALCOHOL;
-  const withItems = useMemo<DrumItem[]>(() => [
-    ...menu.waters
-      .filter((item) => item.item_key !== ICE || alcoholic)
-      .map((item) => ({ key: item.item_key, label: item.name, note: item.item_key === ICE ? 'On the rocks' : 'Water', tint: tintFor(item.item_key) })),
-    ...menu.mixers.map((item) => ({ key: item.item_key, label: item.name, note: 'Mixer', tint: tintFor(item.item_key) })),
-    { key: STRAIGHT, label: 'Straight up', note: 'Nothing added', tint: null, icon: 'remove-outline' as const },
-  ], [alcoholic, menu.mixers, menu.waters]);
-  const mixPick = withItems[Math.min(mixAt, withItems.length - 1)] ?? withItems[0];
-  const strength = POURS[Math.min(pourAt, POURS.length - 1)]?.value ?? 'standard';
-
-  const pourItems = useMemo<DrumItem[]>(
-    () => POURS.map((item) => ({ key: item.value, label: item.label, note: item.note, tint: basePick?.tint ?? null, icon: item.icon })),
-    [basePick?.tint],
-  );
-
-  // Only the pour step is conditional: there is nothing to measure in a drink with no spirit in it.
-  const flow = useMemo<Step[]>(
-    () => ['base', 'with', ...(alcoholic ? (['pour'] as Step[]) : [])],
-    [alcoholic],
-  );
-  const at = Math.max(0, flow.indexOf(step));
-  const current = flow[Math.min(at, flow.length - 1)] ?? 'with';
-
-  const cocktail = cocktailKey ? menu.cocktails.find((item) => item.key === cocktailKey) ?? null : null;
-  const straight = mixPick?.key === STRAIGHT;
-  const built = useMemo<MenuDrink | null>(() => {
-    if (!basePick) return null;
-    const spirit = alcoholic ? basePick.label : null;
-    const mixer = straight ? null : mixPick?.label ?? null;
-    if (!spirit && !mixer) return null;
-    return {
-      key: 'built',
-      name: nameBuiltDrink(spirit, mixer, straight ? undefined : mixPick?.key),
-      alcohol: spirit,
-      mixer,
-      strength: spirit ? strength : 'none',
-      detail: null,
-      tint: (alcoholic ? basePick.tint : mixPick?.tint) ?? DEFAULT_TINT,
-    };
-  }, [alcoholic, basePick, mixPick, straight, strength]);
-
-  const order = mode === 'cocktails' ? cocktail : built;
-
-  // What actually sits in the glass. A neat pour gets a deeper measure so it does not look forgotten.
-  const glass = useMemo(() => {
-    if (mode === 'cocktails') {
-      return cocktail
-        ? { baseTint: cocktail.tint, mixTint: null, baseFill: FULL, mixFill: 0, fizzy: false }
-        : { baseTint: null, mixTint: null, baseFill: 0, mixFill: 0, fizzy: false };
-    }
-    const pour = alcoholic ? POUR_FILL[strength] : 0;
-    const deep = straight ? Math.min(.52, pour * 1.9) : pour;
-    return {
-      baseTint: alcoholic ? basePick?.tint ?? null : null,
-      mixTint: straight ? null : mixPick?.tint ?? null,
-      baseFill: deep,
-      mixFill: straight ? 0 : Math.max(0, FULL - deep),
-      fizzy: (!straight && isFizzy(mixPick?.key ?? null)) || (alcoholic && isFizzy(basePick?.key ?? null)),
-    };
-  }, [alcoholic, basePick, cocktail, mixPick, mode, straight, strength]);
-
-  const combos = useMemo(() => {
-    const names = new Set(saved.map((item) => item.name.toLowerCase()));
-    const all: Combo[] = [
-      ...saved.map((item) => ({ id: item.id, name: item.name, alcohol: item.alcohol, mixer: item.mixer, strength: item.strength })),
-      ...usuals.filter((item) => !names.has(item.name.toLowerCase())),
-    ];
-    return all.filter((item) => isReorderable({ drink_name: item.name, alcohol: item.alcohol, mixer: item.mixer }, menu)).slice(0, 6);
-  }, [menu, saved, usuals]);
-
-  /** Drops a saved combo back into the builder so the glass fills with it, not just the ticket. */
-  const loadCombo = (combo: Combo) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const asCocktail = menu.cocktails.find((item) => item.name.toLowerCase() === combo.name.toLowerCase());
-    if (asCocktail) {
-      setMode('cocktails');
-      setCocktailKey(asCocktail.key);
-      return;
-    }
-    const baseIndex = combo.alcohol
-      ? baseItems.findIndex((item) => item.label.toLowerCase() === combo.alcohol?.toLowerCase())
-      : baseItems.findIndex((item) => item.key === NO_ALCOHOL);
-    const mixIndex = combo.mixer
-      ? withItems.findIndex((item) => item.label.toLowerCase() === combo.mixer?.toLowerCase())
-      : withItems.findIndex((item) => item.key === STRAIGHT);
-    if (baseIndex < 0 || mixIndex < 0) return;
-    setMode('beverage');
-    setBaseAt(baseIndex);
-    setMixAt(mixIndex);
-    if (combo.strength !== 'none') setPourAt(Math.max(0, POURS.findIndex((item) => item.value === combo.strength)));
-    setStep(combo.alcohol ? 'pour' : 'with');
-  };
-
-  const advance = () => {
-    const next = flow[at + 1];
-    if (next) setStep(next);
-  };
-
-  const leave = useCallback(() => {
-    if (leaving.current) return;
-    leaving.current = true;
-    void Haptics.selectionAsync();
-    Animated.parallel([
-      Animated.timing(anim.opacity, { toValue: 0, duration: 260, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(anim.scale, { toValue: .95, duration: 260, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(anim.lift, { toValue: -18, duration: 260, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(anim.backdrop, { toValue: 0, duration: 300, easing: Easing.in(Easing.quad), useNativeDriver: true }),
-    ]).start(() => navigation.navigate('EventDetails', { eventId: route.params.eventId, openTab: 'orders' }));
-  }, [anim, navigation, route.params.eventId]);
-
-  useEffect(() => {
-    if (!success) return;
-    anim.backdrop.setValue(0);
-    anim.opacity.setValue(0);
-    anim.scale.setValue(.9);
-    anim.lift.setValue(46);
-    anim.check.setValue(.3);
-    anim.spin.setValue(0);
-    anim.bar.setValue(0);
-    anim.rings.forEach((ring) => ring.setValue(0));
-    anim.lines.forEach((line) => line.setValue(0));
-
-    const entry = Animated.parallel([
-      Animated.timing(anim.backdrop, { toValue: 1, duration: 460, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-      Animated.timing(anim.opacity, { toValue: 1, duration: 430, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      Animated.spring(anim.scale, { toValue: 1, damping: 17, stiffness: 105, mass: .95, useNativeDriver: true }),
-      Animated.spring(anim.lift, { toValue: 0, damping: 17, stiffness: 105, mass: .95, useNativeDriver: true }),
-    ]);
-    const rings = Animated.parallel([ringPulse(anim.rings[0], 0), ringPulse(anim.rings[1], 1050)]);
-    const reveal = Animated.sequence([
-      Animated.delay(300),
-      Animated.parallel([
-        Animated.spring(anim.check, { toValue: 1, damping: 13, stiffness: 130, mass: .8, useNativeDriver: true }),
-        Animated.timing(anim.spin, { toValue: 1, duration: 720, easing: Easing.out(Easing.back(1.1)), useNativeDriver: true }),
-      ]),
-      Animated.stagger(120, anim.lines.map((line) => Animated.timing(line, { toValue: 1, duration: 460, easing: Easing.out(Easing.cubic), useNativeDriver: true }))),
-      Animated.timing(anim.bar, { toValue: 1, duration: 1700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-    ]);
-
-    entry.start();
-    rings.start();
-    reveal.start(({ finished }) => { if (finished) leave(); });
-
-    const timers = [
-      setTimeout(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light), 40),
-      setTimeout(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), 340),
-      setTimeout(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft), 1020),
-    ];
-    return () => {
-      timers.forEach(clearTimeout);
-      entry.stop();
-      rings.stop();
-      reveal.stop();
-    };
-  }, [anim, leave, success]);
-
+  }, [eventId, load]);
+  const menu = useMemo(() => buildBarMenu(stock, fullMenu), [stock, fullMenu]);
+  const pours = useMemo(() => [...menu.pours].sort((a, b) => (POUR_RANK.get(a.item_key) ?? 100) - (POUR_RANK.get(b.item_key) ?? 100)), [menu.pours]);
+  const base = baseKey === 'soft' ? null : menu.pours.find((item) => item.item_key === baseKey) ?? menu.pours[0] ?? null;
+  const beer = base?.item_key === 'beer';
+  const mixers = useMemo(() => [...menu.mixers, ...menu.waters.filter((item) => item.item_key !== ICE)], [menu]);
+  const mixer = mixerKey === 'neat' && base ? null : mixers.find((item) => item.item_key === mixerKey) ?? mixers[0] ?? null;
+  const built: Recipe | null = base || mixer ? { name: beer ? base!.name : base && !mixer && ice ? `${base.name}, on the rocks` : nameBuiltDrink(base?.name ?? null, mixer?.name ?? null, mixer?.item_key), alcohol: base?.name ?? null, mixer: beer ? null : mixer?.name ?? null, strength: base ? (beer ? 'standard' : strength) : 'none' } : null;
+  const order = mode === 'build' ? built : selected;
+  const available = Boolean(order && isReorderable({ drink_name: order.name, alcohol: order.alcohol, mixer: order.mixer }, menu));
+  const choices = useMemo(() => {
+    const seen = new Set<string>();
+    return [...recent, ...saved].filter((item) => { const key = recipeKey(item); if (seen.has(key)) return false; seen.add(key); return isReorderable({ drink_name: item.name, alcohol: item.alcohol, mixer: item.mixer }, menu); });
+  }, [recent, saved, menu]);
+  const query = search.trim().toLowerCase();
+  const listed = (mode === 'cocktails' ? menu.cocktails : choices).filter((item) => [item.name, item.alcohol, item.mixer].join(' ').toLowerCase().includes(query));
+  const orderBeer = order?.alcohol?.toLowerCase() === 'beer' && !order.mixer;
+  const orderGlass = mode === 'build' ? 'rocks' : 'auto';
+  const recipeTint = (recipe: Recipe) => menu.cocktails.find((item) => recipeKey(item) === recipeKey(recipe))?.tint
+    ?? tintFor([...mixers, ...menu.pours].find((item) => item.name === (recipe.mixer || recipe.alcohol))?.item_key ?? 'bourbon');
+  const isSelected = (item: Recipe) => Boolean(selected && selected.name === item.name && selected.alcohol === item.alcohol && selected.mixer === item.mixer);
   const send = async (confirmed = false) => {
-    if (!order || submitting.current) return;
+    if (!active.current || !order || !available || submitting.current) return;
     if (!confirmed && getPreferences().confirm_orders) {
-      Alert.alert('Send this order?', order.name, [{ text: 'Cancel', style: 'cancel' }, { text: 'Send order', onPress: () => void send(true) }]);
-      return;
+      if (confirming.current) return;
+      confirming.current = true;
+      const release = () => { confirming.current = false; };
+      Alert.alert('Send order?', order.name, [{ text: 'Keep editing', style: 'cancel', onPress: release }, { text: 'Send order', onPress: () => { release(); void send(true); } }], { onDismiss: release }); return;
     }
-    submitting.current = true;
-    setSending(true);
+    submitting.current = true; setSending(true);
+    const signature = JSON.stringify([recipeKey(order), ice, fulfilment, notes.trim(), orderGlass]);
+    if (action.current?.signature !== signature) action.current = { signature, key: newOrderKey() };
     try {
-      const result = await createDrinkRequest(route.params.eventId, {
-        name: order.name,
-        alcohol: order.alcohol,
-        mixer: order.mixer,
-        strength: order.strength,
-        notes: note.trim() || null,
-      });
-      setSuccess({ bartender: result.assigned_bartender_name, drink: order.name });
-      playSound('success');
-    } catch (error) {
-      Alert.alert('Could not request drink', errorText(error));
-    } finally {
-      submitting.current = false;
-      setSending(false);
-    }
+      await createDrinkRequest(eventId, { ...order, clientOrderKey: action.current.key, fulfilmentMode: fulfilment, notes: notes.trim(), serve: { ice: ice && !orderBeer ? 'regular' : 'none', glass: orderGlass, ratio: order.alcohol && order.mixer ? (order.strength === 'strong' ? '1:2' : order.strength === 'light' ? '1:6' : '1:4') : order.alcohol ? '1:0' : '0:1' } });
+      action.current = null; playSound('success'); void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (active.current) navigation.popTo('EventDetails', { eventId, openTab: 'orders' });
+    } catch (error) { if (active.current) Alert.alert('Order could not be sent', errorText(error)); }
+    finally { submitting.current = false; if (active.current) setSending(false); }
   };
-
   const keep = async () => {
-    if (!order) return;
-    setKeeping(true);
-    try {
-      await saveDrink({ name: order.name, alcohol: order.alcohol, mixer: order.mixer, strength: order.strength });
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setKept(true);
-      setSaved(await getSavedDrinks());
-      setTimeout(() => setKept(false), 2200);
-    } catch {
-      Alert.alert('Could not save it', 'Check your connection and try again.');
-    } finally {
-      setKeeping(false);
-    }
+    if (!order || saving) return;
+    setSaving(true);
+    try { await saveDrink(order); if (active.current) { setSaved((current) => [...current.filter((item) => item.name !== order.name), order]); Alert.alert('Drink saved', 'Find it in Recent & saved.'); } }
+    catch (error) { if (active.current) Alert.alert('Could not save drink', errorText(error)); }
+    finally { if (active.current) setSaving(false); }
   };
-
-  const forget = (combo: Combo) => {
-    if (!combo.id) return;
-    Alert.alert(`Forget ${combo.name}?`, 'It stops showing up as a shortcut.', [
-      { text: 'Keep it', style: 'cancel' },
-      { text: 'Forget', style: 'destructive', onPress: () => {
-        setSaved((current) => current.filter((item) => item.id !== combo.id));
-        void forgetSavedDrink(combo.id!).catch(() => void load());
-      } },
-    ]);
-  };
-
-  if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
-  if (loadError) return <LoadFailure onBack={() => navigation.goBack()} onRetry={() => { setLoading(true); void load(); }} />;
-
-  const guestWaters = menu.waters.filter((item) => item.item_key !== ICE);
-  const barIsEmpty = !menu.cocktails.length && !menu.pours.length && !menu.mixers.length && !guestWaters.length;
-  const glassHeight = Math.round(Math.max(128, Math.min(260, stageHeight - 68)));
-  const spec = order ? [order.alcohol, order.mixer, order.strength === 'none' ? null : `${order.strength} pour`].filter(Boolean).join('  ·  ') : null;
-  const more = mode === 'beverage' && at < flow.length - 1;
-  const drum = current === 'base' ? { items: baseItems, index: Math.min(baseAt, baseItems.length - 1), set: setBaseAt }
-    : current === 'with' ? { items: withItems, index: Math.min(mixAt, withItems.length - 1), set: setMixAt }
-    : { items: pourItems, index: Math.min(pourAt, POURS.length - 1), set: setPourAt };
-
-  return (
-    <View style={styles.root}>
-      {/* An in-tree overlay rather than a Modal: dismissing and navigating in the same frame used to
-          leave the native modal mid-transition, which surfaced as a stale callback error. */}
-      {success ? <Animated.View style={[styles.successLayer, anim.backdropStyle]}>
-          <Animated.View style={[styles.successCard, anim.cardStyle]}>
-            <View style={styles.successIconStage}>
-              <Animated.View style={[styles.successRing, anim.ringStyles[0]]} />
-              <Animated.View style={[styles.successRing, anim.ringStyles[1]]} />
-              <Animated.View style={[styles.successIcon, anim.checkStyle]}>
-                <WiggleIcon color={colors.inverse} name="checkmark" size={32} />
-              </Animated.View>
-            </View>
-            <Animated.View style={anim.lineStyles[0]}><Text style={styles.successKicker}>REQUEST SENT</Text></Animated.View>
-            <Animated.View style={anim.lineStyles[1]}><Text numberOfLines={2} style={styles.successDrink}>{success?.drink}</Text></Animated.View>
-            <Animated.View style={anim.lineStyles[2]}><Text style={styles.successBody}>{success?.bartender === 'Event bar' ? 'Your order is live in the bar queue.' : `${success?.bartender} has it. You are in the queue.`}</Text></Animated.View>
-            <Animated.View style={[styles.successFoot, anim.lineStyles[3]]}>
-              <SpringPressable onPress={leave} style={styles.successDone}><Text style={styles.successDoneText}>Back to the event</Text><WiggleIcon color={colors.inverse} name="arrow-forward" size={18} /></SpringPressable>
-              <View style={styles.successBarTrack}><Animated.View style={[styles.successBarFill, anim.barStyle]} /></View>
-            </Animated.View>
-          </Animated.View>
-        </Animated.View> : null}
-
-      <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-        <View style={styles.header}>
-          <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
-          <Text numberOfLines={1} style={styles.wordmark}>{route.params.eventTitle.toUpperCase()}</Text>
-          {combos.length
-            ? <IconButton accessibilityLabel="Your saved drinks" color={colors.ink} name="bookmark-outline" onPress={() => { void Haptics.selectionAsync(); setSheetOpen(true); }} size={19} style={styles.headerButton} />
-            : <View style={styles.headerButton} />}
-        </View>
-
-        {/* Saved combos live one tap away rather than as a permanent shelf eating the glass's room. */}
-        <Modal animationType="slide" onRequestClose={() => setSheetOpen(false)} transparent visible={sheetOpen}>
-          <Pressable onPress={() => setSheetOpen(false)} style={styles.sheetBackdrop}>
-            <Pressable style={styles.sheet}>
-              <Text style={styles.sheetTitle}>Your drinks</Text>
-              <Text style={styles.sheetCaption}>Tap to load it back into the glass. Hold to forget one.</Text>
-              <View style={styles.sheetList}>{combos.map((combo) => (
-                <Pressable
-                  key={`${combo.id ?? 'recent'}-${combo.name}`}
-                  onLongPress={() => forget(combo)}
-                  onPress={() => { loadCombo(combo); setSheetOpen(false); }}
-                  style={styles.sheetRow}
-                >
-                  <WiggleIcon color={colors.ink} name={combo.id ? 'bookmark' : 'repeat'} size={15} />
-                  <View style={styles.sheetCopy}>
-                    <Text numberOfLines={1} style={styles.sheetName}>{combo.name}</Text>
-                    <Text numberOfLines={1} style={styles.sheetSpec}>{[combo.alcohol, combo.mixer].filter(Boolean).join(' · ') || 'Straight back to the bar'}</Text>
-                  </View>
-                  <WiggleIcon color={colors.faint} name="chevron-forward" size={17} />
-                </Pressable>
-              ))}</View>
-            </Pressable>
-          </Pressable>
-        </Modal>
-
-        {barIsEmpty ? <View style={styles.emptyScreen}>
-          <WiggleIcon color={colors.muted} name="wine-outline" size={26} />
-          <Text style={styles.emptyTitle}>The bar is not open yet</Text>
-          <Text style={styles.emptyText}>Whoever is running the bar has not said what is on site. Give them a minute.</Text>
-        </View> : <>
-          <ModeSwitch mode={mode} onChange={(next) => { void Haptics.selectionAsync(); setMode(next); }} cocktails={menu.cocktails.length} />
-
-          {mode === 'beverage' ? <>
-            <View onLayout={(event) => setStageHeight(event.nativeEvent.layout.height)} style={styles.stage}>
-              <DrinkGlass baseFill={glass.baseFill} baseTint={glass.baseTint} fizzy={glass.fizzy} height={glassHeight} mixFill={glass.mixFill} mixTint={glass.mixTint} />
-              <View style={styles.stageCopy}>
-                <Entrance delay={0} distance={9} duration={320} key={order?.name ?? 'nothing'}>
-                  <Text numberOfLines={1} style={styles.stageName}>{order?.name ?? 'Start pouring'}</Text>
-                </Entrance>
-                <Text numberOfLines={1} style={styles.stageSpec}>{spec ?? 'Spin the wheel below'}</Text>
-              </View>
-            </View>
-
-            <View style={styles.rail}>{flow.map((item) => {
-              const on = item === current;
-              return <Pressable key={item} onPress={() => { void Haptics.selectionAsync(); setStep(item); }} style={styles.railStep}>
-                <Text style={[styles.railText, on && styles.railTextOn]}>{STEP_COPY[item].label.toUpperCase()}</Text>
-                <View style={[styles.railBar, on && styles.railBarOn]} />
-              </Pressable>;
-            })}</View>
-
-            {current === 'base' && !hasPours
-              ? <Text style={styles.hint}>No spirits on the shelf yet — the bar has not listed any.</Text>
-              : null}
-            <OptionDrum index={drum.index} items={drum.items} key={current} onConfirm={advance} onIndex={drum.set} />
-          </> : <ScrollView contentContainerStyle={styles.cocktailList} showsVerticalScrollIndicator={false}>
-            {menu.cocktails.length ? menu.cocktails.map((drink, index) => {
-              const on = cocktailKey === drink.key;
-              return <Entrance delay={Math.min(index * 22, 200)} key={drink.key}>
-                <WigglePressable onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setCocktailKey(drink.key); }} style={[styles.cocktail, on && styles.cocktailOn]}>
-                  <View style={[styles.cocktailSwatch, { backgroundColor: drink.tint }]} />
-                  <View style={styles.cocktailCopy}>
-                    <Text numberOfLines={1} style={[styles.cocktailName, on && styles.cocktailNameOn]}>{drink.name}</Text>
-                    <Text numberOfLines={1} style={[styles.cocktailNote, on && styles.cocktailNoteOn]}>{[drink.alcohol, drink.detail].filter(Boolean).join(' · ')}</Text>
-                  </View>
-                  <WiggleIcon color={on ? colors.ink : colors.faint} name={on ? 'checkmark-circle' : 'add-circle-outline'} size={21} />
-                </WigglePressable>
-              </Entrance>;
-            }) : <View style={styles.emptyCard}>
-              <WiggleIcon color={colors.muted} name="color-filter-outline" size={22} />
-              <Text style={styles.emptyTitle}>No cocktails yet</Text>
-              <Text style={styles.emptyText}>They appear here as the bar stocks the bottles for them. Build your own instead.</Text>
-            </View>}
-          </ScrollView>}
-
-          <View style={styles.footer}>
-            {noteOpen ? <TextInput
-              autoFocus
-              maxLength={120}
-              onBlur={() => { if (!note.trim()) setNoteOpen(false); }}
-              onChangeText={setNote}
-              placeholder="No ice, extra lime, ..."
-              placeholderTextColor={colors.faint}
-              selectionColor={colors.ink}
-              style={styles.noteInput}
-              value={note}
-            /> : null}
-            <View style={styles.footerRow}>
-              <Pressable accessibilityLabel="Add a note for the bar" onPress={() => setNoteOpen((open) => !open)} style={[styles.chipButton, note.trim() ? styles.chipButtonOn : null]}>
-                <WiggleIcon color={note.trim() ? colors.inverse : colors.ink} name="chatbubble-ellipses-outline" size={17} />
-              </Pressable>
-              <Pressable accessibilityLabel="Save this combo" disabled={!order || keeping} onPress={() => void keep()} style={[styles.chipButton, kept && styles.chipButtonOn, !order && styles.dimmed]}>
-                {keeping ? <ActivityIndicator color={colors.ink} size="small" /> : <WiggleIcon color={kept ? colors.inverse : colors.ink} name={kept ? 'bookmark' : 'bookmark-outline'} size={17} />}
-              </Pressable>
-              {/* One button, one meaning at a time: walk the steps, then send what is in the glass. */}
-              <SpringPressable containerStyle={styles.sendWrap} disabled={(!order && !more) || sending} onPress={() => (more ? advance() : void send())} style={[styles.send, ((!order && !more) || sending) && styles.dimmed]}>
-                <Text numberOfLines={1} style={styles.sendText}>{sending ? 'Sending to the bar' : more ? 'Continue' : order ? `Send the ${order.name.toLowerCase()}` : 'Pick your pour'}</Text>
-                {sending ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
-              </SpringPressable>
-            </View>
+  if (failed) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
+  return <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={styles.header}>
+        <IconButton name="arrow-back" size={21} color={colors.ink} accessibilityLabel="Go back" onPress={() => goBackSafely(navigation)} style={styles.iconButton} />
+        <Text numberOfLines={1} style={styles.event}>{eventTitle}</Text>
+        <IconButton name="bookmark-outline" size={20} color={order && !saving ? colors.ink : colors.faint} accessibilityLabel="Save this drink" onPress={() => { void keep(); }} style={styles.iconButton} />
+      </View>
+      <View style={styles.intro}><Text accessibilityRole="header" style={styles.title}>Request a drink</Text><Text style={styles.subtitle}>Made for you. Just a few taps away.</Text></View>
+      <View style={styles.tabs} accessibilityRole="tablist">
+        {([{ value: 'build', label: 'Your mix', accessibility: 'Build your own' }, { value: 'cocktails', label: 'Cocktails', accessibility: 'Cocktails' }, { value: 'recent', label: 'Recent', accessibility: 'Recent & saved' }] as const).map((tab) => <Pressable
+          key={tab.value} accessibilityRole="tab" accessibilityLabel={tab.accessibility} accessibilityState={{ selected: mode === tab.value }}
+          onPress={() => { setMode(tab.value); setSearch(''); setSelected(null); void Haptics.selectionAsync(); }} style={[styles.tab, mode === tab.value && styles.tabOn]}>
+          <Text style={[styles.tabText, mode === tab.value && styles.tabTextOn]}>{tab.label}</Text>
+        </Pressable>)}
+      </View>
+      {loading ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+        {mode === 'build' ? <>
+          <View style={styles.preview}>
+            <View style={styles.previewCopy}><Text style={styles.previewLabel}>YOUR MIX</Text><Text numberOfLines={2} style={styles.drinkName}>{order?.name ?? 'Start with a favourite'}</Text><Text style={styles.meta}>{beer ? 'Served on its own' : `${ice ? 'Over ice' : 'No ice'} · Whiskey glass`}</Text></View>
+            <CocktailArtwork name={order?.name} shape={beer ? 'beer' : 'rocks'} height={126} tint={built ? recipeTint(built) : '#C69A59'} ice={ice && !beer} />
           </View>
+          <SectionHeading title="Choose your base" detail="Swipe to explore" />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
+            {pours.map((item) => <IngredientTile key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={base?.item_key === item.item_key} onPress={() => { setBaseKey(item.item_key); void Haptics.selectionAsync(); }} />)}
+            <IngredientTile label="Alcohol free" itemKey="soft" tint="#D8D8CF" selected={!base} onPress={() => { setBaseKey('soft'); void Haptics.selectionAsync(); }} />
+          </ScrollView>
+          {!beer ? <>
+            <SectionHeading title="Add a mixer" detail={mixer?.name ?? 'Spirit only'} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
+              {base ? <IngredientTile compact label="No mixer" itemKey={ice ? 'ice' : 'neat'} tint={tintFor(base.item_key)} selected={!mixer} onPress={() => { setMixerKey('neat'); void Haptics.selectionAsync(); }} /> : null}
+              {mixers.map((item) => <IngredientTile compact key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={mixer?.item_key === item.item_key} onPress={() => { setMixerKey(item.item_key); void Haptics.selectionAsync(); }} />)}
+            </ScrollView>
+          </> : null}
+        </> : <>
+          <View style={styles.searchRow}><WiggleIcon name="search-outline" size={18} color={colors.muted} /><TextInput accessibilityLabel="Search drinks" placeholder={mode === 'recent' ? 'Search recent & saved drinks' : 'Search cocktails or ingredients'} placeholderTextColor={colors.muted} style={styles.search} value={search} onChangeText={setSearch} autoCorrect={false} /></View>
+          <SectionHeading title={mode === 'recent' ? 'Your recently ordered' : 'The cocktail menu'} detail={`${listed.length} ${listed.length === 1 ? 'drink' : 'drinks'}`} />
+          {mode === 'cocktails' ? <View style={styles.cocktailGrid}>{listed.map((item) => <CocktailTile key={recipeKey(item)} name={item.name} alcohol={item.alcohol} mixer={item.mixer} tint={recipeTint(item)} selected={isSelected(item)} onPress={() => { setSelected(item); void Haptics.selectionAsync(); }} />)}</View>
+            : listed.map((item) => <Pressable accessibilityRole="radio" accessibilityLabel={item.name} accessibilityState={{ selected: isSelected(item), checked: isSelected(item) }} key={recipeKey(item)} onPress={() => { setSelected(item); void Haptics.selectionAsync(); }} style={styles.recipe}>
+              <View style={styles.recentArt}><CocktailArtwork name={item.name} tint={recipeTint(item)} height={64} /></View><View style={styles.recipeCopy}><Text style={styles.recipeName}>{item.name}</Text><Text numberOfLines={2} style={styles.meta}>{[item.alcohol, item.mixer].filter(Boolean).join(' · ')}</Text></View><View style={[styles.radio, isSelected(item) && styles.radioOn]} />
+            </Pressable>)}
+          {!listed.length ? <View style={styles.empty}><Text style={styles.recipeName}>{query ? 'No matching drinks' : mode === 'recent' ? 'Find your new usual.' : 'No cocktails available yet'}</Text><Text style={styles.meta}>{mode === 'recent' ? 'Your recent orders and saved drinks will be here.' : 'Choose Your mix to see what’s behind the bar.'}</Text></View> : null}
         </>}
-      </SafeAreaView>
-    </View>
-  );
+      </ScrollView>}
+      <View style={styles.footer}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Customise drink" accessibilityState={{ expanded: detailsOpen, disabled: !order || sending }} disabled={!order || sending} onPress={() => setDetailsOpen(true)} style={styles.orderOptions}><Text style={styles.optionsLabel}>Order options</Text><View style={styles.optionsSummary}><Text numberOfLines={1} style={styles.optionsValue}>{[fulfilment === 'pickup' ? 'Pickup' : 'Delivery', !orderBeer && ice ? 'Ice' : null, notes.trim() ? 'Note added' : null].filter(Boolean).join(' · ')}</Text><WiggleIcon name="chevron-down" size={14} color={colors.muted} /></View></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Send order" accessibilityState={{ disabled: sending || loading || !available, busy: sending }} disabled={sending || loading || !available} onPress={() => { void send(); }} style={({ pressed }) => [styles.send, (sending || loading || !available) && styles.disabled, pressed && styles.pressed]}>
+          <View style={styles.sendCopy}><Text numberOfLines={1} style={styles.sendText}>{sending ? 'Sending your order…' : order?.name ?? 'Choose a drink'}</Text><Text style={styles.sendMeta}>{sending ? 'One moment' : 'Request drink'}</Text></View>
+          {sending ? <ActivityIndicator color={colors.inverse} /> : <View style={styles.sendArrow}><WiggleIcon name="arrow-forward" size={20} color={colors.ink} /></View>}
+        </Pressable>
+        <Text style={styles.footerHint}>{fulfilment === 'pickup' ? 'We’ll notify you when it’s ready to collect.' : 'We’ll notify you when your drink is delivered.'}</Text>
+      </View>
+      <DrinkOptionsSheet visible={detailsOpen} onClose={() => setDetailsOpen(false)} beer={orderBeer} alcoholic={Boolean(order?.alcohol)} ice={ice} onIce={setIce} strength={order?.strength ?? 'standard'} onStrength={(next) => { if (mode === 'build') setStrength(next); else setSelected((current) => current ? { ...current, strength: next } : current); }} fulfilment={fulfilment} onFulfilment={setFulfilment} notes={notes} onNotes={setNotes} />
+    </KeyboardAvoidingView>
+  </SafeAreaView>;
 }
 
-/** Beverage leads, because building your own is the thing people come back for. */
-function ModeSwitch({ cocktails, mode, onChange }: { cocktails: number; mode: Mode; onChange: (mode: Mode) => void }) {
-  const [width, setWidth] = useState(0);
-  const slide = useRef(new Animated.Value(0)).current;
-  const half = width ? (width - 8) / 2 : 0;
-  useEffect(() => {
-    Animated.spring(slide, { toValue: mode === 'beverage' ? 0 : half, damping: 19, stiffness: 200, mass: .7, useNativeDriver: true }).start();
-  }, [half, mode, slide]);
-  return <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.modes}>
-    {half ? <Animated.View style={[styles.modeHighlight, { width: half, transform: [{ translateX: slide }] }]} /> : null}
-    <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === 'beverage' }} onPress={() => onChange('beverage')} style={styles.mode}>
-      <Text style={[styles.modeText, mode === 'beverage' && styles.modeTextOn]}>Build your own</Text>
-    </Pressable>
-    <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === 'cocktails' }} onPress={() => onChange('cocktails')} style={styles.mode}>
-      <Text style={[styles.modeText, mode === 'cocktails' && styles.modeTextOn]}>Cocktails{cocktails ? ` · ${cocktails}` : ''}</Text>
-    </Pressable>
-  </View>;
+function SectionHeading({ title, detail }: { title: string; detail?: string }) {
+  return <View style={styles.sectionHeading}><Text accessibilityRole="header" style={styles.sectionTitle}>{title}</Text>{detail ? <Text style={styles.sectionDetail}>{detail}</Text> : null}</View>;
 }
-
-/**
- * Every animated node is built once, up front. Creating interpolations during render attaches new
- * native nodes to values that are mid-flight, which is what made the success sheet blow up.
- */
-function createSuccessAnimation() {
-  const backdrop = new Animated.Value(0);
-  const opacity = new Animated.Value(0);
-  const scale = new Animated.Value(.9);
-  const lift = new Animated.Value(46);
-  const check = new Animated.Value(.3);
-  const spin = new Animated.Value(0);
-  const rings = [new Animated.Value(0), new Animated.Value(0)];
-  const lines = [0, 1, 2, 3].map(() => new Animated.Value(0));
-  const bar = new Animated.Value(0);
-  return {
-    backdrop, opacity, scale, lift, check, spin, rings, lines, bar,
-    backdropStyle: { opacity: backdrop },
-    cardStyle: { opacity, transform: [{ translateY: lift }, { scale }] },
-    checkStyle: { transform: [{ scale: check }, { rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ['-30deg', '0deg'] }) }] },
-    // A hairline ripple off the tick: visible at the rim, gone before it reaches the card edge.
-    ringStyles: rings.map((ring) => ({
-      opacity: ring.interpolate({ inputRange: [0, .08, 1], outputRange: [0, .22, 0] }),
-      transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 2.5] }) }],
-    })),
-    lineStyles: lines.map((line) => ({
-      opacity: line,
-      transform: [{ translateY: line.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
-    })),
-    barStyle: { transform: [{ scaleX: bar }] },
-  };
-}
-
-function ringPulse(value: Animated.Value, lead: number) {
-  return Animated.loop(Animated.sequence([
-    Animated.delay(lead),
-    Animated.timing(value, { toValue: 1, duration: 2100, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-    Animated.delay(1050 - lead),
-  ]));
-}
-
 const styles = StyleSheet.create({
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
-  root: { flex: 1, backgroundColor: colors.canvas },
-  screen: { flex: 1, backgroundColor: colors.canvas },
-  header: { height: 56, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  wordmark: { flex: 1, textAlign: 'center', color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.8 },
-
-  modes: { height: 42, marginHorizontal: 20, marginTop: 2, padding: 3, borderRadius: 15, backgroundColor: colors.surface, flexDirection: 'row' },
-  modeHighlight: { position: 'absolute', left: 3, top: 3, bottom: 3, borderRadius: 12, backgroundColor: colors.ink },
-  mode: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  modeText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10.5 },
-  modeTextOn: { color: colors.inverse },
-
-  sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingTop: 26, paddingBottom: 30 },
-  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 33, letterSpacing: -1.2 },
-  sheetCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, marginTop: 7 },
-  sheetList: { marginTop: 20, gap: 7 },
-  sheetRow: { minHeight: 62, borderRadius: 19, backgroundColor: colors.surface, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center' },
-  sheetCopy: { flex: 1, marginHorizontal: 13 },
-  sheetName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, letterSpacing: -.3 },
-  sheetSpec: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 3 },
-
-  stage: { flex: 1, minHeight: 188, alignItems: 'center', justifyContent: 'center', paddingTop: 8 },
-  stageCopy: { alignItems: 'center', marginTop: 13, paddingHorizontal: 24 },
-  stageName: { color: colors.ink, fontFamily: fonts.regular, fontSize: 25, lineHeight: 30, letterSpacing: -1.1, textAlign: 'center' },
-  stageSpec: { color: colors.muted, fontFamily: fonts.medium, fontSize: 9, letterSpacing: .25, marginTop: 5, textTransform: 'capitalize' },
-
-  rail: { flexDirection: 'row', gap: 8, paddingHorizontal: 20, marginTop: 3, marginBottom: 2 },
-  railStep: { flex: 1, gap: 5 },
-  railText: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.2 },
-  railTextOn: { color: colors.ink },
-  railBar: { height: 3, borderRadius: 2, backgroundColor: colors.line },
-  railBarOn: { backgroundColor: colors.ink },
-  hint: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10.5, paddingHorizontal: 20, marginTop: 12 },
-
-  cocktailList: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16, gap: 6 },
-  cocktail: { minHeight: 62, borderRadius: 19, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' },
-  cocktailOn: { backgroundColor: colors.surface, borderColor: colors.ink },
-  cocktailSwatch: { width: 34, height: 34, borderRadius: 17 },
-  cocktailCopy: { flex: 1, marginHorizontal: 13 },
-  cocktailName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.3 },
-  cocktailNameOn: { color: colors.ink },
-  cocktailNote: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 3 },
-  cocktailNoteOn: { color: colors.muted },
-
-  emptyScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
-  emptyCard: { borderRadius: 22, backgroundColor: colors.surface, padding: 24, alignItems: 'center' },
-  emptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, marginTop: 13 },
-  emptyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 7 },
-
-  footer: { paddingHorizontal: 20, paddingTop: 9, paddingBottom: 7, backgroundColor: colors.canvas },
-  noteInput: { height: 48, borderRadius: 15, backgroundColor: colors.surface, paddingHorizontal: 15, marginBottom: 9, color: colors.ink, fontFamily: fonts.medium, fontSize: 12.5 },
-  footerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  chipButton: { width: 48, height: 54, borderRadius: 18, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  chipButtonOn: { backgroundColor: colors.ink, borderColor: colors.ink },
-  sendWrap: { flex: 1 },
-  send: { height: 54, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 17 },
-  sendText: { flex: 1, marginRight: 10, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
-  dimmed: { opacity: .4 },
-
-  successLayer: { ...StyleSheet.absoluteFill, zIndex: 10, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.scrim },
-  successCard: { width: '100%', borderRadius: 32, backgroundColor: colors.canvas, paddingHorizontal: 28, paddingTop: 38, paddingBottom: 24, alignItems: 'center', overflow: 'hidden' },
-  successIconStage: { width: 66, height: 66, alignItems: 'center', justifyContent: 'center' },
-  successRing: { position: 'absolute', width: 66, height: 66, borderRadius: 33, borderWidth: 1, borderColor: colors.ink },
-  successIcon: { width: 66, height: 66, borderRadius: 33, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  successKicker: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.6, textAlign: 'center', marginTop: 30 },
-  successDrink: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, lineHeight: 34, letterSpacing: -1.3, textAlign: 'center', marginTop: 11 },
-  successBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 10 },
-  successFoot: { alignSelf: 'stretch' },
-  successDone: { height: 58, borderRadius: 19, backgroundColor: colors.ink, paddingHorizontal: 20, marginTop: 30, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  successDoneText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
-  successBarTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 16, overflow: 'hidden' },
-  successBarFill: { width: '100%', height: 2, borderRadius: 1, backgroundColor: colors.ink, transformOrigin: 'left' },
+  screen: { flex: 1, backgroundColor: colors.canvas }, header: { height: 54, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 }, iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }, event: { flex: 1, textAlign: 'center', fontFamily: fonts.medium, fontSize: 11, color: colors.muted, paddingHorizontal: 10 },
+  intro: { paddingHorizontal: 24, paddingTop: 7, paddingBottom: 18 }, title: { color: colors.ink, fontFamily: fonts.medium, fontSize: 30, lineHeight: 39, letterSpacing: -1.3 }, subtitle: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, marginTop: 4 },
+  tabs: { marginHorizontal: 24, flexDirection: 'row', borderBottomColor: colors.line, borderBottomWidth: 1, gap: 28 }, tab: { minHeight: 43, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent', marginBottom: -1, paddingHorizontal: 1 }, tabOn: { borderBottomColor: colors.ink }, tabText: { fontFamily: fonts.medium, color: colors.muted, fontSize: 12 }, tabTextOn: { color: colors.ink, fontFamily: fonts.bold },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' }, content: { paddingHorizontal: 24, paddingTop: 18, paddingBottom: 20 },
+  preview: { minHeight: 145, flexDirection: 'row', alignItems: 'center', backgroundColor: '#F2F1E9', borderRadius: 22, paddingHorizontal: 20, overflow: 'hidden', gap: 2 }, previewCopy: { flex: 1, paddingVertical: 16 }, previewLabel: { fontFamily: fonts.semibold, color: '#727567', fontSize: 8, letterSpacing: 1.5, marginBottom: 8 }, drinkName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 23, letterSpacing: -.9, lineHeight: 28 }, meta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 16, marginTop: 5 },
+  sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 23, marginBottom: 12 }, sectionTitle: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 13, letterSpacing: -.2 }, sectionDetail: { fontFamily: fonts.regular, color: colors.muted, fontSize: 9 }, shelfViewport: { marginHorizontal: -24 }, shelf: { paddingHorizontal: 24, gap: 9, paddingBottom: 2 },
+  searchRow: { flexDirection: 'row', gap: 9, alignItems: 'center', height: 46, borderRadius: 13, backgroundColor: colors.surface, paddingHorizontal: 13 }, search: { flex: 1, height: 46, fontFamily: fonts.regular, fontSize: 11, color: colors.ink, paddingVertical: 0 }, cocktailGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, justifyContent: 'space-between' },
+  recipe: { minHeight: 87, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line, gap: 12 }, recentArt: { width: 65, height: 70, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F6F5F0' }, recipeCopy: { flex: 1, paddingVertical: 12 }, recipeName: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 13, letterSpacing: -.2 }, radio: { width: 19, height: 19, borderRadius: 10, borderWidth: 1, borderColor: '#BABCB3' }, radioOn: { borderWidth: 6, borderColor: colors.ink }, empty: { paddingVertical: 45, gap: 6 },
+  orderOptions: { minHeight: 42, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 }, optionsLabel: { fontFamily: fonts.medium, fontSize: 11, color: colors.ink }, optionsSummary: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }, optionsValue: { fontFamily: fonts.regular, color: colors.muted, fontSize: 10, flexShrink: 1 },
+  footer: { paddingHorizontal: 24, paddingTop: 0, paddingBottom: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.canvas }, send: { minHeight: 65, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 18, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'space-between', flexDirection: 'row', gap: 12 }, sendCopy: { flex: 1 }, sendText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.inverse }, sendMeta: { fontFamily: fonts.regular, color: '#B5B9AA', fontSize: 10, marginTop: 4 }, sendArrow: { height: 34, width: 34, borderRadius: 17, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' }, footerHint: { fontFamily: fonts.regular, color: colors.muted, fontSize: 9, textAlign: 'center', marginTop: 9, marginBottom: 2 }, disabled: { opacity: .4 }, pressed: { opacity: .75 },
 });

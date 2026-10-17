@@ -90,7 +90,7 @@ export const ALCOHOL_CATALOG: StockEntry[] = [
 ];
 
 /** The short first shelf; everything else remains available under More pours. */
-export const TOP_POUR_KEYS = ['brandy', 'dark-rum', 'bourbon', 'whiskey', 'scotch', 'gin', 'aperol', 'beer', 'red-wine', 'white-wine'] as const;
+export const TOP_POUR_KEYS = ['bourbon', 'scotch', 'whiskey', 'brandy', 'dark-rum', 'gin', 'aperol', 'beer', 'red-wine', 'white-wine'] as const;
 
 export const MIXER_CATALOG: StockEntry[] = [
   { key: 'coke', name: 'Coke', group: 'Soft drinks', tint: '#3A1F14', fizzy: true },
@@ -486,6 +486,7 @@ export function nameBuiltDrink(pour: string | null, mixer: string | null, mixerK
 export function isReorderable(drink: { drink_name: string; alcohol: string | null; mixer: string | null }, menu: BarMenu) {
   const held = (value: string | null, pool: BarItem[]) =>
     !value || pool.some((item) => item.name.toLowerCase() === value.toLowerCase());
-  if (menu.cocktails.some((cocktail) => cocktail.name.toLowerCase() === drink.drink_name.toLowerCase())) return true;
+  const same = (left: string | null, right: string | null) => (left?.trim().toLowerCase() ?? '') === (right?.trim().toLowerCase() ?? '');
+  if (menu.cocktails.some((cocktail) => same(cocktail.name, drink.drink_name) && same(cocktail.alcohol, drink.alcohol) && same(cocktail.mixer, drink.mixer))) return true;
   return held(drink.alcohol, menu.pours) && held(drink.mixer, [...menu.mixers, ...menu.waters]);
 }

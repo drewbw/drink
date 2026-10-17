@@ -1,8 +1,9 @@
+import { AppAlert as Alert } from '../lib/dialogs';
+import { goBackSafely } from '../navigation/actions';
 import { useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import {
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -55,7 +56,7 @@ export function JoinEventScreen({ navigation }: Props) {
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0} style={styles.flex}>
         <View style={styles.header}>
-          <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
+          <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
           <Text style={styles.wordmark}>JOIN EVENT</Text>
           <View style={styles.headerButton} />
         </View>

@@ -125,7 +125,7 @@ export async function signInWithPasswordResilient(email: string, password: strin
   }
 
   const recoveredSession = await waitForPersistedSession(2500);
-  if (recoveredSession) return sessionResult(recoveredSession);
+  if (recoveredSession && !recoveredSession.user.is_anonymous && (!recoveredSession.user.email || recoveredSession.user.email.toLowerCase() === email.toLowerCase())) return sessionResult(recoveredSession);
 
   try {
     const tokens = await exchangePasswordWithXhrRetry(email, password);
@@ -142,7 +142,7 @@ export async function signInWithPasswordResilient(email: string, password: strin
     throw new Error('Account service returned no session.');
   } catch (error) {
     const finalSession = await waitForPersistedSession(4000);
-    if (finalSession) return sessionResult(finalSession);
+    if (finalSession && !finalSession.user.is_anonymous && (!finalSession.user.email || finalSession.user.email.toLowerCase() === email.toLowerCase())) return sessionResult(finalSession);
     const normalizedError = error instanceof Error ? error : new Error(String(error));
     if (!isNetworkFailure(normalizedError)) return emptySessionResult(normalizedError);
     throw normalizedError;

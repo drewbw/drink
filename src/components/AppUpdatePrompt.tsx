@@ -1,0 +1,96 @@
+import { AppAlert as Alert } from '../lib/dialogs';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Linking, Platform } from 'react-native';
+import * as Application from 'expo-application';
+import * as Updates from 'expo-updates';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { availableStoreUpdate, type ReleasePolicy } from '../lib/appUpdates';
+import { supabase } from '../lib/supabase';
+import { withTimeout } from '../lib/network';
+import { publishAvailableUpdate } from '../lib/updateAvailability';
+
+type Available = { key: string; kind: 'ota' | 'store'; critical: boolean; message: string; version?: string; url?: string };
+export function AppUpdatePrompt({ enabled, onVisibleChange }: { enabled: boolean; onVisibleChange?: (visible: boolean) => void }) {
+  const [available, setAvailable] = useState<Available | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [installError, setInstallError] = useState(false);
+  const [promptAttempt, setPromptAttempt] = useState(0);
+  const presented = useRef<string | null>(null);
+  const visibleCallback = useRef(onVisibleChange);
+  visibleCallback.current = onVisibleChange;
+  const mounted = useRef(true);
+  const checking = useRef(false);
+  const lastChecked = useRef(0);
+  const retryAfter = useRef(0);
+  const allow = useRef(enabled);
+  allow.current = enabled;
+  const check = useCallback(async () => {
+    if (__DEV__ || !allow.current || checking.current || Date.now() < retryAfter.current || Date.now() - lastChecked.current < 60 * 60 * 1000) return;
+    checking.current = true;
+    retryAfter.current = Date.now() + 60_000;
+    try {
+      let next: Available | null = null;
+      let checked = false;
+      if (supabase) {
+        const { data, error } = await withTimeout(supabase.from('app_release_policy').select('latest_build,minimum_build,version,store_url,message').eq('platform', Platform.OS).maybeSingle(), 8_000);
+        if (!error) {
+          checked = true;
+          const store = availableStoreUpdate(data as ReleasePolicy | null, Application.nativeBuildVersion, Platform.OS);
+          if (store) next = { key: `store-${Platform.OS}-${store.latest_build}`, kind: 'store', critical: store.critical, message: store.message, version: store.version, url: store.store_url };
+        }
+      }
+      if (!next && Updates.isEnabled) {
+        const update = await withTimeout(Updates.checkForUpdateAsync(), 12_000);
+        checked = true;
+        if (update.isAvailable) next = { key: `ota-${update.manifest.id}`, kind: 'ota', critical: false, message: 'A new update is ready. Update now to get the latest improvements.' };
+        else if (update.isRollBackToEmbedded) next = { key: `rollback-${Updates.updateId}`, kind: 'ota', critical: false, message: 'A stable version of drink2 is ready to install.' };
+      }
+      if (!checked) return;
+      lastChecked.current = Date.now();
+      publishAvailableUpdate(next);
+      if (!next) { if (mounted.current) setAvailable(null); return; }
+      const dismissed = Number(await AsyncStorage.getItem(`drink2:update-dismissed:${next.key}`).catch(() => '0'));
+      if (mounted.current && (next.critical || Date.now() - dismissed > 24 * 60 * 60 * 1000)) setAvailable(next);
+    } catch { /* Opening the app must still work when the update service is offline. */ }
+    finally { checking.current = false; }
+  }, []);
+  useEffect(() => {
+    mounted.current = true;
+    const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') { void check(); setPromptAttempt((value) => value + 1); } });
+    return () => { mounted.current = false; foreground.remove(); visibleCallback.current?.(false); };
+  }, [check]);
+  useEffect(() => { if (enabled) void check(); }, [check, enabled]);
+  const dismiss = () => {
+    if (!available || available.critical || busy) return;
+    void AsyncStorage.setItem(`drink2:update-dismissed:${available.key}`, String(Date.now())).catch(() => undefined);
+    setAvailable(null);
+    presented.current = null;
+    visibleCallback.current?.(false);
+  };
+  const install = async () => {
+    if (!available || busy) return;
+    setBusy(true);
+    presented.current = null;
+    setInstallError(false);
+    try {
+      if (available.kind === 'store' && available.url) { await Linking.openURL(available.url); if (!available.critical) { setAvailable(null); visibleCallback.current?.(false); } }
+      else {
+        const fetched = await Updates.fetchUpdateAsync();
+        if (!fetched.isNew && !fetched.isRollBackToEmbedded) throw new Error('No update was downloaded.');
+        await Updates.reloadAsync();
+      }
+    } catch { if (mounted.current) setInstallError(true); }
+    finally { if (mounted.current) setBusy(false); }
+  };
+  useEffect(() => {
+    if (!enabled || !available || busy || AppState.currentState !== 'active' || presented.current === available.key) return;
+    presented.current = available.key;
+    visibleCallback.current?.(true);
+    let acted = false;
+    Alert.alert(installError ? 'Could not update' : available.critical ? 'Update required' : 'Update drink2', installError ? 'Check your connection and try again.' : available.message, [
+      ...(!available.critical ? [{ text: 'Later', style: 'cancel' as const, onPress: () => { acted = true; dismiss(); } }] : []),
+      { text: installError ? 'Try again' : 'Update now', onPress: () => { acted = true; void install(); } },
+    ], { cancelable: !available.critical, onDismiss: () => { if (!acted) dismiss(); } });
+  }, [available, busy, enabled, installError, promptAttempt]);
+  return null;
+}

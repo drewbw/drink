@@ -1,6 +1,8 @@
 import { getSessionUser, supabase } from './supabase';
 import { File, Paths } from 'expo-file-system';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
+import { Platform } from 'react-native';
+import { withTimeout } from './network';
 
 export type EventPhoto = {
   id: string;
@@ -53,8 +55,7 @@ export async function getEventPhotos(eventId: string, previewLimit?: number) {
   }
   return (previewLimit ? photos : photos.reverse()).map((photo) => {
     const url = urls.get(photo.storage_path);
-    if (!url) throw new Error('Some gallery photos could not be loaded. Please retry.');
-    return { ...photo, signed_url: url } as EventPhoto;
+    return { ...photo, signed_url: url ?? '' } as EventPhoto;
   });
 }
 
@@ -63,12 +64,14 @@ export async function uploadEventPhoto(eventId: string, uri: string, takenAt = n
   const { data: userData, error: userError } = await getSessionUser();
   if (userError || !userData.user) throw userError ?? new Error('Authentication required.');
 
-  const body = await (await fetch(uri)).arrayBuffer();
+  // Read native camera file:// URIs through the native filesystem, not a network fetch polyfill.
+  const body = await new File(uri).arrayBuffer();
+  if (!body.byteLength) throw new Error('The captured photo is empty. Please take it again.');
   const path = `${eventId}/${userData.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.jpg`;
-  const { error: uploadError } = await client.storage.from('event-photos').upload(path, body, {
+  const { error: uploadError } = await withTimeout(client.storage.from('event-photos').upload(path, body, {
     contentType: 'image/jpeg',
     upsert: false,
-  });
+  }), 45_000);
   if (uploadError) throw uploadError;
 
   const { data: row, error: rowError } = await client.from('event_photos').insert({
@@ -96,22 +99,22 @@ export async function uploadEventPhoto(eventId: string, uri: string, takenAt = n
 /** Downloads original JPEG bytes so their camera EXIF survives, with a taken-at filename fallback. */
 export async function exportEventGallery(photos: EventPhoto[], eventTitle: string, onProgress?: (done: number, total: number) => void) {
   if (!photos.length) return 0;
-  const permission = await MediaLibrary.requestPermissionsAsync(true);
-  if (!permission.granted && permission.accessPrivileges !== 'limited') throw new Error('Photo library access is required.');
-
-  const albumTitle = `drink2 — ${eventTitle.trim().slice(0, 42) || 'Event'}`;
-  let album = await MediaLibrary.getAlbumAsync(albumTitle);
+  if (photos.some((photo) => !photo.signed_url)) throw new Error('Some selected photos are unavailable. Refresh the gallery and retry, or save the other photos separately.');
+  if (Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) < 33)) {
+    const permission = await MediaLibrary.requestPermissionsAsync(true, []);
+    if (!permission.granted) throw new Error('Allow drink2 to save photos in Settings.');
+  }
+  const prefix = eventTitle.trim().replace(/[^a-z0-9]+/gi, '-').slice(0, 42) || 'Event';
   const ordered = [...photos].sort((a, b) => new Date(a.taken_at).getTime() - new Date(b.taken_at).getTime());
 
   for (let index = 0; index < ordered.length; index += 1) {
     const photo = ordered[index];
     const stamp = filenameTimestamp(photo.taken_at);
-    const file = new File(Paths.cache, `drink2-${stamp}-${String(index + 1).padStart(3, '0')}.jpg`);
+    const file = new File(Paths.cache, `drink2-${prefix}-${stamp}-${photo.id}.jpg`);
     try {
       await File.downloadFileAsync(photo.signed_url, file, { idempotent: true });
-      const asset = await MediaLibrary.createAssetAsync(file.uri);
-      if (album) await MediaLibrary.addAssetsToAlbumAsync([asset], album, false);
-      else album = await MediaLibrary.createAlbumAsync(albumTitle, asset, false);
+      // Android scoped storage can save app-created media without broad read access.
+      await MediaLibrary.saveToLibraryAsync(file.uri);
       onProgress?.(index + 1, ordered.length);
     } finally {
       if (file.exists) file.delete();
@@ -120,8 +123,42 @@ export async function exportEventGallery(photos: EventPhoto[], eventTitle: strin
   return ordered.length;
 }
 
+const refreshingUrls = new Map<string, Promise<string>>();
+export function refreshEventPhotoUrl(photo: Pick<EventPhoto, 'storage_path'>) {
+  const existing = refreshingUrls.get(photo.storage_path);
+  if (existing) return existing;
+  const job = withTimeout(requireClient().storage.from('event-photos').createSignedUrl(photo.storage_path, 60 * 60 * 24)).then(({ data, error }) => {
+    if (error || !data?.signedUrl) throw error ?? new Error('Photo unavailable.');
+    return data.signedUrl;
+  }).finally(() => { if (refreshingUrls.get(photo.storage_path) === job) refreshingUrls.delete(photo.storage_path); });
+  refreshingUrls.set(photo.storage_path, job);
+  return job;
+}
+
 function filenameTimestamp(value: string) {
   const date = new Date(value);
   const part = (number: number) => String(number).padStart(2, '0');
   return `${date.getFullYear()}${part(date.getMonth() + 1)}${part(date.getDate())}-${part(date.getHours())}${part(date.getMinutes())}${part(date.getSeconds())}`;
+}
+
+/** Storage and row policies both enforce uploader/bar-team ownership. Removal is retry-safe. */
+export async function deleteEventPhotos(eventId: string, photos: EventPhoto[]) {
+  const client = requireClient();
+  if (photos.some((photo) => photo.event_id !== eventId)) throw new Error('Select photos from this event only.');
+  let removed = 0;
+  for (const photo of [...new Map(photos.map((item) => [item.id, item])).values()]) {
+    const { error } = await client.storage.from('event-photos').remove([photo.storage_path]);
+    if (error) throw new Error(`${removed} photos deleted. ${error.message}`);
+    const erase = () => client.from('event_photos').delete().eq('event_id', eventId).eq('id', photo.id).select('id');
+    let result = await erase();
+    if (result.error) result = await erase();
+    if (result.error) throw new Error(`${removed} photos deleted. Retry to finish removing this photo: ${result.error.message}`);
+    if (!result.data?.length) {
+      const remaining = await client.from('event_photos').select('id').eq('event_id', eventId).eq('id', photo.id).maybeSingle();
+      if (remaining.error) throw remaining.error;
+      if (remaining.data) throw new Error('You do not have permission to delete this photo.');
+    }
+    removed++;
+  }
+  return removed;
 }

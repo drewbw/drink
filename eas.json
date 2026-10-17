@@ -16,6 +16,7 @@
       }
     },
     "preview": {
+      "channel": "preview",
       "node": "22.14.0",
       "distribution": "internal",
       "environment": "preview",
@@ -26,6 +27,7 @@
       }
     },
     "production": {
+      "channel": "production",
       "node": "22.14.0",
       "autoIncrement": true,
       "environment": "production",

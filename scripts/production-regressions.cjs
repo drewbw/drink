@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const nodePath = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const React = require('react');
@@ -9,8 +10,23 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 function sourceModule(path, dependencies = {}, globals = {}) {
   const output = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
-  vm.runInNewContext(output, {
-    exports, require: (id) => id in dependencies ? dependencies[id] : require(id),
+  const expose = (globals.__testExports ?? []).map((name) => { assert.match(name, /^[A-Za-z]+$/); return `\nexports.${name} = ${name};`; }).join('');
+  vm.runInNewContext(output + expose, {
+    exports, require: (id) => {
+      // Native surfaces are tested separately; utility-only screen imports do not load SDKs.
+      if (!(id in dependencies) && id.endsWith('/AutoStockControl')) return { AutoStockControl: 'AutoStockControl' };
+      if (!(id in dependencies) && id.endsWith('/LimitedDrinkComposer')) return { LimitedDrinkComposer: 'LimitedDrinkComposer' };
+      if (!(id in dependencies) && id.endsWith('/ProfileAvatar')) return { ProfileAvatar: 'ProfileAvatar' };
+      if (!(id in dependencies) && id.endsWith('/HomeUpdateBanner')) return { HomeUpdateBanner: 'HomeUpdateBanner' };
+      if (id.endsWith('/dialogs') && !(id in dependencies) && dependencies['react-native']?.Alert) return { AppAlert: dependencies['react-native'].Alert };
+      if (id in dependencies) return dependencies[id];
+      if (id.startsWith('.')) {
+        const base = nodePath.resolve(nodePath.dirname(path), id);
+        const file = [base + '.ts', base + '.tsx'].find((candidate) => fs.existsSync(candidate));
+        if (file) return sourceModule(file, dependencies, { ...globals, __testExports: [] });
+      }
+      return require(id);
+    },
     console, setTimeout, clearTimeout, setInterval, clearInterval, URL, Request, Response, AbortController, fetch, ...globals,
   }, { filename: path });
   return exports;
@@ -59,10 +75,165 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   });
 
   const bar = sourceModule('src/lib/bar.ts', { './supabase': {} });
+  await test('back navigation handles stack roots and stale sign-in routes without signing out', async () => {
+    const { goBackSafely, goHomeSafely } = sourceModule('src/navigation/actions.ts');
+    let backs = 0; const resets = [];
+    const state = { index: 0, routeNames: ['Home','Profile','SignIn'], routes: [{ name: 'EventDetails' }] };
+    const navigation = { getState: () => state, canGoBack: () => state.index > 0, goBack: () => backs++, reset: (next) => resets.push(next) };
+    goBackSafely(navigation); assert.equal(backs, 0); assert.equal(resets.at(-1).routes[0].name, 'Home');
+    state.routes = [{ name: 'SignIn' }, { name: 'EventDetails' }]; state.index = 1;
+    goBackSafely(navigation); assert.equal(backs, 0); assert.equal(resets.at(-1).routes[0].name, 'Home');
+    state.routes = [{ name: 'Home' }, { name: 'Profile' }];
+    goBackSafely(navigation); assert.equal(backs, 1);
+    state.routeNames = ['Welcome','SignIn','SignUp']; state.routes = [{ name: 'SignIn' }]; state.index = 0;
+    goBackSafely(navigation); assert.equal(resets.at(-1).routes[0].name, 'Welcome');
+    goHomeSafely(navigation); assert.equal(resets.at(-1).routes.length, 1);
+  });
+  await test('OTA metadata cannot disable an installed Firebase setup and native errors stay visible', async () => {
+    let nativeFailure = false; let registered = 0;
+    const notifications = sourceModule('src/lib/notifications.ts', {
+      'react-native': { AppState: { currentState: 'active' }, Platform: { OS: 'android' } },
+      '@react-native-async-storage/async-storage': { setItem: async () => {} },
+      'expo-constants': { appOwnership: 'standalone', expoConfig: { extra: { firebaseConfigured: false, eas: { projectId: 'test-project' } } } },
+      'expo-device': { isDevice: true },
+      'expo-notifications': {
+        AndroidImportance: { HIGH: 4 }, setNotificationChannelAsync: async () => {},
+        getPermissionsAsync: async () => ({ granted: true }),
+        getExpoPushTokenAsync: async () => { if (nativeFailure) throw new Error('Default FirebaseApp is not initialized'); return { data: 'ExpoPushToken[test]' }; },
+      },
+      './supabase': { getSessionUser: async () => ({ data: { user: { id: 'test-user' } } }), supabase: { rpc: async (name) => { assert.equal(name, 'register_device_push_token'); registered++; return { error: null }; } } },
+      './preferences': { getPreferences: () => ({ push_enabled: true }), notificationEnabled: () => true },
+      './network': { withTimeout: async (promise) => promise }, './sounds': { playSound: () => {} },
+    });
+    assert.equal((await notifications.registerPushNotifications()).registered, true);
+    assert.equal(registered, 1);
+    nativeFailure = true;
+    const failure = await notifications.registerPushNotifications();
+    assert.equal(failure.registered, false);
+    assert.match(failure.reason, /FirebaseApp is not initialized/);
+    assert.equal(registered, 1);
+  });
+  await test('Expo Go never imports the native notification SDK, while installed builds retain push', async () => {
+    for (const [constants, expected] of [
+      [{ appOwnership: 'expo' }, 0], [{ appOwnership: null, executionEnvironment: 'storeClient' }, 0],
+      [{ appOwnership: 'standalone' }, 1], [{ appOwnership: null, executionEnvironment: 'bare' }, 1],
+    ]) {
+      let subscriptions = 0; let removals = 0; let sdkImports = 0; let sounds = 0;
+      const notifications = sourceModule('src/lib/notifications.ts', {
+        'react-native': { Platform: { OS: 'android' }, AppState: { currentState: 'active' } },
+        '@react-native-async-storage/async-storage': {}, 'expo-device': {}, 'expo-constants': constants,
+        get 'expo-notifications'() { sdkImports++; assert.equal(expected, 1, 'The SDK import itself must never execute in Expo Go'); return { addPushTokenListener: () => { subscriptions++; return { remove: () => removals++ }; } }; },
+        './supabase': {}, './preferences': { notificationEnabled: () => true, getPreferences: () => ({ notification_sound: true }) }, './network': {}, './sounds': { playSound: () => sounds++ },
+      });
+      assert.equal(sdkImports, expected);
+      const listener = notifications.subscribePushTokenChanges(() => {});
+      assert.equal(subscriptions, expected);
+      listener.remove(); assert.equal(removals, expected);
+      if (!expected) {
+        assert.equal(notifications.Notifications, null);
+        notifications.configureNotificationPresentation();
+        await notifications.configureNotificationChannels();
+        assert.equal((await notifications.registerPushNotifications()).registered, false);
+        await notifications.showLocalDrinkNotification('Order', 'Test', 'event', 'request');
+        await notifications.previewNotificationBell();
+        assert.equal(sounds, 2); assert.equal(sdkImports, 0);
+      }
+    }
+  });
+  await test('Android configuration rejects missing credentials and a different Firebase package', async () => {
+    const source = fs.readFileSync('app.config.js', 'utf8');
+    const configure = (exists, firebase, env = {}) => {
+      const module = { exports: {} };
+      const mockedFs = { existsSync: () => exists, readFileSync: () => JSON.stringify(firebase) };
+      vm.runInNewContext(source, { module, process: { env }, require: (id) => id === 'node:fs' ? mockedFs : id === './app.json' ? require('../app.json') : require(id) });
+      return module.exports();
+    };
+    assert.equal(configure(false, {}).extra.firebaseConfigured, false);
+    assert.throws(() => configure(false, {}, { GOOGLE_SERVICES_JSON: 'missing.json' }), /existing/);
+    assert.throws(() => configure(true, { client: [{ client_info: { android_client_info: { package_name: 'another.app' } } }] }), /com.drink2.mobile/);
+    const valid = configure(true, { client: [{ client_info: { android_client_info: { package_name: 'com.drink2.mobile' } } }] });
+    assert.equal(valid.extra.firebaseConfigured, true);
+    assert.equal(valid.android.googleServicesFile, './google-services.json');
+  });
+  await test('order view and pins survive a new module/session and stay scoped to the account', async () => {
+    const storage = new Map();
+    const asyncStorage = { getItem: async (key) => storage.get(key) ?? null, setItem: async (key, value) => { storage.set(key, value); } };
+    const moduleFor = (id) => sourceModule('src/lib/orderMemory.ts', { '@react-native-async-storage/async-storage': asyncStorage, './supabase': { getSessionUser: async () => ({ data: { user: { id } } }) } });
+    let memory; let tree;
+    const hook = moduleFor('guest-one');
+    function Probe() { memory = hook.useOrderMemory(); return React.createElement('Probe'); }
+    await act(async () => { tree = create(React.createElement(Probe)); });
+    assert.equal(memory.view, 'grid');
+    await act(async () => { await memory.setView('list'); await Promise.all([memory.togglePin('gin'), memory.togglePin('coke')]); });
+    await act(async () => tree.unmount());
+    const reloaded = moduleFor('guest-one');
+    function Reloaded() { memory = reloaded.useOrderMemory(); return React.createElement('Probe'); }
+    await act(async () => { tree = create(React.createElement(Reloaded)); });
+    assert.equal(memory.view, 'list'); assert.equal(memory.pins.join(','), 'coke,gin');
+    await act(async () => tree.unmount());
+    const other = moduleFor('another-account');
+    function Other() { memory = other.useOrderMemory(); return React.createElement('Probe'); }
+    await act(async () => { tree = create(React.createElement(Other)); });
+    assert.equal(memory.view, 'grid'); assert.equal(memory.pins.length, 0);
+    await act(async () => tree.unmount());
+  });
+  await test('a thousand simultaneous queue refreshes serialize into one read and one trailing read', async () => {
+    const { createCoalescedRefresh } = sourceModule('src/lib/refresh.ts');
+    let release; let reads = 0; let concurrent = 0; let peak = 0;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const refresh = createCoalescedRefresh(async () => { reads++; concurrent++; peak = Math.max(peak, concurrent); if (reads === 1) await gate; concurrent--; });
+    const calls = Array.from({ length: 1000 }, () => refresh.run());
+    assert.equal(reads, 1); release(); await Promise.all(calls);
+    assert.equal(reads, 2); assert.equal(peak, 1);
+  });
+  await test('a scheduled refresh still runs after a manual refresh cancels its timer', async () => {
+    const { createCoalescedRefresh } = sourceModule('src/lib/refresh.ts');
+    let reads = 0;
+    const refresh = createCoalescedRefresh(async () => { reads++; }, 1);
+    refresh.schedule(); await refresh.run(); refresh.schedule(); await pause(15);
+    assert.equal(reads, 2); refresh.cancelPending();
+  });
+  await test('one held delivery preserves its position while other tickets arrive and leave', async () => {
+    const { mergeHeldTickets } = sourceModule('src/lib/refresh.ts');
+    const held = { request_id: 'a', created_at: '1', phase: 'old' };
+    const result = mergeHeldTickets([{ request_id: 'c', created_at: '3' }], [held, { request_id: 'b', created_at: '2' }], new Set(['a']));
+    assert.equal(result.map((row) => row.request_id).join(','), 'a,c'); assert.equal(result[0], held);
+  });
+  await test('stock lists use the requested priorities and durable pins take precedence', async () => {
+    const prefs = sourceModule('src/lib/orderMemory.ts', { '@react-native-async-storage/async-storage': {}, './supabase': {} });
+    const bases = prefs.sortOrderOptions(['gin','dark-rum','brandy','whiskey','scotch','bourbon'], (key) => key, [], prefs.BASE_PRIORITY);
+    assert.equal(bases.join(','), 'bourbon,scotch,whiskey,brandy,dark-rum,gin');
+    const mixes = prefs.sortOrderOptions(['lemonade','ginger-ale','diet-coke','coke','tonic-water'], (key) => key, ['tonic-water'], prefs.MIXER_PRIORITY);
+    assert.equal(mixes.join(','), 'tonic-water,coke,diet-coke,ginger-ale,lemonade');
+    const waters = prefs.sortOrderOptions(['orange-juice','coke','lemonade','ginger-beer','still-water','sparkling-water','soda-water','tonic-water'], (key) => key, [], prefs.MIXER_PRIORITY);
+    assert.equal(waters.join(','), 'coke,lemonade,still-water,sparkling-water,soda-water,tonic-water,orange-juice,ginger-beer');
+  });
+  await test('optional and critical updates compare installed build numbers and reject unsafe URLs', async () => {
+    const { availableStoreUpdate } = sourceModule('src/lib/appUpdates.ts');
+    const policy = { latest_build: 40, minimum_build: 30, store_url: 'https://play.google.com/store/apps/details?id=com.drink2.mobile', version: '1.0.3' };
+    assert.equal(availableStoreUpdate(policy, '35', 'android').critical, false);
+    assert.equal(availableStoreUpdate(policy, '29', 'android').critical, true);
+    assert.equal(availableStoreUpdate(policy, '40', 'android'), null);
+    assert.equal(availableStoreUpdate({ ...policy, store_url: 'https://attacker.example' }, '29', 'android'), null);
+    assert.equal(availableStoreUpdate(policy, null, 'android'), null);
+  });
+  await test('queue cursor pagination cannot skip unseen tickets when early tickets are delivered', async () => {
+    let rows = Array.from({ length: 1200 }, (_, index) => ({ request_id: String(index).padStart(6, '0'), created_at: String(index).padStart(6, '0') }));
+    let page = 0;
+    const drinks = sourceModule('src/lib/drinks.ts', { './supabase': { supabase: { rpc: () => {
+      let cursor = '';
+      const q = { eq: () => q, order: () => q, gt: (_key, value) => { cursor = value; return q; }, limit: async (count) => {
+        if (++page === 2) rows = rows.slice(200);
+        return { data: rows.filter((row) => row.request_id > cursor).slice(0, count), error: null };
+      } }; return q;
+    } } } });
+    const result = await drinks.getEventDrinkRequests('event');
+    assert.equal(result.length, 1200); assert.equal(new Set(result.map((row) => row.request_id)).size, 1200);
+  });
   await test('scheduled events preserve the exact selected date and time', async () => {
     const createEvent = sourceModule('src/screens/CreateEventScreen.tsx', {
       react: React, 'react/jsx-runtime': require('react/jsx-runtime'),
-      '@expo/vector-icons': { Ionicons: {} }, 'expo-haptics': {}, 'react-native': { StyleSheet: { create: (value) => value }, Platform: { OS: 'android' } },
+      'react-native-qrcode-svg': 'QRCode', '../lib/supabase': {}, '../lib/errors': {}, '@expo/vector-icons': { Ionicons: {} }, 'expo-haptics': {}, 'react-native': { StyleSheet: { create: (value) => value }, Platform: { OS: 'android' } },
       'react-native-safe-area-context': {}, '../components/Motion': {},
       '../lib/events': { EVENT_TYPES: [], ROLE_LABELS: {} }, '../lib/friends': {}, '../lib/invites': {},
       '../lib/preferences': { getPreferences: () => ({ private_events: true }) },
@@ -131,17 +302,21 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       request_status: 'assigned',
       created_at: `2026-09-24T00:00:${String(index % 60).padStart(2, '0')}Z`,
     }));
-    const ranges = [];
+    const cursors = [];
     let statusFilter;
-    const query = { eq: (key, value) => { statusFilter = [key, value]; return query; }, order: () => query, range: async (start, end) => {
-      ranges.push([start, end]); return { data: rows.slice(start, end + 1), error: null };
-    } };
-    const drinks = sourceModule('src/lib/drinks.ts', { './supabase': { supabase: { rpc: () => query } } });
+    const drinks = sourceModule('src/lib/drinks.ts', { './supabase': { supabase: { rpc: () => {
+      let cursor = null;
+      const query = { eq: (key, value) => { statusFilter = [key, value]; return query; }, order: () => query,
+        gt: (_key, value) => { cursor = value; return query; }, limit: async (count) => {
+          cursors.push(cursor); return { data: rows.filter((row) => !cursor || row.request_id > cursor).slice(0, count), error: null };
+        } };
+      return query;
+    } } } });
     const result = await drinks.getEventDrinkRequests('event');
     assert.equal(result.length, 805);
     assert.equal(result[0].request_id, 'request-0000');
     assert.deepEqual(statusFilter, ['request_status', 'assigned']);
-    assert.deepEqual(ranges, [[0, 399], [400, 799], [800, 1199]]);
+    assert.deepEqual(cursors, [null, 'request-0399', 'request-0799']);
   });
   await test('a guest can see a recently completed ticket without loading order history', async () => {
     const calls = [];
@@ -157,6 +332,12 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.ok(calls.some((call) => call[1] === 'requester_id' && call[2] === 'guest'));
     assert.ok(calls.some((call) => call[1] === 'request_status' && call[2] === 'completed'));
     assert.ok(calls.some((call) => call[0] === 'limit' && call[1] === 1));
+    calls.length = 0;
+    await drinks.getRecentCompletedDrinkRequest('event', 'guest', 'specific-ready-ticket');
+    assert.ok(calls.some((call) => call[1] === 'request_id' && call[2] === 'specific-ready-ticket'));
+    assert.ok(calls.some((call) => call[1] === 'requester_id' && call[2] === 'guest'));
+    assert.ok(calls.some((call) => call[1] === 'request_status' && call[2] === 'completed'));
+    assert.equal(calls.some((call) => call[0] === 'gte'), false); // Older phone alerts still open their own ready ticket.
   });
   await test('top bartender counts include pours beyond the first API page', async () => {
     const rows = Array.from({ length: 1005 }, () => ({ served_by: 'bartender' }));
@@ -241,19 +422,19 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.ok(event.includes('onManual={() => setManualOpen(true)}'));
     assert.equal(event.includes("runnerMode ? navigation.navigate('DrinkRequest'"), false);
     assert.ok(manual.includes('runnerMode ? readyForNext : onClose'));
-    assert.ok(guest.includes('getCachedEventBar(route.params.eventId)'));
-    assert.ok(guest.includes("typeof route.params.fullMenu === 'boolean'"));
+    assert.ok(guest.includes('getCachedEventBar(eventId)'));
+    assert.ok(guest.includes("getGuestFullMenu(eventId)"));
   });
   await test('a live stock refresh cannot reset an in-progress quick order', async () => {
     const manual = fs.readFileSync('src/components/ManualOrderSheet.tsx', 'utf8');
     assert.ok(manual.includes('initialStockRef.current = initialStock'));
-    assert.ok(manual.includes('}, [load, readyForNext, sheetY, visible]);'));
+    assert.ok(manual.includes('}, [load, readyForNext, refresh, sheetY, visible]);'));
     assert.equal(manual.includes('}, [initialStock, load, readyForNext, sheetY, visible]);'), false);
   });
   await test('realtime stock cannot override a pending bottle count', async () => {
     const screen = fs.readFileSync('src/screens/EventDetailsScreen.tsx', 'utf8');
     const stock = fs.readFileSync('src/lib/bar.ts', 'utf8');
-    assert.ok(screen.includes("getEventBar(eventId).then((rows) => setBar(rows.map((row) => pendingStock.current.has(row.id)"));
+    assert.ok(screen.includes("setBar(rows.map((row) => pendingStock.current.has(row.id)"));
     assert.ok(stock.includes(".update({ quantity: Math.max(0, Math.min(999, quantity)) })"));
     assert.ok(stock.includes(".select('id')\n    .single()"));
   });
@@ -263,12 +444,24 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.equal(friends.includes('friend.rank'), false);
     assert.equal(friends.includes('request.created_at'), false);
   });
+  await test('profile search skips blank and bare-handle queries and returns only literal name or handle matches', async () => {
+    const calls=[];
+    const friends=sourceModule('src/lib/friends.ts',{'./supabase':{supabase:{rpc:async(_name,args)=>{
+      calls.push(args.search_term);
+      return {data:[{profile_id:'sam',display_name:'Sam',handle:'sammy'},{profile_id:'samantha',display_name:'Samantha',handle:'samantha'},{profile_id:'olivia',display_name:'Olivia',handle:'olivia'},{profile_id:'hidden',display_name:'Sam Guest',handle:'member_12345678'}],error:null};
+    }}}});
+    for(const term of ['', '   ', '@', ' @@ ']) assert.equal((await friends.searchPotentialFriends(term)).length,0);
+    assert.equal(calls.length,0);
+    assert.equal((await friends.searchPotentialFriends(' @SaM ')).map((person)=>person.profile_id).join(','),'sam,samantha');
+    assert.equal(calls[0],'SaM');
+    assert.equal((await friends.searchPotentialFriends('%')).length,0);
+  });
   await test('gallery pages beyond the API row cap, batches signatures, and surfaces failures', async () => {
     let rows = Array.from({ length: 20 }, (_, index) => ({ id: String(index), storage_path: `event/${index}.jpg` }));
     let calls = 0; let fail = false;
     const query = { eq: () => query, order: () => query, range: async (start, end) => ({ data: rows.slice(start, end + 1), error: null }), limit: async (count) => ({ data: rows.slice(0, count), error: null }) };
     const client = { from: () => ({ select: () => query }), storage: { from: () => ({ createSignedUrls: async (paths) => { calls++; return fail ? { error: new Error('offline') } : { data: paths.map((path) => ({ path, signedUrl: `https://example.test/${path}` })) }; } }) } };
-    const gallery = sourceModule('src/lib/gallery.ts', { './supabase': { supabase: client }, 'expo-file-system': {}, 'expo-media-library': {} });
+    const gallery = sourceModule('src/lib/gallery.ts', { './supabase': { supabase: client }, 'expo-file-system': {}, 'expo-media-library/legacy': {}, 'react-native': { Platform: { OS: 'android', Version: 36 } } });
     assert.equal((await gallery.getEventPhotos('event')).length, 20);
     assert.equal(calls, 1);
     rows = Array.from({ length: 850 }, (_, index) => ({ id: String(index), storage_path: `event/${index}.jpg` }));
@@ -288,27 +481,478 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   });
 
   const native = {
+    AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) }, BackHandler: { addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() {}, addListener: () => ({ remove() {} }) },
     StyleSheet: { create: (value) => value, absoluteFill: {} }, Platform: { OS: 'android' },
-    ActivityIndicator: 'ActivityIndicator', View: 'View', Text: 'Text', ScrollView: 'ScrollView', FlatList: ({ data, renderItem, ...props }) => React.createElement('FlatList', props, data.map((item, index) => React.createElement(React.Fragment, { key: index }, renderItem({ item, index })))), Image: 'Image', Pressable: 'Pressable', RefreshControl: 'RefreshControl', KeyboardAvoidingView: 'KeyboardAvoidingView', TextInput: 'TextInput', Modal: 'Modal', Alert: { alert() {} },
-    useWindowDimensions: () => ({ width: 390, height: 844 }),
-    Animated: { Value: class { interpolate() { return 0; } setValue() {} }, View: 'AnimatedView', timing: () => ({ start() {} }), spring: () => ({ start() {} }) },
-    Easing: { out: (v) => v, cubic: 0 }, PanResponder: { create: () => ({ panHandlers: {} }) },
+    ActivityIndicator: 'ActivityIndicator', View: 'View', Text: 'Text', ScrollView: 'ScrollView', FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent, ListEmptyComponent, ...props }) => React.createElement('FlatList', { ...props, data }, typeof ListHeaderComponent === 'function' ? React.createElement(ListHeaderComponent) : ListHeaderComponent, data.length ? data.map((item, index) => React.createElement(React.Fragment, { key: props.keyExtractor?.(item, index) ?? index }, renderItem({ item, index }))) : (typeof ListEmptyComponent === 'function' ? React.createElement(ListEmptyComponent) : ListEmptyComponent), typeof ListFooterComponent === 'function' ? React.createElement(ListFooterComponent) : ListFooterComponent), Image: 'Image', Pressable: 'Pressable', RefreshControl: 'RefreshControl', KeyboardAvoidingView: 'KeyboardAvoidingView', TextInput: 'TextInput', Modal: ({ visible, children, ...props }) => React.createElement('Modal', { visible, ...props }, visible ? children : null), Alert: { alert() {} },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+    Animated: { Value: class { interpolate() { return this; } setValue() {} stopAnimation() {} }, View: 'AnimatedView', Text: 'AnimatedText', timing: () => ({ start() {}, stop() {} }), spring: () => ({ start() {}, stop() {} }), sequence: () => ({ start() {}, stop() {} }), parallel: () => ({ start() {}, stop() {} }), loop: () => ({ start() {}, stop() {} }), delay: () => ({ start() {}, stop() {} }) },
+    Easing: { out: (v) => v, in: (v) => v, inOut: (v) => v, cubic: 0, quad: 0, linear: 0 }, PanResponder: { create: () => ({ panHandlers: {} }) },
     AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
   };
   const theme = { colors: new Proxy({}, { get: () => '#000000' }), fonts: new Proxy({}, { get: () => 'sans' }) };
   const motion = Object.fromEntries(['IconButton', 'SpringPressable', 'WiggleIcon', 'WigglePressable', 'Entrance'].map((key) => [key, key]));
   const net = sourceModule('src/lib/network.ts', {}, fastClock);
   const common = {
+    './AnimatedDecisionRow': { AnimatedDecisionRow: ({ onDecision, children }) => children((accept) => { void onDecision(accept, async () => {}); }, false) },
+    '../lib/stockAutomation': { getStockSettings: async () => ({ auto_quantity: false, consumption_rate: 1 }) },
+    '../components/CountUp': { CountUp: ({ value, style }) => React.createElement('Text', { style }, String(value).padStart(2, '0')) },
+    'expo-image': { Image: 'Image' },
+    './Motion': motion,
+    '../lib/eventStats': { getEventFunStats: async () => { throw new Error('Stats not configured in this fixture'); }, statNumber: (value) => String(value) },
+    'react-native-svg': { __esModule: true, default: 'Svg', ...Object.fromEntries(['Circle','ClipPath','Defs','Ellipse','G','Line','LinearGradient','Path','Rect','Stop'].map((name) => [name,name])) },
     react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': native,
     '@react-navigation/native': { useFocusEffect: (callback) => React.useEffect(callback, [callback]) },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
-    'expo-haptics': {}, 'expo-image-picker': {}, 'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-haptics': { selectionAsync: async () => {}, impactAsync: async () => {}, ImpactFeedbackStyle: { Medium: 2 } }, 'expo-image-picker': {}, 'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
     '../theme': theme, '../components/Motion': motion, '../lib/notifications': {}, '../lib/sounds': {}, '../lib/errors': { errorText: (error) => error?.message ?? 'Failed' }, '../lib/network': net,
     '../lib/rank': sourceModule('src/lib/rank.ts'),
     '../components/LoadFailure': { LoadFailure: ({ onRetry }) => React.createElement('RetryScreen', { onRetry }) },
     '../lib/preferences': { getPreferences: () => ({ runner_mode: false }) },
+    '../lib/refresh': sourceModule('src/lib/refresh.ts'),
+    '../lib/eventAccess': { getMyEventAccess: async () => null },
+    '../lib/orderMemory': { ...sourceModule('src/lib/orderMemory.ts', { '@react-native-async-storage/async-storage': {}, './supabase': {} }), useOrderMemory: () => ({ view: 'grid', pins: [], ready: true, setView: async () => {}, togglePin: async () => {} }) },
+    '../components/OrdersViewSlider': { OrdersViewSlider: 'OrdersViewSlider' },
+    '../components/RecentOrders': { RecentOrders: () => null },
+    './RecentOrders': { RecentOrders: () => null, recentOrderKey: (order) => JSON.stringify(order) },
   };
   const profile = { id: 'profile1', display_name: 'Drew', handle: 'drew', is_elite: true };
+  await test('people search keeps its input mounted, ignores older queries, and retries failures honestly', async () => {
+    const pending={};const searchCalls=[];let fail=true;
+    const person=(name)=>({profile_id:name.toLowerCase(),display_name:name,handle:name.toLowerCase(),avatar_url:null,friendship_id:null,friendship_status:null,requested_by:null});
+    const { FriendsScreen }=sourceModule('src/screens/FriendsScreen.tsx',{...common,
+      '../lib/supabase':{supabase:null,getSessionUser:async()=>({data:{user:{id:'viewer'}}})},
+      '../lib/profile':{},'../lib/friends':{getFriends:async()=>[],getPendingFriendRequests:async()=>[],searchPotentialFriends:(term)=>{
+        searchCalls.push(term);
+        if(!term)return Promise.resolve([person('Sam'),person('Olivia')]);
+        if(term==='retry')return fail?Promise.reject(new Error('offline')):Promise.resolve([]);
+        return new Promise((resolve)=>{pending[term]=resolve;});
+      }},
+    },fastClock);
+    let tree;
+    await act(async()=>{tree=create(React.createElement(FriendsScreen,{navigation:{},route:{params:{}}}));});
+    await act(async()=>tree.root.findByProps({accessibilityLabel:'Add friends'}).props.onPress());
+    await act(async()=>pause(8));
+    assert.equal(searchCalls.length,0);
+    const input=tree.root.findByType('TextInput');
+    await act(async()=>input.props.onChangeText('sam'));await act(async()=>pause(8));
+    await act(async()=>input.props.onChangeText('olivia'));await act(async()=>pause(8));
+    await act(async()=>pending.olivia([person('Olivia')]));
+    await act(async()=>pending.sam([person('Sam')]));
+    const text=()=>tree.root.findAllByType('Text').flatMap((node)=>node.children).filter((value)=>typeof value==='string');
+    assert.ok(text().includes('Olivia'));assert.equal(text().includes('Sam'),false);
+    assert.equal(tree.root.findByType('TextInput'),input);
+    const beforeClear=searchCalls.length;
+    await act(async()=>input.props.onChangeText('  '));await act(async()=>pause(8));
+    assert.equal(searchCalls.length,beforeClear);assert.equal(text().includes('Olivia'),false);assert.equal(text().includes('Sam'),false);
+    await act(async()=>input.props.onChangeText('retry'));await act(async()=>pause(8));
+    assert.ok(text().includes('Couldn’t search. Tap to retry.'));assert.equal(text().includes('No matching profiles.'),false);
+    fail=false;
+    const retry=tree.root.findAllByType('Pressable').find((node)=>node.findAllByType('Text').some((item)=>item.children.includes('Couldn’t search. Tap to retry.')));
+    await act(async()=>retry.props.onPress());await act(async()=>pause(8));
+    assert.ok(text().includes('No matching profiles.'));assert.equal(tree.root.findByType('TextInput'),input);
+    await act(async()=>tree.unmount());
+  });
+  await test('Home friend requests accept with a tick, decline with X, keep failures, and ignore stale reads', async () => {
+    let rows=Array.from({length:4},(_,i)=>({friendship_id:`friendship${i}`,profile_id:`profile${i}`,display_name:`Person ${i}`,avatar_url:null}));
+    let foreground,holdRead=false,finishRead,finishResponse,fail=false;
+    const calls=[],alerts=[],profiles=[]; let all=0;
+    const { HomeFriendRequests }=sourceModule('src/components/HomeFriendRequests.tsx',{...common,
+      '../lib/refresh':sourceModule('src/lib/refresh.ts',{},fastClock),
+      'react-native':{...native,Alert:{alert:(...args)=>alerts.push(args)},AppState:{currentState:'active',addEventListener:(_,callback)=>{foreground=callback;return {remove(){}};}}},
+      '../lib/supabase':{supabase:null,getSessionUser:async()=>({data:{user:{id:'viewer'}}})},
+      '../lib/friends':{
+        getPendingFriendRequests:async()=>holdRead?new Promise((resolve)=>{finishRead=resolve;}):rows,
+        respondFriendRequest:(id,accept)=>{calls.push([id,accept]);if(fail)return Promise.reject(new Error('offline'));if(calls.length===1)return new Promise((resolve)=>{finishResponse=resolve;});rows=rows.filter((row)=>row.friendship_id!==id);return Promise.resolve({friendship_status:'accepted'});},
+      },
+    },fastClock);
+    let tree;
+    await act(async()=>{tree=create(React.createElement(HomeFriendRequests,{onProfile:(id)=>profiles.push(id),onAll:()=>all++}));});
+    const button=(label)=>tree.root.findAllByType('Pressable').find((node)=>node.props.accessibilityLabel===label);
+    assert.equal(tree.root.findAllByType('Pressable').filter((node)=>node.props.accessibilityLabel?.startsWith('Accept friend')).length,3);
+    await act(async()=>button("View Person 0's profile").props.onPress());assert.equal(profiles[0],'profile0');
+    const more=tree.root.findAllByType('Pressable').find((node)=>node.findAllByType('Text').some((text)=>text.children.join('')==='View all 4 requests'));
+    await act(async()=>more.props.onPress());assert.equal(all,0);assert.ok(button('Accept friend request from Person 3'));
+    holdRead=true;await act(async()=>{foreground('active');await pause(8);});assert.equal(typeof finishRead,'function');
+    const decline=button('Decline friend request from Person 0');
+    await act(async()=>{decline.props.onPress();decline.props.onPress();});assert.deepEqual(calls,[['friendship0',false]]);
+    const stale=rows;rows=rows.slice(1);
+    await act(async()=>{finishResponse({friendship_status:'declined'});await pause(1);});
+    holdRead=false;await act(async()=>{finishRead(stale);await pause(10);});
+    assert.equal(Boolean(button('Decline friend request from Person 0')),false);
+    fail=true;await act(async()=>button('Accept friend request from Person 1').props.onPress());
+    assert.equal(alerts.length,1);assert.ok(button('Accept friend request from Person 1'));
+    fail=false;await act(async()=>button('Accept friend request from Person 1').props.onPress());
+    assert.equal(calls.at(-1)[1],true);assert.equal(Boolean(button('Accept friend request from Person 1')),false);
+    await act(async()=>tree.unmount());
+  });
+  await test('podium profile taps use account IDs and never mistake an event roster ID for a profile', async () => {
+    const opened=[];
+    const { PodiumColumn }=sourceModule('src/screens/EventDetailsScreen.tsx',{...common,
+      'expo-image':{Image:'Image'},'react-native-qrcode-svg':'QRCode','../components/Bottle':{Bottle:'Bottle'},'../components/IceBag':{IceBag:'IceBag'},'../components/InvitePoster':{InvitePoster:'InvitePoster'},'../components/ManualOrderSheet':{ManualOrderSheet:'ManualOrderSheet'},
+      '../lib/supabase':{supabase:null},'../lib/bar':bar,'../lib/drinks':{},'../lib/events':{},'../lib/gallery':{},'../lib/invites':{},
+    },{__testExports:['PodiumColumn']});
+    const person={id:'roster-id',profileId:'account-id',name:'Drew',serves:12,place:1,avatarUrl:null};
+    let tree;
+    await act(async()=>{tree=create(React.createElement(PodiumColumn,{person,tier:0,onProfile:(id)=>opened.push(id)}));});
+    await act(async()=>tree.root.findByType('Pressable').props.onPress());assert.equal(opened[0],'account-id');
+    await act(async()=>tree.update(React.createElement(PodiumColumn,{person:{...person,profileId:null},tier:0,onProfile:(id)=>opened.push(id)})));
+    assert.equal(tree.root.findByType('Pressable').props.disabled,true);
+    tree.root.findByType('Pressable').props.onPress();assert.equal(opened.length,1);
+    await act(async()=>tree.unmount());
+  });
+  await test('liquid controls ignore vertical scrolling, settle cancelled drags, and respect disabled and reduced motion', async () => {
+    const choices = []; const animations = []; let gestures; let reduced = false;
+    class Value { constructor(value) { this.value = value; } interpolate() { return 0; } setValue(value) { this.value = value; } stopAnimation(done) { done?.(this.value); } }
+    const { LiquidSegmentedControl } = sourceModule('src/components/LiquidSegmentedControl.tsx', { ...common,
+      '../lib/motionPreferences': { useReducedMotion: () => reduced },
+      'react-native': { ...native, PanResponder: { create: (handlers) => { gestures = handlers; return { panHandlers: {} }; } }, Animated: { ...native.Animated, Value, timing: (value, config) => { animations.push(config); return { start() { value.setValue(config.toValue); }, stop() {} }; } } },
+    });
+    const props = { accessibilityLabel:'Layout', options:[{value:'grid',label:'Tiles'},{value:'list',label:'Single'}], value:'grid', onChange:(value)=>choices.push(value) };
+    let tree;
+    await act(async()=>{ tree=create(React.createElement(LiquidSegmentedControl,props)); });
+    await act(async()=>tree.root.findByProps({accessibilityLabel:'Layout'}).findByType('View').props.onLayout({nativeEvent:{layout:{width:88}}}));
+    assert.equal(gestures.onMoveShouldSetPanResponder(null,{dx:2,dy:20}),false);
+    assert.equal(gestures.onMoveShouldSetPanResponder(null,{dx:28,dy:2}),true);
+    gestures.onPanResponderGrant(); gestures.onPanResponderMove(null,{dx:1000,dy:0}); gestures.onPanResponderTerminate();
+    assert.deepEqual(choices,[]);
+    gestures.onPanResponderGrant(); gestures.onPanResponderRelease(null,{dx:1000,dy:0});
+    assert.deepEqual(choices,['list']);
+    await act(async()=>tree.update(React.createElement(LiquidSegmentedControl,{...props,value:'list'})));
+    assert.ok(animations.some((config)=>config.toValue===1&&config.duration>=400&&config.useNativeDriver));
+    await act(async()=>tree.update(React.createElement(LiquidSegmentedControl,{...props,disabled:true})));
+    assert.equal(gestures.onMoveShouldSetPanResponder(null,{dx:28,dy:2}),false);
+    tree.root.findAllByType('Pressable')[1].props.onPress(); assert.equal(choices.length,1);
+    reduced=true; animations.length=0;
+    await act(async()=>tree.update(React.createElement(LiquidSegmentedControl,{...props,value:'list'})));
+    assert.equal(animations.length,0);
+    await act(async()=>tree.unmount());
+  });
+  await test('native action sheets dismiss before opening the next action and never run a cancelled action', async () => {
+    for (const platform of ['ios','android']) {
+      let chosen=0, closed=0;
+      const { NativeActionSheet }=sourceModule('src/components/NativeActionSheet.tsx',{...common,'react-native':{...native,Platform:{OS:platform},Animated:{...native.Animated,parallel:()=>({start:(done)=>done?.({finished:true}),stop(){}})}}},fastClock);
+      let tree;
+      const props={visible:true,title:'Your profile',actions:[{label:'Change role',icon:'person-outline',onPress:()=>chosen++}],onClose:()=>closed++};
+      await act(async()=>{tree=create(React.createElement(NativeActionSheet,props));});
+      assert.equal(tree.root.findByType('Modal').props.animationType,'none');
+      const button=tree.root.findAllByType('Pressable').find((node)=>node.findAllByType('Text').some((text)=>text.children.includes('Change role')));
+      await act(async()=>{button.props.onPress();button.props.onPress();});
+      assert.equal(closed,1);
+      await act(async()=>tree.update(React.createElement(NativeActionSheet,{...props,visible:false})));
+      if(platform==='ios') { assert.equal(chosen,0); await act(async()=>tree.root.findByType('Modal').props.onDismiss()); }
+      else await act(async()=>pause(10));
+      assert.equal(chosen,1);
+      await act(async()=>tree.root.findByType('Modal').props.onDismiss()); assert.equal(chosen,1);
+      await act(async()=>tree.root.findByType('Modal').props.onRequestClose());
+      await act(async()=>tree.root.findByType('Modal').props.onDismiss()); assert.equal(chosen,1);
+      await act(async()=>tree.unmount());
+    }
+  });
+  await test('orders change between tiles and single rows without remounting the toggle or losing tickets', async () => {
+    let mounts=0,unmounts=0;const entrances=[];
+    function Slider(props) { React.useEffect(()=>{mounts++;return()=>unmounts++;},[]);return React.createElement('Slider',props); }
+    const { OrdersTab }=sourceModule('src/screens/EventDetailsScreen.tsx',{...common,
+      'react-native':{...native,Animated:{...native.Animated,timing:(_value,config)=>{entrances.push(config);return {start(){},stop(){}};}}},
+      'expo-image':{Image:'Image'},'react-native-qrcode-svg':'QRCode',
+      '../components/Bottle':{Bottle:'Bottle'},'../components/IceBag':{IceBag:'IceBag'},'../components/InvitePoster':{InvitePoster:'InvitePoster'},'../components/ManualOrderSheet':{ManualOrderSheet:'ManualOrderSheet'},
+      '../components/OrdersViewSlider':{OrdersViewSlider:Slider},
+      '../lib/orderMemory':{useOrderMemory:()=>{const [view,setView]=React.useState('grid');return {view,ready:true,setView:async(next)=>setView(next)};}},
+      '../lib/supabase':{supabase:null},'../lib/bar':bar,'../lib/drinks':{manualServeDetails:()=>null},'../lib/events':{},'../lib/gallery':{},'../lib/invites':{},
+    },{__testExports:['OrdersTab']});
+    const requests=Array.from({length:3},(_,index)=>({request_id:String(index),request_status:'assigned',drink_name:'Coke',requester_name:'Guest',created_at:new Date().toISOString()}));
+    const props={showOrders:true,header:React.createElement('EventHeader'),children:null,dashboard:{viewer_role:'host',can_manage:true},event:{status:'live'},requests,onServeStart(){},onServeEnd(){}};
+    let tree;
+    await act(async()=>{tree=create(React.createElement(OrdersTab,props));});
+    const list=()=>tree.root.findByType('FlatList');
+    assert.equal(list().props.data.length,2); assert.equal(list().props.data[1].length,1);
+    await act(async()=>tree.root.findByType('Slider').props.onChange('list'));
+    assert.equal(list().props.data.length,3); assert.equal(mounts,1); assert.equal(unmounts,0);
+    await act(async()=>tree.root.findByType('Slider').props.onChange('grid'));
+    assert.equal(list().props.data.flat().map((request)=>request.request_id).join(','),'0,1,2');
+    assert.equal(mounts,1); assert.equal(list().props.windowSize,5); assert.equal(list().props.maxToRenderPerBatch,8);
+    assert.ok(entrances.some((config)=>config.toValue===1&&config.duration===380&&config.useNativeDriver));
+    await act(async()=>tree.update(React.createElement(OrdersTab,{...props,requests:[]})));
+    const empty=tree.root.findAllByType('AnimatedView').find((node)=>[].concat(node.props.style).some((style)=>style?.marginHorizontal===23)&&node.findAllByType('Text').some((text)=>text.children.includes('All clear')));
+    assert.ok(empty);assert.equal(mounts,1);
+    await act(async()=>tree.unmount()); assert.equal(unmounts,1);
+  });
+  await test('the optional account prompt uses one dismissible native dialog and remembers dismissal', async () => {
+    const alerts = []; const saved = new Map(); let signups = 0;
+    const { AccountPrompt } = sourceModule('src/components/AccountPrompt.tsx', { ...common,
+      'react-native': { ...native, Alert: { alert: (...args) => alerts.push(args) } },
+      '@react-native-async-storage/async-storage': { getItem: async () => null, setItem: async (key, value) => saved.set(key,value) },
+    }, fastClock);
+    let tree;
+    const props = { userId: 'guest', enabled: true, onSignIn() {}, onSignUp: () => signups++ };
+    await act(async () => { tree = create(React.createElement(AccountPrompt, props)); });
+    await act(async () => { await pause(25); });
+    assert.equal(alerts.length, 1); assert.equal(alerts[0][2].length, 3); assert.equal(alerts[0][3].cancelable, true);
+    await act(async () => tree.update(React.createElement(AccountPrompt, {...props, onSignUp: () => signups++})));
+    assert.equal(alerts.length, 1);
+    await act(async () => alerts[0][2].find((b) => b.text === 'Create account').onPress());
+    assert.equal(signups, 1); assert.ok(Number([...saved.values()][0]) > Date.now());
+    await act(async () => tree.unmount());
+  });
+  await test('native update dialogs remember Later and keep critical failures available for retry', async () => {
+    for (const critical of [false,true]) {
+      const alerts=[]; const writes=[];
+      const { AppUpdatePrompt }=sourceModule('src/components/AppUpdatePrompt.tsx',{...common,
+        'react-native':{...native,Alert:{alert:(...args)=>alerts.push(args)},Linking:{openURL:async()=>{throw new Error('offline')}}},
+        'expo-application':{nativeBuildVersion:'1'},'expo-updates':{isEnabled:false},
+        '@react-native-async-storage/async-storage':{getItem:async()=>null,setItem:async(...args)=>writes.push(args)},
+        '../lib/supabase':{supabase:{from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{},error:null})})})})}},
+        '../lib/appUpdates':{availableStoreUpdate:()=>({latest_build:90,critical,message:'A new version is ready.',store_url:'https://play.google.com/store/apps/details?id=com.drink2.mobile'})},
+      },{__DEV__:false});
+      let tree; await act(async()=>{tree=create(React.createElement(AppUpdatePrompt,{enabled:true}))});
+      assert.equal(alerts.length,1);assert.equal(alerts[0][3].cancelable,!critical);
+      assert.equal(alerts[0][2].length,critical?1:2);
+      if(critical){
+        await act(async()=>alerts[0][2][0].onPress());
+        assert.equal(alerts.length,2);assert.equal(alerts[1][0],'Could not update');
+        assert.equal(alerts[1][3].cancelable,false);assert.equal(alerts[1][2][0].text,'Try again');
+      }else{
+        await act(async()=>alerts[0][2].find(b=>b.text==='Later').onPress());
+        assert.equal(writes.length,1);assert.match(writes[0][0],/update-dismissed/);
+      }
+      await act(async()=>tree.unmount());
+    }
+  });
+  await test('re-entry approval uses three native actions including ban, and sends the chosen decision', async () => {
+    const alerts = []; const decisions = [];
+    const { EventAccessPrompts } = sourceModule('src/components/EventAccessPrompts.tsx', { ...common,
+      'react-native': { ...native, Alert: { alert: (...args) => alerts.push(args) } },
+      '../lib/supabase': { supabase: null },
+      '../lib/eventAccess': { getEventPrompts: async () => [{ id:'join',created_at:'now',kind:'join',name:'Guest',event_title:'Night',event_id:'event' }], respondEventRequest: async (...args) => decisions.push(args) },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(EventAccessPrompts, {userId:'host',enabled:true,onRemoved(){}})); });
+    assert.equal(alerts.length,1); assert.equal(alerts[0][2].length,3);
+    assert.ok(alerts[0][2].some((b) => b.text === 'Ban from event'));
+    await act(async () => alerts[0][2].find((b) => b.text === 'Approve').onPress());
+    assert.deepEqual(decisions[0],['join','join','approve']);
+    await act(async () => tree.unmount());
+  });
+  await test('shared event midnight handles summer time, fractional offsets and the catch-up window', async () => {
+    const clock = sourceModule('src/lib/eventClock.ts', { './supabase': {} });
+    for (const [zone, expected] of [
+      ['Pacific/Auckland', '2026-12-31T11:00:00.000Z'], ['America/New_York', '2027-01-01T05:00:00.000Z'],
+      ['Asia/Kathmandu', '2026-12-31T18:15:00.000Z'], ['Australia/Lord_Howe', '2026-12-31T13:00:00.000Z'],
+    ]) {
+      const midnight = clock.newYearMidnight(2027, zone);
+      assert.equal(new Date(midnight).toISOString(), expected);
+      assert.equal(clock.newYearMoment(midnight - 1, zone).celebrate, false);
+      assert.equal(clock.newYearMoment(midnight - 1, zone).nextCheckMs, 1);
+      assert.equal(clock.newYearMoment(midnight, zone).celebrate, true);
+      assert.equal(clock.newYearMoment(midnight + 899999, zone).celebrate, true);
+      assert.equal(clock.newYearMoment(midnight + 900000, zone).celebrate, false);
+    }
+    const canonical = { celebration_at: '2027-01-01T05:00:00Z', celebration_year: 2027, time_zone: 'Pacific/Auckland' };
+    assert.equal(clock.eventNewYearMoment(canonical, Date.parse(canonical.celebration_at)).celebrate, true);
+    assert.equal(clock.eventNewYearMoment(canonical, Date.parse('2026-12-31T11:00:00Z')).celebrate, false);
+  });
+  await test('event stats preserve unknown nutrition and fail on missing, invalid or offline data', async () => {
+    let row = { total_served: '4', sugar_grams: null, sugar_unknown: '4', volume_ml: '1000', cup_stack_metres: '0.36', bathtub_count: '0.0066667' };
+    let error = null;
+    const stats = sourceModule('src/lib/eventStats.ts', { './supabase': { supabase: { rpc: async (name, args) => { assert.equal(name, 'get_event_fun_stats'); assert.equal(args.target_event_id, 'event'); return { data: [row], error }; } } } });
+    assert.equal((await stats.getEventFunStats('event')).sugar_grams, null);
+    assert.equal((await stats.getEventFunStats('event')).total_served, 4);
+    row.volume_ml = -1;
+    await assert.rejects(stats.getEventFunStats('event'), /could not be read/);
+    row = null;
+    await assert.rejects(stats.getEventFunStats('event'), /unavailable/);
+    error = new Error('offline');
+    await assert.rejects(stats.getEventFunStats('event'), /offline/);
+  });
+  await test('New Year opens at server midnight, closes, and stays dismissed across remounts', async () => {
+    const storage = new Map(); const visibility = []; const midnight = Date.parse('2027-01-01T05:00:00Z');
+    const clockLib = sourceModule('src/lib/eventClock.ts', { './supabase': {} });
+    const { NewYearCelebration } = sourceModule('src/components/NewYearCelebration.tsx', { ...common,
+      'expo-status-bar': { StatusBar: 'StatusBar' },
+      '@react-native-async-storage/async-storage': { getItem: async (key) => storage.get(key) ?? null, setItem: async (key, value) => storage.set(key, value) },
+      '../lib/eventClock': { ...clockLib, getEventClock: async () => ({ event_id: 'event', event_title: 'Night', time_zone: 'America/New_York', starts_at: new Date(midnight - 1000).toISOString(), server_time: new Date(midnight - 25).toISOString(), celebration_at: new Date(midnight).toISOString(), celebration_year: 2027 }) },
+    }, { performance: globalThis.performance });
+    let tree;
+    const props = { userId: 'guest', eventId: 'event', enabled: true, onVisibleChange: (v) => visibility.push(v) };
+    await act(async () => { tree = create(React.createElement(NewYearCelebration, props)); });
+    assert.equal(tree.root.findAllByType('Pressable').length, 0);
+    await act(async () => { await pause(45); });
+    assert.ok(visibility.includes(true));
+    const close = tree.root.findByProps({ accessibilityLabel: 'Close New Year celebration' });
+    await act(async () => { close.props.onPress(); });
+    assert.equal(tree.root.findAllByType('Pressable').length, 0);
+    assert.equal(storage.size, 1);
+    await act(async () => { tree.unmount(); tree = create(React.createElement(NewYearCelebration, props)); });
+    await act(async () => { await pause(45); });
+    assert.equal(tree.root.findAllByType('Pressable').length, 0);
+    await act(async () => tree.unmount());
+  });
+  await test('pickup and delivery choices are sent with stable retry keys', async () => {
+    const stock = [{ kind: 'alcohol', item_key: 'beer', name: 'Beer', available: true, quantity: 2 }];
+    const sent = []; let keys = 0;
+    const { DrinkRequestScreen } = sourceModule('src/screens/DrinkRequestScreen.tsx', { ...common,
+      '../lib/supabase': { supabase: null }, '../lib/events': { getGuestFullMenu: async () => false },
+      '../lib/bar': { ...bar, getCachedEventBar: () => stock, getEventBar: async () => stock },
+      '../lib/drinks': { getSavedDrinks: async () => [], getMyRecentDrinks: async () => [], newOrderKey: () => `order-${++keys}`, createDrinkRequest: async (_event, order) => { sent.push(order); throw new Error('lost response'); } },
+      '../components/DrinkGlass': { DrinkGlass: 'DrinkGlass' }, '../components/OptionDrum': { OptionDrum: 'OptionDrum' },
+      'expo-haptics': { selectionAsync: async () => {}, notificationAsync: async () => {}, NotificationFeedbackType: { Success: 1 } },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(DrinkRequestScreen, { navigation: {}, route: { params: { eventId: 'event', eventTitle: 'Night', fullMenu: false } } })); });
+    const pick = () => tree.root.findAllByType('Pressable').find((n) => n.props.accessibilityLabel === 'I’ll pick it up');
+    await act(async () => tree.root.findAllByType('Pressable').find((n) => n.props.accessibilityLabel === 'Customise drink').props.onPress());
+    assert.equal(pick().props.accessibilityState.selected, false);
+    assert.equal(tree.root.findAllByType('Pressable').find((n) => n.props.accessibilityLabel === 'Bring it to me').props.accessibilityState.selected, true);
+    await act(async () => pick().props.onPress()); assert.equal(pick().props.accessibilityState.selected, true);
+    await act(async () => pick().props.onPress());
+    const send = () => tree.root.findAllByType('Pressable').find((n) => n.props.accessibilityLabel === 'Send order');
+    await act(async () => send().props.onPress());
+    await act(async () => send().props.onPress());
+    assert.equal(sent.length, 2); assert.equal(sent[0].fulfilmentMode, 'pickup');
+    assert.equal(sent[0].clientOrderKey, sent[1].clientOrderKey);
+    await act(async () => tree.root.findAllByType('Pressable').find((n) => n.props.accessibilityLabel === 'Bring it to me').props.onPress());
+    await act(async () => send().props.onPress());
+    assert.equal(sent[2].fulfilmentMode, 'delivery'); assert.notEqual(sent[2].clientOrderKey, sent[0].clientOrderKey);
+    await act(async () => tree.unmount());
+  });
+  await test('ready pickups show a collection action and cannot be cancelled', async () => {
+    const { OrderCard } = sourceModule('src/screens/EventDetailsScreen.tsx', { ...common,
+      '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-image': { Image: 'Image' }, 'react-native-qrcode-svg': 'QRCode',
+      '../components/Bottle': {}, '../components/IceBag': {}, '../components/InvitePoster': {}, '../components/ManualOrderSheet': {},
+      '../lib/supabase': { supabase: null }, '../lib/bar': {}, '../lib/drinks': { manualServeDetails: () => null }, '../lib/gallery': {}, '../lib/invites': {}, '../lib/events': { EVENT_TYPES: [] },
+    }, { __testExports: ['OrderCard'] });
+    const props = { guest: false, canComplete: true, compact: true, index: 0, request: { drink_name: 'Coke', mixer: 'Coke', strength: 'none', fulfilment_mode: 'pickup', request_status: 'assigned', requester_name: 'Guest', created_at: new Date().toISOString() } };
+    let tree;
+    await act(async () => { tree = create(React.createElement(OrderCard, props)); });
+    let text = tree.root.findAllByType('Text').flatMap((n) => n.children);
+    assert.ok(text.includes('PICK UP')); assert.ok(text.includes('Mark as ready'));
+    await act(async () => tree.update(React.createElement(OrderCard, { ...props, guest: true, request: { ...props.request, request_status: 'completed' } })));
+    text = tree.root.findAllByType('Text').flatMap((n) => n.children);
+    assert.ok(text.includes('READY TO COLLECT')); assert.equal(text.includes('Cancel this order'), false);
+    assert.equal(text.some((s) => typeof s === 'string' && /collected/i.test(s)), false);
+    await act(async () => tree.unmount());
+  });
+  await test('bartender beer selection skips mixing and queues no mixer or dilution', async () => {
+    const stock = [{ kind: 'alcohol', item_key: 'beer', name: 'Beer', available: true, quantity: 2 }];
+    let queued;
+    const { ManualOrderSheet } = sourceModule('src/components/ManualOrderSheet.tsx', { ...common,
+      'react-native': { ...native, useWindowDimensions: () => ({ width: 390, height: 844 }), Keyboard: { dismiss() {} } },
+      './Motion': motion, './useKeyboardInset': { useKeyboardInset: () => 0 },
+      '../lib/supabase': { supabase: null }, '../lib/bar': { ...bar, getEventBar: async () => stock },
+      '../lib/drinks': { newOrderKey: () => 'qa-order-key', getMyRecentDrinks: async () => [], createDrinkRequest: async (_eventId, order) => { queued = order; throw new Error('stop after capture'); } },
+      'expo-haptics': { impactAsync: async () => {}, ImpactFeedbackStyle: { Light: 1, Medium: 2 } },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(ManualOrderSheet, { eventId: 'event', initialStock: stock, requests: [], unrestricted: false, visible: true, onClose() {}, onCreated() {} })); });
+    await act(async () => tree.root.findAll((node) => node.props.label === 'Beer' && typeof node.props.onPress === 'function')[0].props.onPress());
+    await act(async () => tree.root.findAllByType('TextInput').find((node) => node.props.placeholder === 'Name or @handle').props.onChangeText('Guest'));
+    const queue = tree.root.findAllByType('SpringPressable').find((node) => node.findAllByType('Text').some((text) => text.children.join('') === 'Add order for Guest'));
+    await act(async () => queue.props.onPress());
+    assert.equal(queued.name, 'Beer'); assert.equal(queued.mixer, null); assert.equal(queued.serve.ratio, '1:0');
+    await act(async () => tree.unmount());
+  });
+  await test('beer skips mixer and strength steps and saves a standalone drink', async () => {
+    const stock = [{ kind: 'alcohol', item_key: 'beer', name: 'Beer', available: true, quantity: 2 }];
+    let saved;
+    const { DrinkRequestScreen } = sourceModule('src/screens/DrinkRequestScreen.tsx', { ...common,
+      '../lib/supabase': { supabase: null }, '../lib/events': { getGuestFullMenu: async () => false },
+      '../lib/bar': { ...bar, getCachedEventBar: () => stock, getEventBar: async () => stock },
+      '../lib/drinks': { getSavedDrinks: async () => [], getMyRecentDrinks: async () => [], saveDrink: async (drink) => { saved = drink; return { id: 'saved', ...drink }; } },
+      '../components/DrinkGlass': { DrinkGlass: 'DrinkGlass' }, '../components/OptionDrum': { OptionDrum: 'OptionDrum' },
+      'expo-haptics': { selectionAsync: async () => {}, notificationAsync: async () => {}, NotificationFeedbackType: { Success: 1 } },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(DrinkRequestScreen, { navigation: {}, route: { params: { eventId: 'event', eventTitle: 'Night', fullMenu: false } } })); });
+    const texts = tree.root.findAllByType('Text').flatMap((node) => node.children);
+    assert.equal(texts.includes('WITH'), false); assert.equal(texts.includes('POUR'), false);
+    assert.equal(tree.root.findAllByType('Svg').some((node) => node.props.viewBox === '0 0 120 140'), true);
+    assert.equal(tree.root.findAllByType('Pressable').some((node) => node.props.accessibilityLabel === 'Ice'), false);
+    await act(async () => tree.root.findAllByType('IconButton').find((node) => node.props.accessibilityLabel === 'Save this drink').props.onPress());
+    assert.equal(saved.name, 'Beer'); assert.equal(saved.alcohol, 'Beer'); assert.equal(saved.mixer, null); assert.equal(saved.strength, 'standard');
+    await act(async () => tree.unmount());
+  });
+  await test('gallery export saves directly on modern Android, preserves order, and cleans cache', async () => {
+    const saved = [], downloads = [], cleaned = [], progress = [];
+    class File {
+      constructor(_directory, name) { this.uri = `file:///${name}`; this.exists = true; }
+      delete() { cleaned.push(this.uri); }
+      static async downloadFileAsync(url, file) { downloads.push(url); return file; }
+    }
+    const gallery = sourceModule('src/lib/gallery.ts', {
+      './supabase': {}, 'react-native': { Platform: { OS: 'android', Version: 36 } },
+      'expo-file-system': { File, Paths: { cache: 'cache' } },
+      'expo-media-library/legacy': { saveToLibraryAsync: async (uri) => saved.push(uri), requestPermissionsAsync: () => { throw new Error('Must not request broad access'); } },
+    });
+    const total = await gallery.exportEventGallery([
+      { id: 'later', signed_url: 'later-url', taken_at: '2026-10-12T10:00:00Z' },
+      { id: 'earlier', signed_url: 'earlier-url', taken_at: '2026-10-12T09:00:00Z' },
+    ], 'Party', (done) => progress.push(done));
+    assert.equal(total, 2); assert.deepEqual(downloads, ['earlier-url', 'later-url']);
+    assert.deepEqual(cleaned, saved); assert.deepEqual(progress, [1, 2]);
+  });
+  await test('gallery save denial and failed writes do not report success or leak cached photos', async () => {
+    let deleted = 0;
+    class File {
+      constructor() { this.uri = 'file:///photo.jpg'; this.exists = true; }
+      delete() { deleted++; }
+      static async downloadFileAsync(_url, file) { return file; }
+    }
+    const platform = { OS: 'ios', Version: 26 };
+    let granted = false;
+    const gallery = sourceModule('src/lib/gallery.ts', {
+      './supabase': {}, 'react-native': { Platform: platform }, 'expo-file-system': { File, Paths: { cache: 'cache' } },
+      'expo-media-library/legacy': { requestPermissionsAsync: async () => ({ granted }), saveToLibraryAsync: async () => { throw new Error('disk full'); } },
+    });
+    const photos = [{ id: 'one', signed_url: 'url', taken_at: '2026-10-12T09:00:00Z' }];
+    await assert.rejects(gallery.exportEventGallery(photos, 'Party'), /Allow drink2/);
+    assert.equal(deleted, 0); granted = true;
+    await assert.rejects(gallery.exportEventGallery(photos, 'Party'), /disk full/);
+    assert.equal(deleted, 1);
+  });
+  await test('profile friends count opens the full Friends route without an activity query', async () => {
+    const navigations = [];
+    const { ProfileScreen } = sourceModule('src/screens/ProfileScreen.tsx', { ...common,
+      '../lib/supabase': { supabase: {} },
+      '../lib/profile': { getMyProfile: async () => ({ profile }), isGuestAccount: async () => false,
+        getProfileStats: async () => ({ events: 0, completed: 0, drinks: 0, pours: 0, friends: 3 }),
+        getProfileActivity: () => { throw new Error('Must not open a sheet'); } },
+      '../lib/drinks': { getProfileDivision: async () => ({ serves: 0 }) },
+    }, fastClock);
+    let tree;
+    await act(async () => { tree = create(React.createElement(ProfileScreen, { navigation: { navigate: (...args) => navigations.push(args) }, route: {} })); await pause(5); });
+    await act(async () => tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === '3 friends').props.onPress());
+    assert.equal(navigations[0][0], 'Friends');
+    await act(async () => tree.unmount());
+  });
+  await test('create-page QR is live immediately and finishing edits reuses the event', async () => {
+    let creates = 0, updates = 0; const replacements = [];
+    const event = { id: 'event1', title: 'Night', owner_id: 'profile1' };
+    const events = sourceModule('src/lib/events.ts', { './supabase': {} });
+    const inviteLib = sourceModule('src/lib/invites.ts', { './supabase': {}, 'react-native': {} });
+    const { CreateEventScreen } = sourceModule('src/screens/CreateEventScreen.tsx', { ...common,
+      '@expo/vector-icons': { Ionicons: {} }, 'react-native-qrcode-svg': 'QRCode',
+      'expo-haptics': { notificationAsync: async () => {}, NotificationFeedbackType: { Success: 1 } },
+      '../lib/events': { ...events, createEvent: async () => { creates++; return event; }, getEvent: async () => ({ people: [], currentUserId: 'profile1' }) },
+      '../lib/friends': {}, '../lib/invites': { ...inviteLib, getEventInvites: async () => [{ token: 'a'.repeat(32), role: 'guest' }] },
+      '../lib/supabase': { supabase: { from: () => ({ update: (fields) => ({ eq: () => ({ select: () => ({ single: async () => { updates++; return { data: { ...event, ...fields }, error: null }; } }) }) }) }) } },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(CreateEventScreen, { navigation: { replace: (...args) => replacements.push(args) } })); });
+    const actions = tree.root.findAll((node) => typeof node.props.onQr === 'function');
+    await act(async () => actions[0].props.onFriends());
+    // Select a guest role through its add control, then trigger its QR action.
+    const roleRows = tree.root.findAll((node) => node.props.role === 'guest' && typeof node.props.onAdd === 'function');
+    await act(async () => roleRows[0].props.onAdd());
+    await act(async () => tree.root.findAll((node) => typeof node.props.onQr === 'function')[0].props.onQr());
+    const qr = tree.root.findByType('QRCode');
+    assert.ok(qr.props.value.includes('invite=' + 'a'.repeat(32))); assert.ok(qr.props.value.includes('role=guest'));
+    assert.equal(creates, 1); assert.equal(replacements.length, 0);
+    const name = tree.root.findAllByType('TextInput').find((node) => node.props.placeholder === 'Untitled event');
+    await act(async () => name.props.onChangeText('Updated night'));
+    const finish = tree.root.findAllByType('SpringPressable').find((node) => node.findAllByType('Text').some((text) => text.children.includes('Save + open event')));
+    await act(async () => finish.props.onPress());
+    assert.equal(creates, 1); assert.equal(updates, 1); assert.equal(replacements[0][1].eventId, 'event1');
+    await act(async () => tree.unmount());
+  });
   await test('profile renders while optional statistics are stalled', async () => {
     const { ProfileScreen } = sourceModule('src/screens/ProfileScreen.tsx', { ...common,
       '../lib/supabase': { supabase: {} },
@@ -385,7 +1029,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   });
   await test('recap failure exits its spinner and exposes a retry', async () => {
     const { EventWrappedScreen } = sourceModule('src/screens/EventWrappedScreen.tsx', { ...common,
-      'expo-media-library': {}, 'expo-sharing': {}, 'react-native-view-shot': {},
+      'expo-media-library/legacy': {}, 'expo-sharing': {}, 'react-native-view-shot': {},
       '../lib/events': { getEvent: async () => { throw new Error('offline'); }, getEventDashboard: async () => null, getEventWrapped: async () => null },
     }, fastClock);
     let tree;
@@ -396,7 +1040,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   });
   await test('a failed recap query never produces a shareable card with invented zero stats', async () => {
     const { EventWrappedScreen } = sourceModule('src/screens/EventWrappedScreen.tsx', { ...common,
-      'expo-media-library': {}, 'expo-sharing': {}, 'react-native-view-shot': {},
+      'expo-media-library/legacy': {}, 'expo-sharing': {}, 'react-native-view-shot': {},
       '../lib/events': {
         getEvent: async () => ({ event: { id: 'event1', title: 'Night', owner_id: 'host' }, people: [] }),
         getEventDashboard: async () => ({ total_drinks: 4 }),
@@ -406,6 +1050,33 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     let tree;
     await act(async () => { tree = create(React.createElement(EventWrappedScreen, { navigation: {}, route: { params: { eventId: 'event1' } } })); });
     assert.equal(tree.root.findAllByType('RetryScreen').length, 1);
+    await act(async () => tree.unmount());
+  });
+  await test('a linked event root returns home safely and leaves exit actions last in the overview', async () => {
+    const resets = [];
+    const eventsLib = sourceModule('src/lib/events.ts', { './supabase': {} });
+    const { EventDetailsScreen } = sourceModule('src/screens/EventDetailsScreen.tsx', { ...common,
+      '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-image': { Image: 'Image' }, 'react-native-qrcode-svg': 'QRCode',
+      '../components/Bottle': { Bottle: 'Bottle' }, '../components/IceBag': { IceBag: 'IceBag' }, '../components/InvitePoster': { InvitePoster: 'InvitePoster' }, '../components/ManualOrderSheet': { ManualOrderSheet: 'ManualOrderSheet' },
+      '../lib/supabase': { supabase: null }, '../lib/bar': { ...bar, getEventBar: async () => [] },
+      '../lib/drinks': { getEventDrinkRequests: async () => [] }, '../lib/gallery': { getEventPhotos: async () => [] }, '../lib/invites': { getEventInvites: async () => [] },
+      '../lib/events': { ...eventsLib,
+        getEvent: async () => ({ event: {id:'event',title:'Night',owner_id:'host',status:'live',starts_at:new Date().toISOString(),join_code:'ABC123'}, people:[{id:'person',user_id:'host',name:'Host',role:'host'}], currentUserId:'host' }),
+        getEventDashboard: async () => ({viewer_role:'host',can_manage:true,total_drinks:328}),
+      },
+    });
+    const navigation = { canGoBack: () => false, getState: () => ({ index:0,routeNames:['Home','EventDetails'],routes:[{name:'EventDetails'}] }), reset: (value) => resets.push(value) };
+    let tree;
+    await act(async () => { tree=create(React.createElement(EventDetailsScreen,{navigation,route:{key:'linked',params:{eventId:'event'}}})); });
+    const text=tree.root.findAllByType('Text').flatMap((n)=>n.children).filter((v)=>typeof v==='string');
+    assert.deepEqual(text.slice(-2),['End event','Leave event']);
+    assert.ok(text.indexOf('TOTAL DRINKS SERVED')<text.lastIndexOf('End event'));
+    const eventScroll=tree.root.findByType('FlatList');
+    assert.ok(eventScroll.findAllByType('IconButton').some((node)=>node.props.accessibilityLabel==='Go back'));
+    assert.equal(eventScroll.props.stickyHeaderIndices,undefined);
+    assert.equal(tree.root.findAllByType('IconButton').filter((node)=>node.props.accessibilityLabel==='Event statistics').length,1);
+    await act(async () => tree.root.findAllByType('IconButton').find((n)=>n.props.accessibilityLabel==='Go back').props.onPress());
+    assert.equal(resets[0].routes[0].name,'Home');
     await act(async () => tree.unmount());
   });
   await test('event dashboard connection failure exits its spinner with retry', async () => {
@@ -466,5 +1137,390 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     await refresh;
     assert.equal(preferences.getPreferences().sound_effects, false);
   });
+  await test('the four notification opt-outs persist across restart and master-off suppresses all push kinds', async () => {
+    const storage = new Map(); let row = { bartender_invites: false }; let userId = 'one';
+    const moduleFor = () => sourceModule('src/lib/preferences.ts', {
+      '@react-native-async-storage/async-storage': { getItem: async (key) => storage.get(key) ?? null, setItem: async (key, value) => { storage.set(key, value); } },
+      './network': net,
+      './supabase': { getSessionUser: async () => ({ data: { user: { id: userId } } }), supabase: { from: () => ({
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) }),
+        upsert: async (value) => { row = value; return { error: null }; },
+      }) } },
+    });
+    let prefs = moduleFor(); await prefs.loadPreferences();
+    assert.equal(prefs.notificationEnabled('event-invite'), false); // Older invitation opt-out survives.
+    assert.equal(prefs.notificationEnabled('event-ended'), true); // Older rows have a safe new default.
+    const kinds = ['event-invite', 'drink-ready', 'new-order', 'event-ended'];
+    const keys = ['bartender_invites', 'drink_ready', 'new_orders', 'event_ended'];
+    for (let index = 0; index < keys.length; index++) {
+      await prefs.savePreferences({ ...prefs.DEFAULT_PREFERENCES, [keys[index]]: false });
+      prefs = moduleFor(); await prefs.loadPreferences();
+      for (let other = 0; other < kinds.length; other++) assert.equal(prefs.notificationEnabled(kinds[other]), other !== index);
+    }
+    await prefs.savePreferences({ ...prefs.DEFAULT_PREFERENCES, push_enabled: false });
+    prefs = moduleFor(); await prefs.loadPreferences();
+    for (const kind of [...kinds, 'bartender-invite']) assert.equal(prefs.notificationEnabled(kind), false);
+    await prefs.savePreferences(prefs.DEFAULT_PREFERENCES);
+    for (const kind of ['friend-request', 'unknown']) assert.equal(prefs.notificationEnabled(kind), false);
+    assert.equal(prefs.notificationEnabled('nudge'), true);
+    await prefs.savePreferences({ ...prefs.DEFAULT_PREFERENCES, order_nudges: false });
+    assert.equal(prefs.notificationEnabled('nudge'), false);
+    for (const kind of ['event-access', 'event-update', 'order-cancelled', 'stock-empty', 'limited-drink', 'pace-warning', 'safe-ride']) assert.equal(prefs.notificationEnabled(kind), true);
+    await prefs.savePreferences({ ...prefs.DEFAULT_PREFERENCES, important_activity: false });
+    for (const kind of ['event-access', 'event-update', 'order-cancelled', 'stock-empty', 'limited-drink', 'pace-warning', 'safe-ride']) assert.equal(prefs.notificationEnabled(kind), false);
+    userId = 'two'; row = null; await prefs.loadPreferences();
+    for (const kind of kinds) assert.equal(prefs.notificationEnabled(kind), true);
+  });
+  await test('Settings exposes the four notification types and saves independent toggles with master-off', async () => {
+    let saved; let registrations = 0; let backs = 0;
+    const defaults = { push_enabled: true, bartender_invites: true, drink_ready: true, new_orders: true, event_ended: true, notification_sound: true, friend_requests: true };
+    const { SettingsScreen } = sourceModule('src/screens/SettingsScreen.tsx', { ...common,
+      'react-native': { ...native, Switch: 'Switch', Linking: { openSettings: async () => {} } },
+      '../lib/profile': { getMyProfile: async () => ({ profile: { ...profile, allow_friend_requests: true } }), updateProfileSettings: async () => {} },
+      '../lib/preferences': { DEFAULT_PREFERENCES: defaults, loadPreferences: async () => defaults, savePreferences: async (value) => { saved = value; } },
+      '../lib/notifications': { registerPushNotifications: async () => { registrations++; return { registered: true }; } },
+      '../lib/sounds': { playSound: () => {} },
+    });
+    let tree; await act(async () => { tree = create(React.createElement(SettingsScreen, { navigation: { canGoBack: () => true, goBack: () => { backs++; } } })); });
+    const labels = ['Event invitations', 'Your drink delivered', 'Someone ordered a drink', 'Event ended'];
+    const toggle = (label) => tree.root.findAllByType('Switch').find((node) => node.props.accessibilityLabel === label);
+    for (const label of labels) assert.ok(toggle(label));
+    const text = tree.root.findAllByType('Text').flatMap((node) => node.children);
+    for (const legacy of ['Order reminders', 'Friend requests', 'Bartender invitations']) assert.equal(text.includes(legacy), false);
+    await act(async () => { toggle('Event ended').props.onValueChange(false); toggle('Someone ordered a drink').props.onValueChange(false); });
+    await act(async () => { toggle('Push notifications').props.onValueChange(false); });
+    for (const label of labels) assert.equal(toggle(label).props.disabled, true);
+    const save = tree.root.findAllByType('SpringPressable').find((node) => node.findAllByType('Text').some((t) => t.children.includes('Save settings')));
+    await act(async () => { await save.props.onPress(); });
+    assert.equal(saved.event_ended, false); assert.equal(saved.new_orders, false);
+    assert.equal(saved.drink_ready, true); assert.equal(saved.bartender_invites, true); assert.equal(saved.push_enabled, false);
+    assert.equal(registrations, 0); assert.equal(backs, 1);
+    await act(async () => tree.unmount());
+  });
+  await test('notification taps open invitations, orders and recaps and reject malformed event IDs', async () => {
+    const { getNotificationDestination: destination } = sourceModule('src/lib/notificationDestination.ts');
+    const eventId = '01234567-89ab-cdef-0123-456789abcdef';
+    assert.equal(destination({ notificationKind: 'event-invite', screen: 'Home', eventId }).screen, 'Home');
+    assert.equal(destination({ notificationKind: 'event-invite', screen: 'EventDetails', eventId }).eventId, eventId);
+    for (const notificationKind of ['new-order', 'drink-ready']) {
+      const target = destination({ notificationKind, screen: 'EventDetails', eventId, requestId: eventId });
+      assert.equal(target.screen, 'EventDetails'); assert.equal(target.openTab, 'orders');
+      assert.equal(target.notificationRequestId, eventId);
+    }
+    assert.equal(destination({ notificationKind: 'drink-ready', eventId, requestId: 'invalid' }).notificationRequestId, undefined);
+    assert.equal(destination({ notificationKind: 'event-ended', screen: 'EventWrapped', eventId }).screen, 'EventWrapped');
+    assert.equal(destination({ eventId: 'https://malicious.example/' }), null);
+    assert.equal(destination({}), null);
+  });
+
+  await test('styled dialog queue is FIFO and rejects a stale dismissal', async () => {
+    const dialogs=sourceModule('src/lib/dialogs.ts');
+    let changed=0; const unsubscribe=dialogs.subscribeDialogs(()=>changed++);
+    dialogs.AppAlert.alert('First','One'); const first=dialogs.getDialog();
+    dialogs.AppAlert.alert('Second','Two',[{text:'Continue'}]);
+    assert.equal(dialogs.getDialog().title,'First'); assert.equal(dialogs.dismissDialog(first.id+1),false);
+    assert.equal(dialogs.dismissDialog(first.id),true); assert.equal(dialogs.getDialog().title,'Second');
+    assert.equal(dialogs.dismissDialog(first.id),false);
+    dialogs.dismissDialog(dialogs.getDialog().id); assert.equal(dialogs.getDialog(),null);
+    assert.equal(changed,4); unsubscribe();
+  });
+  await test('avatar falls back to a trimmed name initial when its image fails', async () => {
+    const {ProfileAvatar}=sourceModule('src/components/ProfileAvatar.tsx',common); let tree;
+    await act(async()=>{tree=create(React.createElement(ProfileAvatar,{name:'  nina',uri:'https://example.invalid/broken'}));});
+    await act(async()=>tree.root.findByType('Image').props.onError());
+    assert.equal(tree.root.findByType('Text').children[0],'N');
+    await act(async()=>tree.update(React.createElement(ProfileAvatar,{name:'Nina',uri:'https://example.invalid/new'})));
+    assert.equal(tree.root.findAllByType('Image').length,1); await act(async()=>tree.unmount());
+  });
+  await test('existing accounts are never replaced by guest signup', async () => {
+    let created=0;
+    const profileLib=sourceModule('src/lib/profile.ts',{'./supabase':{getSessionUser:async()=>({data:{user:{id:'member',is_anonymous:false}}}),supabase:{auth:{getSession:async()=>({data:{session:{user:{id:'member'}}}}),signInAnonymously:async()=>{created++;}}}},'./network':net});
+    assert.equal((await profileLib.signInAsGuest('Nina')).user.id,'member'); assert.equal(created,0);
+  });
+  await test('guest handoff persists safely, retries once, and discards corrupt local state', async () => {
+    const storage=new Map();let merges=0;
+    const upgrade=sourceModule('src/lib/guestUpgrade.ts',{'@react-native-async-storage/async-storage':{getItem:async(k)=>storage.get(k)??null,setItem:async(k,v)=>storage.set(k,v),removeItem:async(k)=>storage.delete(k)},'./supabase':{getSessionUser:async()=>({data:{user:{id:'member'}}}),supabase:{rpc:async()=>{merges++;return{error:null};}}},'./network':net});
+    await upgrade.acceptGuestUpgradeLink('drink2://invite/'+'a'.repeat(32)+'?guest_link='+'b'.repeat(64));
+    await Promise.all([upgrade.finishGuestUpgrade(),upgrade.finishGuestUpgrade()]); assert.equal(merges,1);assert.equal(storage.size,0);
+    storage.set('drink2:pending-guest-link','{bad json'); await upgrade.finishGuestUpgrade(); assert.equal(storage.size,0);
+    await upgrade.acceptGuestUpgradeLink('drink2://invite/'+'a'.repeat(32)+'?guest_link=invalid'); assert.equal(storage.size,0);
+  });
+  await test('recent recipes retain ingredients, double taps deduplicate, and another order uses a new key', async () => {
+    let finish; const sent=[],routes=[];let keys=0;
+    const recipe={name:'Same name',alcohol:'Bourbon',mixer:'Coke',strength:'strong'};
+    const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,
+      '../lib/supabase':{supabase:null},'../lib/events':{getGuestFullMenu:async()=>false},
+      '../lib/bar':{...bar,getCachedEventBar:()=>[],getEventBar:async()=>[],isReorderable:()=>true,buildBarMenu:()=>({pours:[{item_key:'bourbon',name:'Bourbon'}],mixers:[{item_key:'coke',name:'Coke'}],waters:[],cocktails:[{...recipe,alcohol:'Scotch',strength:'light',key:'same'}]})},
+      '../lib/drinks':{getSavedDrinks:async()=>[],getMyRecentDrinks:async()=>[{...recipe,drink_name:recipe.name}],newOrderKey:()=>String(++keys).padStart(16,'x'),createDrinkRequest:async(_event,order)=>{sent.push(order);if(sent.length===1)await new Promise(resolve=>finish=resolve);return{request_id:'r'+sent.length};}},
+      '../lib/sounds':{playSound(){}},'expo-haptics':{selectionAsync:async()=>{},notificationAsync:async()=>{},NotificationFeedbackType:{Success:1}},'../components/DrinkGlass':{DrinkGlass:'DrinkGlass'},
+    });
+    let tree; await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo:(...r)=>routes.push(r)},route:{params:{eventId:'e',eventTitle:'Night'}}}));});
+    await act(async()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Recent & saved').props.onPress());
+    const row=tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityRole==='radio'&&n.findAllByType('Text').some(t=>t.children.includes('Same name')));
+    await act(async()=>row.props.onPress());
+    const send=()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Send order');
+    await act(async()=>{send().props.onPress();send().props.onPress();});
+    assert.equal(sent.length,1);assert.equal(sent[0].alcohol,'Bourbon');assert.equal(sent[0].mixer,'Coke');assert.equal(sent[0].strength,'strong');
+    await act(async()=>{finish();await pause(1);});
+    await act(async()=>send().props.onPress());
+    assert.equal(sent.length,2);assert.notEqual(sent[0].clientOrderKey,sent[1].clientOrderKey);assert.equal(routes[0][0],'EventDetails');
+    assert.equal(routes[0][1].openTab,'orders');await act(async()=>tree.unmount());
+  });
+  await test('all app-owned alerts use the styled dialog service', async () => {
+    function files(dir){return fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?files(nodePath.join(dir,e.name)):[nodePath.join(dir,e.name)]);}
+    for(const file of ['App.tsx',...files('src')].filter(f=>/\.tsx?$/.test(f))){
+      const s=fs.readFileSync(file,'utf8');
+      assert.equal(/import\s*\{[^}]*\bAlert\b[^}]*\}\s*from ['"]react-native['"]/.test(s),false,file);
+    }
+    assert.ok(fs.readFileSync('App.tsx','utf8').includes('<AppDialogHost />'));
+  });
+  await test('browser and native guest histories both survive a sign-in handoff', async () => {
+    const storage=new Map();const claimed=[];let anonymous=true;
+    const upgrade=sourceModule('src/lib/guestUpgrade.ts',{'@react-native-async-storage/async-storage':{getItem:async(k)=>storage.get(k)??null,setItem:async(k,v)=>storage.set(k,v),removeItem:async(k)=>storage.delete(k)},'./supabase':{getSessionUser:async()=>({data:{user:{id:anonymous?'native-guest':'member',is_anonymous:anonymous}}}),supabase:{rpc:async(name,args)=>name==='begin_guest_account_link'?{data:'c'.repeat(64),error:null}:(claimed.push(args.token),{error:null})}},'./network':net});
+    await upgrade.acceptGuestUpgradeLink('drink2://invite/'+'a'.repeat(32)+'?guest_link='+'b'.repeat(64));
+    await upgrade.prepareGuestUpgrade(); assert.equal(JSON.parse(storage.get('drink2:pending-guest-link')).length,2);
+    anonymous=false;await upgrade.finishGuestUpgrade();assert.deepEqual(claimed,['b'.repeat(64),'c'.repeat(64)]);assert.equal(storage.size,0);
+  });
+  await test('guest spirit-only orders distinguish ice from neat without inventing a mixer', async () => {
+    const stock=[{kind:'alcohol',item_key:'bourbon',name:'Bourbon',available:true,quantity:2}];
+    const sent=[];
+    const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,
+      '../lib/supabase':{supabase:null},'../lib/events':{getGuestFullMenu:async()=>false},
+      '../lib/bar':{...bar,getCachedEventBar:()=>stock,getEventBar:async()=>stock},
+      '../lib/drinks':{getSavedDrinks:async()=>[],getMyRecentDrinks:async()=>[],newOrderKey:()=>String(sent.length),createDrinkRequest:async(_e,order)=>{sent.push(order);return{request_id:'r'};}},
+      '../lib/sounds':{playSound(){}},'expo-haptics':{selectionAsync:async()=>{},notificationAsync:async()=>{},NotificationFeedbackType:{Success:1}},
+    });
+    let tree;await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}}));});
+    const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
+    await act(async()=>press('Send order').props.onPress());
+    assert.equal(sent[0].name,'Bourbon, on the rocks');assert.equal(sent[0].mixer,null);assert.equal(sent[0].serve.ice,'regular');assert.equal(sent[0].serve.ratio,'1:0');
+    await act(async()=>press('Customise drink').props.onPress());await act(async()=>press('Ice').props.onPress());
+    await act(async()=>tree.root.findAllByType('Pressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes('Done'))).props.onPress());
+    await act(async()=>press('Send order').props.onPress());
+    assert.equal(sent[1].name,'Bourbon, neat');assert.equal(sent[1].serve.ice,'none');assert.equal(sent[1].mixer,null);
+    await act(async()=>tree.unmount());
+  });
+  await test('cocktail customisation preserves selection and submits strength, delivery and notes', async () => {
+    const recipe={key:'gin-tonic',name:'Gin & tonic',alcohol:'Gin',mixer:'Tonic water, lime',strength:'standard',tint:'#DDDFCC'};
+    let sent;
+    const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,
+      '../lib/supabase':{supabase:null},'../lib/events':{getGuestFullMenu:async()=>false},
+      '../lib/bar':{...bar,getCachedEventBar:()=>[],getEventBar:async()=>[],buildBarMenu:()=>({pours:[],mixers:[],waters:[],cocktails:[recipe]})},
+      '../lib/drinks':{getSavedDrinks:async()=>[],getMyRecentDrinks:async()=>[],newOrderKey:()=>'order-key',createDrinkRequest:async(_e,order)=>{sent=order;return{request_id:'r'};}},
+      '../lib/sounds':{playSound(){}},'expo-haptics':{selectionAsync:async()=>{},notificationAsync:async()=>{},NotificationFeedbackType:{Success:1}},
+    });
+    let tree;await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}}));});
+    const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
+    await act(async()=>press('Cocktails').props.onPress());await act(async()=>press('Gin & tonic').props.onPress());
+    await act(async()=>press('Customise drink').props.onPress());await act(async()=>press('Strong').props.onPress());
+    assert.equal(press('Gin & tonic').props.accessibilityState.checked,true);
+    await act(async()=>press('Bring it to me').props.onPress());
+    await act(async()=>tree.root.findAllByType('TextInput').find(n=>n.props.accessibilityLabel==='Order note').props.onChangeText('Less sweet'));
+    await act(async()=>tree.root.findAllByType('Pressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes('Done'))).props.onPress());
+    await act(async()=>press('Send order').props.onPress());
+    assert.equal(sent.strength,'strong');assert.equal(sent.fulfilmentMode,'delivery');assert.equal(sent.notes,'Less sweet');assert.equal(sent.mixer,recipe.mixer);assert.equal(sent.serve.glass,'auto');
+    await act(async()=>tree.unmount());
+  });
+  await test('staff on-the-rocks selection queues only the spirit with regular ice', async () => {
+    const stock=[{kind:'alcohol',item_key:'bourbon',name:'Bourbon',available:true,quantity:2}];let sent;
+    const {ManualOrderSheet}=sourceModule('src/components/ManualOrderSheet.tsx',{...common,
+      './useKeyboardInset':{useKeyboardInset:()=>0},'../lib/supabase':{supabase:null},'../lib/bar':{...bar,getEventBar:async()=>stock},
+      '../lib/drinks':{getMyRecentDrinks:async()=>[],newOrderKey:()=>'staff-key',createDrinkRequest:async(_e,order)=>{sent=order;throw new Error('capture only');}},
+      'expo-haptics':{impactAsync:async()=>{},ImpactFeedbackStyle:{Light:1,Medium:2}},
+    });
+    let tree;await act(async()=>{tree=create(React.createElement(ManualOrderSheet,{eventId:'e',requests:[],visible:true,unrestricted:false,onClose(){},onCreated(){}}));});
+    const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
+    await act(async()=>press('Bourbon').props.onPress());await act(async()=>press('On the rocks').props.onPress());
+    await act(async()=>tree.root.findAllByType('TextInput').find(n=>n.props.placeholder==='Name or @handle').props.onChangeText('Guest'));
+    await act(async()=>tree.root.findAllByType('SpringPressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes('Add order for Guest'))).props.onPress());
+    assert.equal(sent.name,'Bourbon, on the rocks');assert.equal(sent.mixer,null);assert.equal(sent.serve.ratio,'1:0');assert.equal(sent.serve.ice,'regular');assert.equal(sent.serve.glass,'rocks');
+    await act(async()=>tree.unmount());
+  });
+  await test('rapid confirmation taps show one prompt and stale prompts cannot order after leaving', async () => {
+    const stock=[{kind:'alcohol',item_key:'beer',name:'Beer',available:true,quantity:2}];const prompts=[];let sent=0;
+    const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,
+      '../lib/supabase':{supabase:null},'../lib/events':{getGuestFullMenu:async()=>false},'../lib/bar':{...bar,getCachedEventBar:()=>stock,getEventBar:async()=>stock},
+      '../lib/preferences':{getPreferences:()=>({confirm_orders:true})},'../lib/dialogs':{AppAlert:{alert:(...args)=>prompts.push(args)}},
+      '../lib/drinks':{getSavedDrinks:async()=>[],getMyRecentDrinks:async()=>[],newOrderKey:()=>'key',createDrinkRequest:async()=>{sent++;return{request_id:'r'};}},
+      '../lib/sounds':{playSound(){}},'expo-haptics':{selectionAsync:async()=>{},notificationAsync:async()=>{},NotificationFeedbackType:{Success:1}},
+    });
+    let tree;const props={navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}};
+    await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,props));});
+    const send=()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Send order');
+    await act(async()=>{send().props.onPress();send().props.onPress();send().props.onPress();});assert.equal(prompts.length,1);
+    await act(async()=>prompts[0][2].find(b=>b.style==='cancel').onPress());
+    await act(async()=>send().props.onPress());assert.equal(prompts.length,2);
+    await act(async()=>tree.unmount());await act(async()=>prompts[1][2].find(b=>b.text==='Send order').onPress());assert.equal(sent,0);
+  });
+  await test('a slow staff order cannot overwrite the next form after closing and reopening', async () => {
+    const stock=[{kind:'alcohol',item_key:'bourbon',name:'Bourbon',available:true,quantity:2}];let finish;const sent=[];let refreshed=0;
+    const {ManualOrderSheet}=sourceModule('src/components/ManualOrderSheet.tsx',{...common,
+      './useKeyboardInset':{useKeyboardInset:()=>0},'../lib/supabase':{supabase:null},'../lib/bar':{...bar,getEventBar:async()=>stock},
+      '../lib/drinks':{getMyRecentDrinks:async()=>[],newOrderKey:()=>String(sent.length),createDrinkRequest:async(_e,order)=>{sent.push(order);if(sent.length===1)await new Promise(resolve=>finish=resolve);return{request_id:'r'+sent.length};}},
+      '../lib/sounds':{playSound(){}},'expo-haptics':{impactAsync:async()=>{},notificationAsync:async()=>{},ImpactFeedbackStyle:{Light:1,Medium:2},NotificationFeedbackType:{Success:1}},
+    });
+    const props={eventId:'e',requests:[],visible:true,unrestricted:false,onClose(){},onCreated(){refreshed++;if(refreshed===2)throw new Error('refresh failed after commit');}};
+    let tree;await act(async()=>{tree=create(React.createElement(ManualOrderSheet,props));});
+    const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
+    const person=()=>tree.root.findAllByType('TextInput').find(n=>n.props.placeholder==='Name or @handle');
+    const queue=()=>tree.root.findAllByType('SpringPressable').find(n=>n.findAllByType('Text').some(t=>String(t.children).startsWith('Add order for')));
+    await act(async()=>press('Bourbon').props.onPress());await act(async()=>press('On the rocks').props.onPress());await act(async()=>person().props.onChangeText('First'));
+    await act(async()=>{queue().props.onPress();});
+    await act(async()=>tree.update(React.createElement(ManualOrderSheet,{...props,visible:false})));
+    await act(async()=>tree.update(React.createElement(ManualOrderSheet,props)));
+    await act(async()=>press('Bourbon').props.onPress());await act(async()=>press('On the rocks').props.onPress());await act(async()=>person().props.onChangeText('Second'));
+    await act(async()=>{finish();await pause(1);});assert.equal(person().props.value,'Second');assert.equal(refreshed,1);
+    await act(async()=>queue().props.onPress());assert.equal(sent.length,2);assert.equal(sent[1].forName,'Second');assert.equal(refreshed,2);
+    assert.ok(tree.root.findAllByType('AnimatedText').some(n=>n.children.includes('On the board')));
+    await act(async()=>tree.unmount());
+  });
+  await test('custom bar orders take base, mixer and add without search or a required name', async () => {
+    const stock=[{kind:'alcohol',item_key:'bourbon',name:'Bourbon',available:true,quantity:2},{kind:'mixer',item_key:'coke',name:'Coke',available:true,quantity:2}];let sent;
+    const {ManualOrderSheet}=sourceModule('src/components/ManualOrderSheet.tsx',{...common,
+      './useKeyboardInset':{useKeyboardInset:()=>0},'../lib/supabase':{supabase:null},'../lib/bar':{...bar,getEventBar:async()=>stock},
+      '../lib/drinks':{getMyRecentDrinks:async()=>[],newOrderKey:()=>'fast-key',createDrinkRequest:async(_e,order)=>{sent=order;return{request_id:'r'};}},
+      '../lib/sounds':{playSound(){}},'expo-haptics':{impactAsync:async()=>{},notificationAsync:async()=>{},ImpactFeedbackStyle:{Light:1,Medium:2},NotificationFeedbackType:{Success:1}},
+    });
+    let tree;await act(async()=>{tree=create(React.createElement(ManualOrderSheet,{eventId:'e',requests:[],visible:true,unrestricted:false,onClose(){},onCreated(){}}));});
+    const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
+    assert.ok(press('Bourbon'));assert.ok(press('Coke'));assert.equal(press('Coke').props.disabled,true);
+    assert.equal(tree.root.findAllByType('TextInput').some(n=>n.props.accessibilityLabel==='Search bar menu'),false);
+    await act(async()=>press('Bourbon').props.onPress());assert.equal(press('Coke').props.disabled,false);
+    await act(async()=>press('Coke').props.onPress());
+    assert.equal(tree.root.findAllByType('TextInput').some(n=>n.props.autoFocus),false);
+    await act(async()=>tree.root.findAllByType('SpringPressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes('Add to bar'))).props.onPress());
+    assert.equal(sent.alcohol,'Bourbon');assert.equal(sent.mixer,'Coke');assert.equal(sent.forName,'Walk-up');assert.equal(sent.serve.ice,'regular');
+    await act(async()=>tree.unmount());
+  });
+  await test('gallery tab selects and saves a subset without opening the separate screen', async () => {
+    let finish;let haptics=0;const exported=[];
+    const photos=[1,2,3].map(n=>({id:String(n),event_id:'e',uploader_id:n===2?'other':'g',storage_path:'e/g/'+n+'.jpg',signed_url:'url'+n,taken_at:new Date().toISOString()}));
+    const {InlineEventGallery}=sourceModule('src/components/InlineEventGallery.tsx',{...common,'expo-haptics':{impactAsync:async()=>{haptics++;},ImpactFeedbackStyle:{Medium:2}},'../lib/gallery':{getEventPhotos:async()=>photos,exportEventGallery:async(targets)=>{exported.push(targets.map(p=>p.id));await new Promise(resolve=>finish=resolve);return targets.length;}}});
+    let tree;await act(async()=>{tree=create(React.createElement(InlineEventGallery,{eventId:'e',title:'Night',initialPhotos:photos,userId:'g',manage:false,canUpload:true,onCamera(){}}));});
+    const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
+    assert.equal(press('Event photo 1').props.delayLongPress,750);
+    await act(async()=>press('Event photo 1').props.onLongPress());assert.equal(haptics,1);
+    await act(async()=>press('Event photo 1').props.onLongPress());assert.equal(haptics,1);
+    await act(async()=>press('Event photo 3').props.onPress());
+    await act(async()=>{press('Save selected photos').props.onPress();press('Save selected photos').props.onPress();});
+    assert.deepEqual(exported,[['1','3']]);
+    await act(async()=>{finish();await pause(1);});await act(async()=>press('Event photo 2').props.onPress());
+    assert.equal(Boolean(tree.root.findAllByType('IconButton').find(n=>n.props.accessibilityLabel==='Delete selected photos')),false);
+    await act(async()=>tree.unmount());
+  });
+  await test('gallery tab opens large previews, saves an individual original and keeps every photo inline', async () => {
+    const exported=[];let camera=0;
+    const photos=Array.from({length:21},(_,n)=>({id:String(n+1),event_id:'e',uploader_id:'other',signed_url:'url'+n,storage_path:'e/'+n+'.jpg'}));
+    const {InlineEventGallery}=sourceModule('src/components/InlineEventGallery.tsx',{...common,'../lib/gallery':{getEventPhotos:async()=>photos,exportEventGallery:async(targets)=>{exported.push(targets.map(p=>p.id));return targets.length;}}},fastClock);
+    let tree;await act(async()=>{tree=create(React.createElement(InlineEventGallery,{eventId:'e',title:'Night',initialPhotos:photos,userId:'g',manage:false,canUpload:true,onCamera(){camera++;}}));});
+    const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
+    const textButton=text=>tree.root.findAllByType('Pressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes(text)));
+    assert.equal(tree.root.findAllByType('Pressable').filter(n=>n.props.accessibilityLabel?.startsWith('Event photo ')).length,18);
+    assert.equal(tree.root.findAllByType('Text').some(t=>/full gallery/i.test(t.children.join(''))),false);
+    await act(async()=>tree.root.findAllByType('SpringPressable').find(n=>n.props.accessibilityLabel==='Take photo').props.onPress());assert.equal(camera,1);
+    await act(async()=>textButton('Show more photos').props.onPress());assert.ok(press('Event photo 21'));
+    await act(async()=>press('Event photo 20').props.onPress());assert.equal(tree.root.findByType('Modal').props.visible,true);
+    const large=tree.root.findAll(n=>n.props.contain===true&&n.props.photo?.id==='20');assert.ok(large.length>0);
+    assert.equal(tree.root.findAllByType('IconButton').some(n=>n.props.accessibilityLabel==='Delete photo'),false);
+    await act(async()=>{textButton('Save photo').props.onPress();await pause(15);});assert.deepEqual(exported,[['20']]);
+    assert.equal(tree.root.findByType('Modal').props.visible,false);await act(async()=>tree.unmount());
+  });
+  await test('gallery haptic failure keeps inline selection usable', async () => {
+    let haptics=0;const photo={id:'p',uploader_id:'g',signed_url:'url',storage_path:'e/p.jpg'};
+    const {InlineEventGallery}=sourceModule('src/components/InlineEventGallery.tsx',{...common,'expo-haptics':{impactAsync:async()=>{haptics++;throw new Error('Unavailable');},ImpactFeedbackStyle:{Medium:2}},'../lib/gallery':{getEventPhotos:async()=>[photo]}});
+    let tree;await act(async()=>{tree=create(React.createElement(InlineEventGallery,{eventId:'e',title:'Night',initialPhotos:[photo],userId:'g',manage:false,canUpload:true,onCamera(){}}));});
+    await act(async()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Event photo 1').props.onLongPress());
+    assert.equal(haptics,1);assert.ok(tree.root.findAllByType('Pressable').some(n=>n.props.accessibilityLabel==='Save selected photos'&&!n.props.disabled));await act(async()=>tree.unmount());
+  });
+  await test('an empty Home priority slot has no caught-up message or reserved height', async () => {
+    const {HomePriorityAlerts}=sourceModule('src/components/HomePriorityAlerts.tsx',{...common,'./ProfileAvatar':{ProfileAvatar:'ProfileAvatar'},'../lib/supabase':{supabase:null,getSessionUser:async()=>({data:{user:{id:'viewer'}}})},'../lib/friends':{getPendingFriendRequests:async()=>[]},'../lib/activity':{getPriorityActivity:async()=>[]}});
+    let tree;await act(async()=>{tree=create(React.createElement(HomePriorityAlerts,{availableHeight:500,invitations:[],responding:new Set(),onInvite(){},onOpen(){},onProfile(){}}));});
+    assert.equal(tree.root.findAllByType('Text').length,0);const slot=tree.root.findAllByType('View').find(n=>n.props.testID==='home-priority-slot');assert.equal(slot.props.style[1].height,0);await act(async()=>tree.unmount());
+  });
+  await test('gallery image refreshes a failed URL once and offers an explicit retry afterward', async () => {
+    let calls=0;
+    const {GalleryImage}=sourceModule('src/components/GalleryImage.tsx',{...common,'../lib/gallery':{refreshEventPhotoUrl:async()=>{calls++;return'fresh-'+calls;}}});
+    let tree;await act(async()=>{tree=create(React.createElement(GalleryImage,{photo:{id:'p',signed_url:'expired',storage_path:'e/p.jpg'}}));});
+    await act(async()=>tree.root.findByType('Image').props.onError());assert.equal(calls,1);assert.equal(tree.root.findByType('Image').props.source.uri,'fresh-1');
+    await act(async()=>tree.root.findByType('Image').props.onError());assert.equal(calls,1);
+    await act(async()=>tree.root.findByType('Pressable').props.onPress());assert.equal(calls,2);assert.equal(tree.root.findByType('Image').props.source.uri,'fresh-2');
+    await act(async()=>tree.unmount());
+  });
+  await test('camera uploads read native file bytes directly and reject an empty file', async () => {
+    let empty=false,uploaded=0;
+    class File{constructor(uri){assert.equal(uri,'file:///camera.jpg');}async arrayBuffer(){return new ArrayBuffer(empty?0:4);}}
+    const gallery=sourceModule('src/lib/gallery.ts',{'./supabase':{getSessionUser:async()=>({data:{user:{id:'g'}}}),supabase:{storage:{from:()=>({upload:async(_p,body)=>{uploaded++;assert.equal(body.byteLength,4);return{error:null};},createSignedUrl:async()=>({data:{signedUrl:'signed'}})})},from:()=>({insert:()=>({select:()=>({single:async()=>({data:{id:'p',event_id:'e',uploader_id:'g',storage_path:'path'}})})})})}},'expo-file-system':{File},'expo-media-library/legacy':{},'react-native':native,'./network':net});
+    assert.equal((await gallery.uploadEventPhoto('e','file:///camera.jpg')).signed_url,'signed');assert.equal(uploaded,1);
+    empty=true;await assert.rejects(gallery.uploadEventPhoto('e','file:///camera.jpg'),/empty/);assert.equal(uploaded,1);
+  });
+  await test('activity history marks alerts read and opens only known app destinations', async () => {
+    let rows=Array.from({length:6},(_,n)=>({id:'a'+n,kind:'event-update',title:'Activity '+n,body:'An update',data:{screen:'EventDetails',eventId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},created_at:'2026-10-16T04:00:00Z',read_at:null}));const opened=[],marked=[];
+    const {HomeActivity}=sourceModule('src/components/HomeActivity.tsx',{...common,'../lib/supabase':{supabase:null,getSessionUser:async()=>({data:{user:{id:'g'}}})},'../lib/refresh':sourceModule('src/lib/refresh.ts',{},fastClock),'../lib/activity':{getMyActivity:async()=>({items:rows,unread:rows.filter(r=>!r.read_at).length}),markActivityRead:async(ids)=>{marked.push(ids);rows=rows.map(r=>!ids||ids.includes(r.id)?{...r,read_at:'now'}:r);}}},fastClock);
+    let tree;await act(async()=>{tree=create(React.createElement(HomeActivity,{onOpen:d=>opened.push(d)}));});
+    const button=text=>tree.root.findAllByType('Pressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes(text)));
+    assert.equal(tree.root.findAllByType('Text').some(t=>t.children.includes('Activity 5')),false);
+    await act(async()=>button('View all activity').props.onPress());assert.ok(tree.root.findAllByType('Text').some(t=>t.children.includes('Activity 5')));
+    await act(async()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel?.startsWith('Unread: Activity 0')).props.onPress());
+    assert.equal(marked[0].join(','),'a0');assert.equal(opened[0].screen,'EventDetails');
+    await act(async()=>button('Mark all read').props.onPress());assert.equal(marked[1],undefined);
+    await act(async()=>tree.unmount());
+  });
+  await test('popup close cross cancels safely and never invokes a destructive action', async () => {
+    let cancelled=0,deleted=0;
+    const dialogs=sourceModule('src/lib/dialogs.ts');
+    const {AppDialogHost}=sourceModule('src/components/AppDialogHost.tsx',{...common,'../lib/dialogs':dialogs},fastClock);
+    let tree;await act(async()=>{tree=create(React.createElement(AppDialogHost));dialogs.AppAlert.alert('Delete?','Confirm',[{text:'Keep',style:'cancel',onPress:()=>cancelled++},{text:'Delete',style:'destructive',onPress:()=>deleted++}]);});
+    await act(async()=>{tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Close notice').props.onPress();await pause(4);});
+    assert.equal(cancelled,1);assert.equal(deleted,0);assert.equal(dialogs.getDialog(),null);
+    await act(async()=>tree.unmount());
+  });
+  await test('Home shares a three-alert budget, excludes routine traffic and duplicate bartender alerts', async () => {
+    const priority=sourceModule('src/lib/homePriority.ts');
+    const activity=(kind,id,extra={})=>({id,kind,title:id,body:id,data:{screen:'EventDetails'},created_at:'2026-10-16T04:00:00Z',read_at:null,...extra});
+    const rows=priority.homePriorityItems([{friendship_id:'f',created_at:'2026-10-16T01:00:00Z'}],[{request_id:'b',created_at:'2026-10-16T02:00:00Z'}],[
+      activity('drink-ready','drink'),activity('new-order','order'),activity('event-update','update'),activity('event-ended','end'),activity('event-invite','direct'),
+      activity('event-invite','duplicate',{data:{screen:'Home',inviteRequestId:'b'}}),activity('event-access','access'),activity('event-invite','read',{read_at:'now'}),
+    ]);
+    assert.equal(rows.map(r=>r.key).join(','),'bartender:b,friend:f,activity:access,activity:direct');
+    assert.equal(priority.homeAlertCapacity(1000),3);assert.equal(priority.homeAlertCapacity(210),3);assert.equal(priority.homeAlertCapacity(94),1);assert.equal(priority.homeAlertCapacity(35),0);
+    assert.equal(priority.homeAlertCapacity(210,2),1);
+    for(const scale of [1,1.3,2])for(const height of [0,35,94,210,400,1000]){const cap=priority.homeAlertCapacity(height,scale);assert.ok(cap<=3);if(cap)assert.ok(cap*priority.homeAlertRowHeight(scale)<=height);}
+  });
+  await test('bottle and cocktail gradients pass the native SVG extractor without invalid offsets', async () => {
+    const warnings=[];
+    const extract=sourceModule('node_modules/react-native-svg/src/lib/extract/extractGradient.ts',{
+      react:React,'react-native':{processColor:()=>0xff112233},'./extractOpacity':{__esModule:true,default:()=>1},'./extractTransform':{__esModule:true,default:()=>null},'../units':{__esModule:true,default:{objectBoundingBox:0}},
+    },{console:{...console,warn:(message)=>warnings.push(message)}}).default;
+    const artwork=sourceModule('src/components/DrinkArtwork.tsx',common);
+    let tree;await act(async()=>{tree=create(React.createElement(React.Fragment,null,React.createElement(artwork.BottleArtwork,{itemKey:'bourbon',tint:'#A06832'}),React.createElement(artwork.CocktailArtwork,{name:'Negroni',tint:'#CE5A29'})));});
+    const gradients=tree.root.findAllByType('LinearGradient').map(node=>extract(node.props,null));
+    assert.equal(gradients.length,4);assert.equal(warnings.length,0);
+    assert.ok(gradients.some(g=>g.gradient.some((value,index)=>index%2===0&&value===0.22)));
+    await act(async()=>tree.unmount());
+  });
+  await test('Home priority query filters unread important alerts before limiting and checks the recipient', async () => {
+    const calls=[];const query=new Proxy({then:resolve=>resolve({data:[],error:null})},{get(target,key){if(key==='then')return target.then;return(...args)=>{calls.push([key,...args]);return query;};}});
+    const activity=sourceModule('src/lib/activity.ts',{'./supabase':{supabase:{from:()=>query},getSessionUser:async()=>({data:{user:{id:'viewer'}}})},'./network':net});
+    await activity.getPriorityActivity();
+    assert.ok(calls.some(c=>c[0]==='eq'&&c[1]==='recipient'&&c[2]==='viewer'));
+    assert.ok(calls.some(c=>c[0]==='is'&&c[1]==='read_at'&&c[2]===null));
+    assert.equal(calls.find(c=>c[0]==='in')[2].join(','),'event-invite,event-access');
+    assert.ok(calls.findIndex(c=>c[0]==='in')<calls.findIndex(c=>c[0]==='limit'));assert.equal(calls.find(c=>c[0]==='limit')[1],5);
+  });
+  await test('Home renders one bounded priority list and friend responses cannot double-submit', async () => {
+    let finish,answered=0;let friends=Array.from({length:8},(_,n)=>({friendship_id:'f'+n,profile_id:'p'+n,display_name:'Friend '+n,created_at:'2026-10-16T04:00:00Z'}));
+    const {HomePriorityAlerts}=sourceModule('src/components/HomePriorityAlerts.tsx',{...common,'./ProfileAvatar':{ProfileAvatar:'ProfileAvatar'},'../lib/supabase':{supabase:null,getSessionUser:async()=>({data:{user:{id:'viewer'}}})},'../lib/refresh':sourceModule('src/lib/refresh.ts',{},fastClock),'../lib/friends':{getPendingFriendRequests:async()=>friends,respondFriendRequest:async(id)=>{answered++;await new Promise(resolve=>finish=resolve);friends=friends.filter(f=>f.friendship_id!==id);}},'../lib/activity':{getPriorityActivity:async()=>[],markActivityRead:async()=>{}}},fastClock);
+    let tree;await act(async()=>{tree=create(React.createElement(HomePriorityAlerts,{invitations:[{request_id:'b',event_title:'Tonight',host_name:'Sam',created_at:'2026-10-16T03:00:00Z'}],responding:new Set(),onInvite(){},onOpen(){},onProfile(){}}));});
+    const slot=()=>tree.root.findAllByType('View').find(n=>n.props.testID==='home-priority-slot');
+    await act(async()=>slot().props.onLayout({nativeEvent:{layout:{height:1000}}}));
+    const accepts=()=>tree.root.findAllByType('Pressable').filter(n=>n.props.accessibilityLabel?.startsWith('Accept '));
+    assert.equal(accepts().length,3);assert.equal(tree.root.findAllByType('ScrollView').length,0);
+    await act(async()=>{accepts()[0].props.onPress();accepts()[0].props.onPress();});assert.equal(answered,1);
+    await act(async()=>{finish();await pause(2);});
+    await act(async()=>slot().props.onLayout({nativeEvent:{layout:{height:94}}}));assert.equal(accepts().length,1);
+    await act(async()=>slot().props.onLayout({nativeEvent:{layout:{height:35}}}));assert.equal(accepts().length,0);
+    await act(async()=>tree.unmount());
+  });
+  await require('./stock-feature-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
   console.log(`PRODUCTION_REGRESSIONS_OK ${passed} passed`);
-})().catch((error) => { console.error(error); process.exitCode = 1; });
+})().catch((error) => { console.error(error); process.exit(1); });

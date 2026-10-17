@@ -79,6 +79,10 @@ export async function signInAsGuest(displayName: string) {
   if (!supabase) throw new Error('Supabase is not configured.');
   const name = displayName.trim().slice(0, 50);
   if (!name) throw new Error('A name is required.');
+  // A restored or newly signed-in member must never be replaced by an anonymous account.
+  const existing = await getSessionUser();
+  if (existing.error) throw existing.error;
+  if (existing.data.user) return { user: existing.data.user, session: (await supabase.auth.getSession()).data.session };
   const { data, error } = await supabase.auth.signInAnonymously({ options: { data: { display_name: name } } });
   if (error) throw error;
   return data;

@@ -1,4 +1,5 @@
 import { getSessionUser, supabase } from './supabase';
+import { localTimeZone } from './eventClock';
 
 export type EventType = 'wedding' | 'party' | 'festival' | 'break' | 'tea' | 'meal' | 'other';
 export type EventRole = 'bartender' | 'host' | 'guest';
@@ -25,6 +26,7 @@ export type DrinkEvent = {
   ended_by: string | null;
   guests_can_order_anything: boolean;
   visibility: 'public' | 'private';
+  time_zone?: string;
 };
 
 export type DraftPerson = {
@@ -86,6 +88,7 @@ export async function createEvent(input: {
       input_starts_at: input.startsAt ?? new Date().toISOString(),
       input_visibility: input.visibility ?? 'private',
       input_own_role: input.ownRole ?? 'host',
+      input_time_zone: localTimeZone(),
       input_people: (input.people ?? []).map((person) => ({
         user_id: person.userId ?? null,
         name: person.name.trim(),
@@ -129,6 +132,13 @@ export async function getEventDrinkServers(eventId: string) {
     if (!data || data.length < pageSize) break;
   }
   return servers;
+}
+
+/** Aggregate on the server; a busy event should not download one row per historical pour. */
+export async function getEventServerCounts(eventId: string): Promise<Array<{ served_by: string; serves: number }>> {
+  const { data, error } = await requireClient().rpc('get_event_server_counts', { target_event_id: eventId });
+  if (error) throw error;
+  return (data ?? []).map((row: { served_by: string; serves: number | string }) => ({ served_by: row.served_by, serves: Number(row.serves) }));
 }
 
 /** Events the viewer can still walk back into: live first, then the soonest upcoming. */

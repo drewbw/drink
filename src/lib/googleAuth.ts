@@ -85,7 +85,7 @@ export async function signInWithGoogle(): Promise<GoogleAuthResult> {
     result = await WebBrowser.openAuthSessionAsync(data.url, authRedirectUrl);
   } catch (error) {
     const persistedSession = await waitForPersistedSession();
-    if (persistedSession) return { status: 'success', session: persistedSession };
+    if (persistedSession && !persistedSession.user.is_anonymous) return { status: 'success', session: persistedSession };
     if (isNetworkFailure(error)) {
       throw new Error('Google sign-in did not finish. Please try again.');
     }
@@ -96,7 +96,7 @@ export async function signInWithGoogle(): Promise<GoogleAuthResult> {
     // Android Custom Tabs can dismiss a fraction before Linking delivers the callback.
     // Give the app-level callback enough time to persist that already-completed session.
     const persistedSession = await waitForPersistedSession(6000);
-    return persistedSession
+    return persistedSession && !persistedSession.user.is_anonymous
       ? { status: 'success', session: persistedSession }
       : { status: 'cancelled' };
   }
@@ -106,8 +106,8 @@ export async function signInWithGoogle(): Promise<GoogleAuthResult> {
     session = await completeAuthFromUrl(result.url);
   } catch (error) {
     session = await waitForPersistedSession();
-    if (!session) throw error;
+    if (!session || session.user.is_anonymous) throw error;
   }
-  if (!session) throw new Error('Google did not return a valid sign-in session.');
+  if (!session || session.user.is_anonymous) throw new Error('Google did not return a valid sign-in session.');
   return { status: 'success', session };
 }

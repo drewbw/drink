@@ -3,7 +3,12 @@
     "name": "DRINK2",
     "slug": "drink2",
     "scheme": "drink2",
-    "version": "1.0.2",
+    "version": "1.0.4",
+    "runtimeVersion": { "policy": "appVersion" },
+    "updates": {
+      "url": "https://u.expo.dev/d2728d28-defc-432f-b974-80d91f37c451",
+      "checkAutomatically": "NEVER"
+    },
     "platforms": [
       "ios",
       "android"
@@ -47,7 +52,6 @@
       ],
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
         "android.permission.READ_MEDIA_IMAGES"
       ]

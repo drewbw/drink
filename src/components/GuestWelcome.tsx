@@ -1,6 +1,7 @@
+import { AppAlert as Alert } from '../lib/dialogs';
 import { useState } from 'react';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Entrance, SpringPressable, WiggleIcon, WigglePressable } from './Motion';
@@ -36,7 +37,7 @@ export function GuestWelcome({ onSignIn }: Props) {
       <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
           <View style={styles.content}>
-            <Entrance delay={40}><Text style={styles.wordmark}>DRINK2</Text></Entrance>
+            <Entrance delay={40}><Text style={styles.wordmark}>drink2</Text></Entrance>
             <Entrance delay={110} distance={22}>
               <Text accessibilityRole="header" style={styles.title}>You are{`\n`}on the list.</Text>
               <Text style={styles.body}>Tell the bar what to call you and you are in. No password, no email.</Text>
@@ -82,7 +83,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
   flex: { flex: 1 },
   content: { flex: 1, justifyContent: 'center', paddingHorizontal: 24 },
-  wordmark: { color: colors.muted, fontFamily: fonts.medium, fontSize: 11, letterSpacing: 3.6, marginBottom: 26 },
+  wordmark: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 21, letterSpacing: -1, marginBottom: 26 },
   title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 42, lineHeight: 48, letterSpacing: -2 },
   body: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 20, maxWidth: 290, marginTop: 16 },
   label: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.2, marginTop: 40, marginBottom: 10 },

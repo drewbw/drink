@@ -9,15 +9,10 @@ type BrandProps = {
 
 export function Brand({ compact = false, inverse = false }: BrandProps) {
   const foreground = inverse ? colors.inverse : colors.ink;
-  const background = inverse ? colors.inverse : colors.ink;
-  const markText = inverse ? colors.ink : colors.inverse;
 
   return (
     <View style={styles.row}>
-      <View style={[styles.mark, compact && styles.compactMark, { backgroundColor: background }]}>
-        <Text style={[styles.markText, compact && styles.compactMarkText, { color: markText }]}>D</Text>
-      </View>
-      <Text style={[styles.wordmark, compact && styles.compactWordmark, { color: foreground }]}>DRINK2</Text>
+      <Text style={[styles.wordmark, compact && styles.compactWordmark, { color: foreground }]}>drink2</Text>
     </View>
   );
 }
@@ -52,11 +47,11 @@ const styles = StyleSheet.create({
   },
   wordmark: {
     fontFamily: fonts.extraBold,
-    fontSize: 15,
-    letterSpacing: 2.3,
+    fontSize: 24,
+    letterSpacing: -1.5,
   },
   compactWordmark: {
-    fontSize: 13,
-    letterSpacing: 2,
+    fontSize: 20,
+    letterSpacing: -1.2,
   },
 });

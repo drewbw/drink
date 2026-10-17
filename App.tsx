@@ -1,9 +1,11 @@
+import { AppAlert as Alert } from './src/lib/dialogs';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, StyleSheet, View } from 'react-native';
 import { createNavigationContainerRef, NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { Session } from '@supabase/supabase-js';
 import { StatusBar } from 'expo-status-bar';
+import type { NotificationResponse } from 'expo-notifications';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   Manrope_400Regular,
@@ -26,17 +28,23 @@ import { EventDetailsScreen } from './src/screens/EventDetailsScreen';
 import { JoinEventScreen } from './src/screens/JoinEventScreen';
 import { JoinRoleScreen } from './src/screens/JoinRoleScreen';
 import { EventWrappedScreen } from './src/screens/EventWrappedScreen';
-import { EventGalleryScreen } from './src/screens/EventGalleryScreen';
 import { EventCameraScreen } from './src/screens/EventCameraScreen';
 import { DrinkRequestScreen } from './src/screens/DrinkRequestScreen';
 import { BarStockScreen } from './src/screens/BarStockScreen';
 import { GuestWelcome } from './src/components/GuestWelcome';
+import { AccountPrompt } from './src/components/AccountPrompt';
+import { EventAccessPrompts } from './src/components/EventAccessPrompts';
+import { AppUpdatePrompt } from './src/components/AppUpdatePrompt';
+import { ServiceNotices } from './src/components/ServiceNotices';
+import { NewYearCelebration } from './src/components/NewYearCelebration';
+import { acceptGuestUpgradeLink, finishGuestUpgrade } from './src/lib/guestUpgrade';
 import { extractInviteRole, extractInviteToken } from './src/lib/invites';
 import type { EventRole } from './src/lib/events';
 import { isSupabaseConfigured, restorePersistedSession, supabase } from './src/lib/supabase';
-import { configureNotificationPresentation, Notifications, registerPushNotifications } from './src/lib/notifications';
-import { getPendingFriendRequests } from './src/lib/friends';
-import { getMyProfile } from './src/lib/profile';
+import { configureNotificationPresentation, Notifications, registerPushNotifications, subscribePushTokenChanges } from './src/lib/notifications';
+import { getNotificationDestination, type NotificationDestination } from './src/lib/notificationDestination';
+
+
 import { completeAuthFromUrl } from './src/lib/googleAuth';
 import type { RootStackParamList } from './src/navigation/types';
 import { colors } from './src/theme';
@@ -45,6 +53,7 @@ import { LoadFailure } from './src/components/LoadFailure';
 import { loadPreferences, resetPreferences, getPreferences } from './src/lib/preferences';
 import { initializeSounds, playSound, releaseSounds } from './src/lib/sounds';
 import { AppErrorBoundary } from './src/components/AppErrorBoundary';
+import { AppDialogHost } from './src/components/AppDialogHost';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
@@ -85,14 +94,54 @@ function DrinkApp() {
   }, []);
   const [isReady, setIsReady] = useState(!isSupabaseConfigured);
   const [navigationReady, setNavigationReady] = useState(false);
-  const [pendingInvite, setPendingInvite] = useState<{ token: string; role: EventRole | null } | null>(null);
-  const [pendingNotificationEventId, setPendingNotificationEventId] = useState<string | null>(null);
-  const [pendingNotificationScreen, setPendingNotificationScreen] = useState<'Home' | 'Friends' | null>(null);
+  const [activeRoute, setActiveRoute] = useState<string | undefined>();
+  const [activeEventId, setActiveEventId] = useState<string | null>(null);
+  const [newYearOpen, setNewYearOpen] = useState(false);
+  const captureRoute = () => {
+    const current = navigationRef.getCurrentRoute();
+    setActiveRoute(current?.name);
+    setActiveEventId(current?.params && 'eventId' in current.params && typeof current.params.eventId === 'string' ? current.params.eventId : null);
+  };
+  const [accessPromptOpen, setAccessPromptOpen] = useState(false);
+  const [accountPromptOpen, setAccountPromptOpen] = useState(false);
+  const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
+  const [serviceNoticeOpen, setServiceNoticeOpen] = useState(false);
+  const accountEvent = useRef<string | null>(null);
+  const openAccount = (screen: 'SignIn' | 'SignUp') => {
+    const current = navigationRef.getCurrentRoute();
+    accountEvent.current = current?.params && 'eventId' in current.params && typeof current.params.eventId === 'string' ? current.params.eventId : null;
+    navigationRef.navigate(screen);
+  };
+  const [pendingInvite, setPendingInvite] = useState<{ token: string; role: EventRole | null; accountRequired: boolean } | null>(null);
+  const [pendingNotification, setPendingNotification] = useState<NotificationDestination | null>(null);
+  const handledNotificationResponses = useRef(new Set<string>());
   const [wantsSignIn, setWantsSignIn] = useState(false);
-  const friendPromptedUserId = useRef<string | null>(null);
+
   const [startupError, setStartupError] = useState(false);
   const [startupAttempt, setStartupAttempt] = useState(0);
   const [fontWaitExpired, setFontWaitExpired] = useState(false);
+  const completePermanentAuth = useCallback((next: Session) => {
+    if (!next.user.is_anonymous) {
+      authenticate(next);
+      if (navigationRef.isReady() && navigationRef.getRootState()?.routeNames.includes('Home')) navigationRef.resetRoot({ index: 0, routes: [{ name: 'Home' }] });
+    }
+  }, [authenticate]);
+  useEffect(() => {
+    if (!session || session.user.is_anonymous) return;
+    // Import Google defaults once; profile edits always win on later sign-ins.
+    if (supabase) void withTimeout(supabase.rpc('sync_google_profile_defaults')).catch(() => undefined);
+    if (pendingInvite) return;
+    // Auth callbacks cannot await Supabase calls while its session lock is held.
+    const timer = setTimeout(() => { void finishGuestUpgrade().then(() => {
+      if (!navigationRef.isReady()) return;
+      if (accountEvent.current) {
+        const eventId = accountEvent.current;
+        accountEvent.current = null;
+        navigationRef.resetRoot({ index: 1, routes: [{ name: 'Home' }, { name: 'EventDetails', params: { eventId } }] });
+      } else if (['SignIn','SignUp'].includes(navigationRef.getCurrentRoute()?.name ?? '')) navigationRef.resetRoot({ index: 0, routes: [{ name: 'Home' }] });
+    }).catch(() => Alert.alert('Could not move your guest history', 'Your account is signed in. Reopen the invitation to rejoin; your guest history has been kept.')); }, 0);
+    return () => clearTimeout(timer);
+  }, [pendingInvite, session?.user.id, session?.user.is_anonymous]);
   useEffect(() => {
     initializeSounds();
     const timer = setTimeout(() => setFontWaitExpired(true), 8_000);
@@ -136,7 +185,7 @@ function DrinkApp() {
   }, [startupAttempt]);
 
   useEffect(() => {
-    const captureLink = (url: string | null) => {
+    const captureLink = async (url: string | null) => {
       if (!url) return;
       if (url.includes('auth/callback')) {
         void completeAuthFromUrl(url).catch(() => {
@@ -146,30 +195,40 @@ function DrinkApp() {
       }
       const token = extractInviteToken(url);
       if (!token) return;
+      await acceptGuestUpgradeLink(url);
       setWantsSignIn(false);
-      setPendingInvite({ token, role: extractInviteRole(url) });
+      const params = new URL(url).searchParams;
+      setPendingInvite({ token, role: extractInviteRole(url), accountRequired: /^[a-f0-9]{64}$/.test(params.get('guest_link') ?? '') || params.get('account') === '1' });
     };
 
     void Linking.getInitialURL().then(captureLink).catch(() => undefined);
-    const subscription = Linking.addEventListener('url', ({ url }) => captureLink(url));
+    const subscription = Linking.addEventListener('url', ({ url }) => { void captureLink(url).catch(() => Alert.alert('Could not open invitation', 'Please open the invitation again.')); });
     return () => subscription.remove();
   }, []);
 
   // A guest invite opens the name-only door instead. Host and bartender invites still need a
   // real account, because those roles come back to the app and rely on push.
-  const guestArriving = Boolean(pendingInvite && pendingInvite.role === 'guest' && !session && !wantsSignIn);
+  const guestArriving = Boolean(pendingInvite && !pendingInvite.accountRequired && (!pendingInvite.role || pendingInvite.role === 'guest') && !session && !wantsSignIn);
 
   useEffect(() => {
     if (!navigationReady || !pendingInvite) return;
-    if (!session) {
+    if (!session || (pendingInvite.accountRequired && session.user.is_anonymous)) {
       if (guestArriving) return;
       if (navigationRef.getCurrentRoute()?.name !== 'SignIn') navigationRef.navigate('SignIn');
       return;
     }
 
+    let active = true;
     const { token, role } = pendingInvite;
-    setPendingInvite(null);
-    navigationRef.navigate('JoinRole', { token, role: role ?? undefined, autoJoin: Boolean(role) });
+    // Complete the identity transfer before creating a membership for the permanent account.
+    void finishGuestUpgrade().then(() => {
+      if (!active || !navigationRef.isReady()) return;
+      setPendingInvite(null);
+      navigationRef.navigate('JoinRole', { token, role: role ?? 'guest', autoJoin: true });
+    }).catch(() => {
+      if (active) Alert.alert('Could not link your guest profile', 'Please try opening the invitation again. Your guest orders have been kept.');
+    });
+    return () => { active = false; };
   }, [guestArriving, navigationReady, pendingInvite, session]);
 
   useEffect(() => {
@@ -187,55 +246,36 @@ function DrinkApp() {
         if (getPreferences().push_enabled) void registerPushNotifications();
       }
     });
-    const tokenListener = Notifications.addPushTokenListener(() => { void registerPushNotifications(); });
+    const tokenListener = subscribePushTokenChanges(() => { void registerPushNotifications(); });
     return () => { active = false; listener.remove(); tokenListener.remove(); };
   }, [authenticate, session?.user.id]);
 
   useEffect(() => {
-    const captureNotification = (response: ReturnType<typeof Notifications.getLastNotificationResponse>) => {
+    const sdk = Notifications;
+    if (!sdk) return;
+    const captureNotification = (response: NotificationResponse | null) => {
       if (!response) return;
+      const key = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+      if (handledNotificationResponses.current.has(key)) return;
+      handledNotificationResponses.current.add(key);
+      if (handledNotificationResponses.current.size > 50) handledNotificationResponses.current.delete(handledNotificationResponses.current.values().next().value!);
       const data = response.notification.request.content.data;
-      if (data?.screen === 'Friends' || data?.screen === 'Home') setPendingNotificationScreen(data.screen);
-      else if (typeof data?.eventId === 'string') setPendingNotificationEventId(data.eventId);
-      void Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
+      const destination = getNotificationDestination(data ?? {});
+      if (destination) setPendingNotification(destination);
+      void sdk.clearLastNotificationResponseAsync().catch(() => undefined);
     };
-    try { captureNotification(Notifications.getLastNotificationResponse()); } catch { /* Unsupported host. */ }
-    const subscription = Notifications.addNotificationResponseReceivedListener(captureNotification);
+    try { captureNotification(sdk.getLastNotificationResponse()); } catch { /* Unsupported host. */ }
+    const subscription = sdk.addNotificationResponseReceivedListener(captureNotification);
     return () => subscription.remove();
   }, []);
 
   useEffect(() => {
-    if (!navigationReady || !session || !pendingNotificationEventId) return;
-    const eventId = pendingNotificationEventId;
-    setPendingNotificationEventId(null);
-    navigationRef.navigate('EventDetails', { eventId });
-  }, [navigationReady, pendingNotificationEventId, session]);
-
-  useEffect(() => {
-    if (!navigationReady || !session || !pendingNotificationScreen) return;
-    navigationRef.navigate(pendingNotificationScreen);
-    setPendingNotificationScreen(null);
-  }, [navigationReady, session, pendingNotificationScreen]);
-
-  useEffect(() => {
-    const userId = session?.user.id;
-    if (!navigationReady || !userId || pendingInvite || pendingNotificationEventId || friendPromptedUserId.current === userId) return;
-    friendPromptedUserId.current = userId;
-    let active = true;
-    void Promise.all([getPendingFriendRequests(), getMyProfile()]).then(([requests, { profile }]) => {
-      if (!active || profile?.friend_request_alerts === false || !getPreferences().friend_requests || !requests.length) return;
-      const first = requests[0];
-      const title = requests.length === 1 ? 'New friend request' : `${requests.length} friend requests`;
-      const message = requests.length === 1
-        ? `${first.display_name} wants to be friends.`
-        : `${first.display_name} and ${requests.length - 1} more are waiting.`;
-      Alert.alert(title, message, [
-        { text: 'Later', style: 'cancel' },
-        { text: 'View requests', onPress: () => navigationRef.navigate('Friends') },
-      ]);
-    }).catch(() => undefined);
-    return () => { active = false; };
-  }, [navigationReady, pendingInvite, pendingNotificationEventId, session?.user.id]);
+    if (!navigationReady || !session || !pendingNotification) return;
+    if (pendingNotification.screen === 'EventWrapped') navigationRef.navigate('EventWrapped', { eventId: pendingNotification.eventId });
+    else if (pendingNotification.screen === 'EventDetails') navigationRef.navigate('EventDetails', { eventId: pendingNotification.eventId, openTab: pendingNotification.openTab, notificationRequestId: pendingNotification.notificationRequestId });
+    else navigationRef.navigate(pendingNotification.screen);
+    setPendingNotification(null);
+  }, [navigationReady, pendingNotification, session]);
 
   if (startupError) return <SafeAreaProvider><LoadFailure onRetry={() => { setIsReady(false); setStartupError(false); setStartupAttempt((value) => value + 1); }} /></SafeAreaProvider>;
 
@@ -250,9 +290,10 @@ function DrinkApp() {
 
   return (
     <SafeAreaProvider>
-      <NavigationContainer onReady={() => setNavigationReady(true)} onStateChange={() => playSound('transition')} ref={navigationRef} theme={navigationTheme}>
+      <AppDialogHost />
+      <NavigationContainer onReady={() => { setNavigationReady(true); captureRoute(); }} onStateChange={() => { playSound('transition'); captureRoute(); }} ref={navigationRef} theme={navigationTheme}>
         <StatusBar style="dark" />
-        <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+        <Stack.Navigator key={session?.user.id ?? 'signed-out'} screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
           {session ? (
             <>
               <Stack.Screen name="Home" component={HomeScreen} />
@@ -267,24 +308,31 @@ function DrinkApp() {
               <Stack.Screen name="DrinkRequest" component={DrinkRequestScreen} />
               <Stack.Screen name="BarStock" component={BarStockScreen} />
               <Stack.Screen name="EventWrapped" component={EventWrappedScreen} options={{ animation: 'fade' }} />
-              <Stack.Screen name="EventGallery" component={EventGalleryScreen} />
               <Stack.Screen name="EventCamera" component={EventCameraScreen} options={{ animation: 'fade' }} />
             </>
           ) : (
             <>
               <Stack.Screen name="Welcome" component={WelcomeScreen} />
-              <Stack.Screen name="SignIn">
-                {(props) => <SignInScreen {...props} onAuthenticated={authenticate} />}
-              </Stack.Screen>
-              <Stack.Screen name="SignUp">
-                {(props) => <SignUpScreen {...props} onAuthenticated={authenticate} />}
-              </Stack.Screen>
             </>
           )}
+          <Stack.Screen name="SignIn" navigationKey={session ? 'signed-in' : 'signed-out'}>
+            {(props) => <SignInScreen {...props} onAuthenticated={completePermanentAuth} />}
+          </Stack.Screen>
+          <Stack.Screen name="SignUp" navigationKey={session ? 'signed-in' : 'signed-out'}>
+            {(props) => <SignUpScreen {...props} onAuthenticated={completePermanentAuth} />}
+          </Stack.Screen>
         </Stack.Navigator>
       </NavigationContainer>
       {/* The invite is kept, so signing in instead still drops them straight into the event. */}
       {guestArriving ? <GuestWelcome onSignIn={() => setWantsSignIn(true)} /> : null}
+      {session ? <EventAccessPrompts onVisibleChange={setAccessPromptOpen} key={`access-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accountPromptOpen && !updatePromptOpen && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} onRemoved={(eventId) => {
+        const current = navigationRef.getCurrentRoute();
+        if (current?.params && 'eventId' in current.params && current.params.eventId === eventId) navigationRef.reset({ index: 0, routes: [{ name: 'Home' }] });
+      }} /> : null}
+      {session?.user.is_anonymous ? <AccountPrompt onVisibleChange={setAccountPromptOpen} key={`account-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onSignIn={() => openAccount('SignIn')} onSignUp={() => openAccount('SignUp')} /> : null}
+      <AppUpdatePrompt onVisibleChange={setUpdatePromptOpen} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && activeRoute !== 'DrinkRequest' && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} />
+      {session ? <ServiceNotices key={`service-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !newYearOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onVisibleChange={setServiceNoticeOpen} /> : null}
+      {session ? <NewYearCelebration key={`newyear-${session.user.id}`} userId={session.user.id} eventId={activeEventId} enabled={navigationReady && !serviceNoticeOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} onVisibleChange={setNewYearOpen} /> : null}
     </SafeAreaProvider>
   );
 }

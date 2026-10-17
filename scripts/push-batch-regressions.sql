@@ -1,0 +1,50 @@
+begin;
+do $qa$
+declare host_id uuid:=gen_random_uuid(); guest_id uuid:=gen_random_uuid(); room uuid; request uuid; http_id bigint; job record; body jsonb;
+begin
+  insert into auth.users(id,email,raw_user_meta_data,is_anonymous) values
+    (host_id,host_id||'@example.invalid',jsonb_build_object('display_name','QA push host','handle','qa_'||left(replace(host_id::text,'-',''),15)),false),
+    (guest_id,guest_id||'@example.invalid',jsonb_build_object('display_name','QA push guest','handle','qa_'||left(replace(guest_id::text,'-',''),15)),false);
+  perform set_config('request.jwt.claim.sub',host_id::text,true);
+  perform set_config('request.jwt.claim.role','authenticated',true);
+  insert into public.events(owner_id,title,event_type,starts_at,status,guests_can_order_anything) values(host_id,'QA_ROLLBACK_PUSH','other',now(),'live',true) returning id into room;
+  insert into public.event_people(event_id,user_id,name,role,added_by) values(room,host_id,'QA push host','host',host_id),(room,guest_id,'QA push guest','guest',host_id);
+  perform set_config('request.jwt.claim.sub',guest_id::text,true);
+  select request_id into request from public.create_drink_request(room,null,'Coke',null,'Coke','none','','',false);
+  perform set_config('request.jwt.claim.sub',host_id::text,true);
+  perform public.complete_drink_request(request);
+  insert into public.device_push_tokens(user_id,expo_push_token,platform) values(host_id,'ExpoPushToken[qa_host_one]','android'),(host_id,'ExpoPushToken[qa_host_two]','android'),(guest_id,'ExpoPushToken[qa_guest]','android');
+  insert into public.notification_preferences(user_id,notification_sound) values(host_id,false),(guest_id,true) on conflict(user_id) do update set notification_sound=excluded.notification_sound;
+  perform private.enqueue_drink2_push(host_id,'new-order','QA','QA','{}','qa:batch');
+  perform private.enqueue_drink2_push(host_id,'new-order','QA','QA','{}','qa:batch');
+  if (select count(*) from private.drink2_push_jobs where recipient=host_id)<>2 then raise exception 'Token deduplication failed'; end if;
+  perform private.dispatch_drink2_push();
+  select http_request_id into http_id from private.drink2_push_jobs where recipient=host_id limit 1;
+  if (select count(distinct http_request_id) from private.drink2_push_jobs where recipient=host_id)<>1 then raise exception 'Transport was not batched'; end if;
+  select convert_from(q.body,'UTF8')::jsonb into body from net.http_request_queue q where q.id=http_id;
+  if jsonb_array_length(body)<>2 or body->0->>'channelId'<>'drink-silent-v1' or body->0->>'sound' is not null then raise exception 'Batch/silent channel incorrect'; end if;
+  insert into net._http_response(id,status_code,content) values(http_id,200,'{"data":[{"status":"ok","id":"qa-receipt-one"},{"status":"ok","id":"qa-receipt-two"}]}');
+  perform private.dispatch_drink2_push();
+  if (select count(*) from private.drink2_push_jobs where recipient=host_id and status='accepted')<>2 then raise exception 'Batched tickets not accepted'; end if;
+  update private.drink2_push_jobs set available_at=now()-interval '1 minute' where recipient=host_id;
+  perform private.dispatch_drink2_push();
+  select http_request_id into http_id from private.drink2_push_jobs where recipient=host_id limit 1;
+  select convert_from(q.body,'UTF8')::jsonb into body from net.http_request_queue q where q.id=http_id;
+  if jsonb_array_length(body->'ids')<>2 then raise exception 'Receipts not batched'; end if;
+  insert into net._http_response(id,status_code,content) values(http_id,200,'{"data":{"qa-receipt-one":{"status":"ok"},"qa-receipt-two":{"status":"ok"}}}');
+  perform private.dispatch_drink2_push();
+  if (select count(*) from private.drink2_push_jobs where recipient=host_id and status='delivered')<>2 then raise exception 'Receipts not processed'; end if;
+  perform private.enqueue_drink2_push(guest_id,'drink-ready','QA','QA',jsonb_build_object('requestId',request),'qa:ready');
+  perform private.dispatch_drink2_push();
+  select * into job from private.drink2_push_jobs where recipient=guest_id;
+  select convert_from(q.body,'UTF8')::jsonb into body from net.http_request_queue q where q.id=job.http_request_id;
+  if body->0->>'sound'<>'bell.wav' then raise exception 'Ready alert bell missing'; end if;
+  insert into net._http_response(id,status_code,content) values(job.http_request_id,200,'{"data":[{"status":"error","details":{"error":"DeviceNotRegistered"}}]}');
+  perform private.dispatch_drink2_push();
+  if exists(select 1 from public.device_push_tokens where expo_push_token='ExpoPushToken[qa_guest]') then raise exception 'Invalid device not retired'; end if;
+  update public.notification_preferences set new_orders=false where user_id=host_id;
+  perform private.enqueue_drink2_push(host_id,'new-order','QA','QA','{}','qa:disabled');
+  if exists(select 1 from private.drink2_push_jobs where dedupe_key='qa:disabled') then raise exception 'Opt-out ignored'; end if;
+end $qa$;
+select 'PASS: push and receipt batches, per-token deduplication, sound preferences, invalid device retirement, opt-out. Rolled back; no notification sent.' as result;
+rollback;

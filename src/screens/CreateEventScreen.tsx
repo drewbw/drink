@@ -1,10 +1,13 @@
+import { AppAlert as Alert } from '../lib/dialogs';
+import { ProfileAvatar } from '../components/ProfileAvatar';
+import { goBackSafely } from '../navigation/actions';
 import { useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
+import QRCode from 'react-native-qrcode-svg';
 import {
   ActivityIndicator,
-  Alert,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -19,9 +22,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
-import { createEvent, EVENT_TYPES, ROLE_LABELS, type DraftPerson, type EventRole, type EventType } from '../lib/events';
+import { EventCode } from '../components/EventCode';
+import { addRegisteredEventPerson, createEvent, getEvent, removeEventPerson, EVENT_TYPES, ROLE_LABELS, type DraftPerson, type DrinkEvent, type EventRole, type EventType } from '../lib/events';
 import { getFriends, type FriendProfile } from '../lib/friends';
-import { requestBartender } from '../lib/invites';
+import { copyInviteLink, createInviteUrl, getEventInvites, requestBartender, type EventInvite } from '../lib/invites';
+import { supabase } from '../lib/supabase';
+import { errorText } from '../lib/errors';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { getPreferences } from '../lib/preferences';
@@ -81,7 +87,9 @@ export function CreateEventScreen({ navigation }: Props) {
   const [pickerRole, setPickerRole] = useState<EventRole | null>(null);
   const [actionRole, setActionRole] = useState<EventRole | null>(null);
   const [qrPreviewRole, setQrPreviewRole] = useState<EventRole | null>(null);
-  const [pendingQrRole, setPendingQrRole] = useState<EventRole | null>(null);
+  const savedEvent = useRef<DrinkEvent | null>(null);
+  const syncedPeople = useRef<DraftPerson[]>([]);
+  const [invites, setInvites] = useState<EventInvite[]>([]);
   const [loadingFriends, setLoadingFriends] = useState(false);
   const [saving, setSaving] = useState(false);
   const submitting = useRef(false);
@@ -115,22 +123,60 @@ export function CreateEventScreen({ navigation }: Props) {
   };
 
   const createNow = async () => {
-    const event = await createEvent({
+    let event = savedEvent.current;
+    if (!event) {
+      event = await createEvent({
         title,
         visibility,
         eventType,
         startsAt: scheduleDate(schedule, selectedDate),
         ownRole,
         people: people.filter((person) => person.role !== 'bartender'),
-    });
+      });
+      // Store the ID before invitations: retries must never create another event.
+      savedEvent.current = event;
+      syncedPeople.current = people.filter((person) => person.role !== 'bartender');
+    } else {
+      if (!supabase) throw new Error('Supabase is not configured.');
+      const startsAt = scheduleDate(schedule, selectedDate);
+      const { data, error } = await supabase.from('events').update({
+        title: title.trim() || 'Untitled event', visibility, event_type: eventType ?? 'other',
+        starts_at: startsAt, status: new Date(startsAt).getTime() > Date.now() ? 'upcoming' : 'live',
+      }).eq('id', event.id).select('*').single();
+      if (error) throw error;
+      event = data as DrinkEvent;
+      savedEvent.current = event;
+      const roster = await getEvent(event.id);
+      const own = roster.people.find((person) => person.user_id === roster.currentUserId);
+      if (own && own.role !== ownRole) {
+        const { error: roleError } = await supabase.from('event_people').update({ role: ownRole }).eq('id', own.id);
+        if (roleError) throw roleError;
+      }
+      // Only remove people selected in this form; preserve anyone who joined by QR.
+      for (const previous of [...syncedPeople.current]) {
+        if (people.some((person) => person.userId === previous.userId && person.role === previous.role)) continue;
+        const member = roster.people.find((person) => person.user_id === previous.userId);
+        if (member) await removeEventPerson(member.id);
+        syncedPeople.current = syncedPeople.current.filter((person) => person.id !== previous.id);
+      }
+      for (const person of people.filter((person) => person.role !== 'bartender' && person.userId)) {
+        if (syncedPeople.current.some((previous) => previous.userId === person.userId && previous.role === person.role)) continue;
+        await addRegisteredEventPerson(event.id, { profileId: person.userId!, displayName: person.name }, person.role);
+        syncedPeople.current = [...syncedPeople.current, person];
+      }
+    }
+    const eventId = event.id;
     const bartenderResults = await Promise.allSettled(
-        people.filter((person) => person.role === 'bartender' && person.handle)
-          .map((person) => requestBartender(event.id, person.handle!)),
+        people.filter((person) => person.role === 'bartender' && person.handle && !syncedPeople.current.some((previous) => previous.id === person.id))
+          .map(async (person) => {
+            await requestBartender(eventId, person.handle!);
+            syncedPeople.current = [...syncedPeople.current, person];
+          }),
     );
     return { event, failed: bartenderResults.filter((result) => result.status === 'rejected').length };
   };
 
-  const submit = async () => {
+  const submit = async (qrRole?: EventRole) => {
     if (submitting.current) return;
     if (schedule !== 'now' && selectedDate.getTime() <= Date.now()) {
       Alert.alert('Choose a future time', 'Scheduled events need to start after the current time.');
@@ -141,10 +187,13 @@ export function CreateEventScreen({ navigation }: Props) {
     try {
       const { event, failed } = await createNow();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      navigation.replace('EventDetails', { eventId: event.id, showInviteRole: pendingQrRole ?? undefined });
+      if (qrRole) {
+        setInvites(await getEventInvites(event.id));
+        setQrPreviewRole(qrRole);
+      } else navigation.replace('EventDetails', { eventId: event.id });
       if (failed) Alert.alert('Event created', `${failed} bartender invitation${failed === 1 ? '' : 's'} could not be sent.`);
-    } catch {
-      Alert.alert('Could not create event', 'Check your connection and try again.');
+    } catch (error) {
+      Alert.alert(savedEvent.current ? 'Could not finish setup' : 'Could not create event', errorText(error, 'Check your connection and try again.'));
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -155,11 +204,8 @@ export function CreateEventScreen({ navigation }: Props) {
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <PendingInviteSheet
         onClose={() => setQrPreviewRole(null)}
-        onQueue={() => {
-          setPendingQrRole(qrPreviewRole);
-          setQrPreviewRole(null);
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        }}
+        invite={invites.find((invite) => invite.role === qrPreviewRole) ?? null}
+        code={savedEvent.current?.join_code ?? null}
         role={qrPreviewRole}
       />
       <RoleFriendPicker
@@ -180,19 +226,19 @@ export function CreateEventScreen({ navigation }: Props) {
         }}
         onQr={() => {
           if (!actionRole) return;
-          setQrPreviewRole(actionRole);
+          void submit(actionRole);
           setActionRole(null);
         }}
         role={actionRole}
       />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
         <Entrance delay={25}><View style={styles.header}>
-          <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
+          <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
           <Text style={styles.wordmark}>NEW EVENT</Text>
           <View style={styles.headerButton} />
         </View></Entrance>
 
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView pointerEvents={saving ? 'none' : 'auto'} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Entrance delay={60}><Text style={styles.eyebrow}>THE OCCASION</Text><Text accessibilityRole="header" style={styles.title}>Make it yours.</Text></Entrance>
 
           <Entrance delay={105}><Text style={styles.label}>EVENT NAME</Text><TextInput maxLength={80} onChangeText={setTitle} placeholder="Untitled event" placeholderTextColor={colors.faint} style={styles.titleInput} value={title} /></Entrance>
@@ -248,7 +294,7 @@ export function CreateEventScreen({ navigation }: Props) {
           ))}
 
           <SpringPressable disabled={saving} onPress={() => void submit()} style={[styles.createButton, saving && styles.pressed]}>
-            <Text style={styles.createText}>{saving ? 'Creating event' : pendingQrRole ? `Create + open ${pendingQrRole} QR` : 'Create event'}</Text>
+            <Text style={styles.createText}>{saving ? 'Saving event' : savedEvent.current ? 'Save + open event' : 'Create event'}</Text>
             {saving ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
           </SpringPressable>
         </ScrollView>
@@ -257,12 +303,14 @@ export function CreateEventScreen({ navigation }: Props) {
   );
 }
 
-function PendingInviteSheet({ onClose, onQueue, role }: { onClose: () => void; onQueue: () => void; role: EventRole | null }) {
-  return <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><View style={styles.pendingQrSheet}>
-    <View style={styles.pickerHeader}><View><Text style={styles.pickerEyebrow}>{role ? ROLE_LABELS[role].singular.toUpperCase() : ''} INVITE</Text><Text style={styles.pickerTitle}>Create first.</Text></View><IconButton accessibilityLabel="Close QR setup" color={colors.ink} name="close" onPress={onClose} size={20} style={styles.pickerClose} /></View>
-    <View style={styles.pendingQrMark}><WiggleIcon color={colors.inverse} name="qr-code-outline" size={34} /></View>
-    <Text style={styles.pendingQrCopy}>The invite becomes active only after you press Create event.</Text>
-    <SpringPressable onPress={onQueue} style={styles.pendingQrButton}><Text style={styles.pendingQrButtonText}>Open QR after creating</Text><WiggleIcon color={colors.inverse} name="arrow-forward" size={18} /></SpringPressable>
+function PendingInviteSheet({ onClose, invite, role, code }: { code: string | null; onClose: () => void; invite: EventInvite | null; role: EventRole | null }) {
+  const url = invite && role ? createInviteUrl(invite.token, role) : null;
+  return <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={[styles.modalBackdrop, { backgroundColor: 'transparent' }]}><View style={styles.pendingQrSheet}>
+    <View style={styles.pickerHeader}><View><Text style={styles.pickerEyebrow}>{role ? ROLE_LABELS[role].singular.toUpperCase() : ''} INVITE</Text><Text style={styles.pickerTitle}>Scan to join.</Text></View><IconButton accessibilityLabel="Close QR invite" color={colors.ink} name="close" onPress={onClose} size={20} style={styles.pickerClose} /></View>
+    {url ? <View style={{ alignItems: 'center', marginVertical: 24 }}><QRCode backgroundColor="#FFFFFF" color="#000000" quietZone={12} size={220} value={url} /></View> : <Text style={styles.pendingQrCopy}>Invitation unavailable. Close and try again.</Text>}
+    {code ? <EventCode code={code} /> : null}
+    <Text style={styles.pendingQrCopy}>Your event is saved. People can join now while you finish setup.</Text>
+    {url ? <SpringPressable onPress={() => { copyInviteLink(url); Alert.alert('Link copied'); }} style={styles.pendingQrButton}><Text style={styles.pendingQrButtonText}>Copy invite link</Text><WiggleIcon color={colors.inverse} name="link-outline" size={18} /></SpringPressable> : null}
   </View></View></Modal>;
 }
 
@@ -384,7 +432,7 @@ function RoleFriendPicker({ friends, loading, onClose, onToggle, role, selectedI
                 const selected = selectedIds.has(friend.profile_id);
                 return (
                   <Pressable key={friend.profile_id} onPress={() => onToggle(friend)} style={styles.friendRow}>
-                    <View style={styles.friendAvatar}>{friend.avatar_url ? <Image source={{ uri: friend.avatar_url }} style={styles.friendImage} /> : <Text style={styles.friendInitial}>{friend.display_name.charAt(0).toUpperCase()}</Text>}</View>
+                    <View style={styles.friendAvatar}><ProfileAvatar name={friend.display_name} uri={friend.avatar_url} size={36} /></View>
                     <View style={styles.friendCopy}><Text style={styles.friendName}>{friend.display_name}</Text><Text style={styles.friendHandle}>@{friend.handle}</Text></View>
                     <View style={[styles.selectCircle, selected && styles.selectCircleSelected]}>{selected ? <WiggleIcon color={colors.inverse} name="checkmark" size={16} /> : null}</View>
                   </Pressable>
@@ -464,7 +512,7 @@ const styles = StyleSheet.create({
   personChip: { backgroundColor: colors.canvas, paddingHorizontal: 11, height: 34, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }, personChipText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 10 },
   createButton: { height: 62, borderRadius: 21, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 26 }, createText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 }, pressed: { opacity: 0.62 },
   pendingQrSheet: { marginHorizontal: 2, borderRadius: 30, backgroundColor: colors.canvas, padding: 22 }, pendingQrMark: { width: 76, height: 76, borderRadius: 25, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, marginTop: 26 }, pendingQrCopy: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12, lineHeight: 19, textAlign: 'center', marginTop: 18, paddingHorizontal: 18 }, pendingQrButton: { height: 58, borderRadius: 20, paddingHorizontal: 19, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.ink, marginTop: 24 }, pendingQrButtonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
-  actionBackdrop: { flex: 1, padding: 24, justifyContent: 'center', backgroundColor: '#00000066' }, actionSheet: { borderRadius: 28, padding: 22, backgroundColor: colors.canvas }, actionKicker: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 }, actionTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 35, letterSpacing: -1.2, marginTop: 6, marginBottom: 15 }, actionRow: { minHeight: 70, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', marginTop: 8 }, actionIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, actionCopy: { flex: 1, marginLeft: 12 }, actionRowTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, actionRowCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 3 },
+  actionBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000055' }, actionSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 22, paddingBottom: 32, backgroundColor: colors.canvas }, actionKicker: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3 }, actionTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 35, letterSpacing: -1.2, marginTop: 6, marginBottom: 15 }, actionRow: { minHeight: 70, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', marginTop: 8 }, actionIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, actionCopy: { flex: 1, marginLeft: 12 }, actionRowTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, actionRowCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 3 },
   modalBackdrop: { flex: 1, backgroundColor: '#00000066', justifyContent: 'flex-end' }, pickerSheet: { maxHeight: '78%', minHeight: 420, backgroundColor: colors.canvas, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 22 },
   pickerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, pickerEyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.3 }, pickerTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 37, letterSpacing: -1.2, marginTop: 4 }, pickerClose: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   loader: { marginTop: 80 }, friendList: { paddingTop: 18, paddingBottom: 16 }, friendRow: { minHeight: 66, borderBottomWidth: 1, borderBottomColor: colors.line, flexDirection: 'row', alignItems: 'center' }, friendAvatar: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }, friendImage: { width: '100%', height: '100%' }, friendInitial: { color: colors.inverse, fontFamily: fonts.semibold }, friendCopy: { flex: 1, marginLeft: 12 }, friendName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, friendHandle: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, marginTop: 2 },

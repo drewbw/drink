@@ -2,17 +2,31 @@ import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
-import * as Notifications from 'expo-notifications';
 import { getSessionUser, supabase } from './supabase';
 import { getPreferences, notificationEnabled } from './preferences';
 import { withTimeout } from './network';
 import { playSound } from './sounds';
+
+// Importing the SDK itself starts native push-token auto-registration. Checking only our own
+// listeners is too late in Expo Go, where that import raises the SDK-53 Android push error.
+const Notifications: typeof import('expo-notifications') | null = isExpoGo() || Platform.OS === 'web'
+  ? null : require('expo-notifications');
 
 const BELL_CHANNEL = 'drink-bell-v1';
 const SILENT_CHANNEL = 'drink-silent-v1';
 const TOKEN_KEY = 'drink2-push-registration';
 const recentNotifications = new Map<string, number>();
 let registration: Promise<{ registered: boolean; reason?: string }> | null = null;
+
+function isExpoGo() {
+  return Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
+}
+
+/** Expo Go cannot subscribe to Android's native remote push-token service. */
+export function subscribePushTokenChanges(onChange: () => void) {
+  if (!Notifications) return { remove() {} };
+  return Notifications.addPushTokenListener(onChange);
+}
 
 function duplicateNotification(key: string) {
   const now = Date.now();
@@ -23,6 +37,7 @@ function duplicateNotification(key: string) {
 }
 
 export function configureNotificationPresentation() {
+  if (!Notifications) return;
   Notifications.setNotificationHandler({
     handleNotification: async (notification) => {
       const data = notification.request.content.data ?? {};
@@ -35,7 +50,7 @@ export function configureNotificationPresentation() {
 }
 
 export async function configureNotificationChannels() {
-  if (Platform.OS !== 'android') return;
+  if (Platform.OS !== 'android' || !Notifications) return;
   await Promise.all([
     Notifications.setNotificationChannelAsync(BELL_CHANNEL, { name: 'Drink2 bell', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 80, 60, 100] }),
     Notifications.setNotificationChannelAsync(SILENT_CHANNEL, { name: 'Drink2 silent alerts', importance: Notifications.AndroidImportance.HIGH, sound: null, enableVibrate: false }),
@@ -49,8 +64,10 @@ export function registerPushNotifications(requestPermission = false) {
 }
 
 async function register(requestPermission: boolean): Promise<{ registered: boolean; reason?: string }> {
-  if (Constants.appOwnership === 'expo') return { registered: false, reason: 'Remote notifications require the installed release. Expo Go supports in-app sounds only.' };
-  if (!supabase || !Device.isDevice || !['ios', 'android'].includes(Platform.OS)) return { registered: false, reason: 'Notifications require a physical phone.' };
+  if (isExpoGo()) return { registered: false, reason: 'Remote notifications require a development or release build. Expo Go supports in-app sounds only.' };
+  if (!Notifications || !supabase || !Device.isDevice || !['ios', 'android'].includes(Platform.OS)) return { registered: false, reason: 'Notifications require a physical phone.' };
+  // OTA config describes the update publisher, not the installed native Firebase setup.
+  // Let the native SDK determine capability, and surface its registration error below.
   try {
     const { data } = await getSessionUser();
     const userId = data.user?.id;
@@ -68,8 +85,10 @@ async function register(requestPermission: boolean): Promise<{ registered: boole
     if (error) throw error;
     await AsyncStorage.setItem(TOKEN_KEY, JSON.stringify({ userId, token }));
     return { registered: true };
-  } catch {
-    return { registered: false, reason: 'Could not register this phone. Check your connection and notification setup, then retry.' };
+  } catch (error) {
+    const detail = typeof error === 'object' && error && 'message' in error && typeof error.message === 'string'
+      ? error.message.slice(0, 240) : typeof error === 'string' ? error.slice(0, 240) : 'Check your connection and try again.';
+    return { registered: false, reason: `Could not register this phone. ${detail}` };
   }
 }
 
@@ -88,6 +107,7 @@ export async function unregisterPushNotifications() {
 
 export async function showLocalDrinkNotification(title: string, body: string, eventId: string, requestId: string) {
   if (AppState.currentState !== 'active' || !notificationEnabled('new-order')) return;
+  if (!Notifications) { if (getPreferences().notification_sound) playSound('bell'); return; }
   await configureNotificationChannels();
   const audible = getPreferences().notification_sound;
   await Notifications.scheduleNotificationAsync({
@@ -100,9 +120,10 @@ export async function showLocalDrinkNotification(title: string, body: string, ev
 export async function showDeliveredDrinkNotification(_drinkName: string, _eventId: string) { playSound('success'); }
 
 export async function previewNotificationBell() {
+  if (!Notifications) { playSound('bell'); return; }
   await configureNotificationChannels();
   await Notifications.scheduleNotificationAsync({
-    content: { title: 'DRINK2', body: 'Your drink is ready.', sound: getPreferences().notification_sound ? 'bell.wav' : false, data: { notificationKind: 'drink-ready' } },
+    content: { title: 'DRINK2', body: 'Your drink was delivered.', sound: getPreferences().notification_sound ? 'bell.wav' : false, data: { notificationKind: 'drink-ready' } },
     trigger: Platform.OS === 'android' ? { channelId: getPreferences().notification_sound ? BELL_CHANNEL : SILENT_CHANNEL } : null,
   });
 }

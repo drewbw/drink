@@ -1,3 +1,4 @@
+import { goBackSafely } from '../navigation/actions';
 import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -27,6 +28,7 @@ import { signInWithPasswordResilient } from '../lib/emailAuth';
 import { isNetworkFailure } from '../lib/network';
 import { supabase, waitForPersistedSession } from '../lib/supabase';
 import { isValidHandle, normalizeHandle } from '../lib/profile';
+import { prepareGuestUpgrade } from '../lib/guestUpgrade';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
@@ -64,11 +66,11 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
   useEffect(() => {
     mounted.current = true;
     void supabase?.auth.getSession().then(({ data }) => {
-      if (data.session && mounted.current) onAuthenticated?.(data.session);
+      if (data.session && !data.session.user.is_anonymous && mounted.current) onAuthenticated?.(data.session);
     }).catch(() => undefined);
 
     const subscription = supabase?.auth.onAuthStateChange((_event, session) => {
-      if (!session || !mounted.current) return;
+      if (!session || session.user.is_anonymous || !mounted.current) return;
       setMessage(null);
       setLoading(false);
       setGoogleLoading(false);
@@ -116,7 +118,16 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
 
     let result;
     try {
-      result = isSignUp
+      const { data: existing } = await supabase.auth.getSession();
+      await prepareGuestUpgrade();
+      if (isSignUp && existing.session?.user.is_anonymous) {
+        const upgraded = await supabase.auth.updateUser({ email: cleanEmail, password, data: { display_name: name.trim(), handle: cleanHandle } }, { emailRedirectTo: authRedirectUrl });
+        result = { error: upgraded.error, data: { user: upgraded.data.user, session: null as Session | null } };
+        if (!upgraded.error) {
+          const { error } = await supabase.from('profiles').update({ display_name: name.trim(), handle: cleanHandle }).eq('id', existing.session.user.id);
+          if (error) throw error;
+        }
+      } else result = isSignUp
         ? await supabase.auth.signUp({
             email: cleanEmail,
             password,
@@ -132,7 +143,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
         : null;
       submitInFlight.current = false;
       if (mounted.current) setLoading(false);
-      if (persistedSession) {
+      if (persistedSession && !persistedSession.user.is_anonymous) {
         onAuthenticated?.(persistedSession);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         return;
@@ -149,7 +160,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
       const persistedSession = isNetworkFailure(result.error)
         ? await waitForPersistedSession()
         : null;
-      if (persistedSession) {
+      if (persistedSession && !persistedSession.user.is_anonymous) {
         onAuthenticated?.(persistedSession);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         return;
@@ -182,6 +193,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
     try {
+      await prepareGuestUpgrade();
       const result = await signInWithGoogle();
       if (result.status === 'success') {
         onAuthenticated?.(result.session);
@@ -192,7 +204,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
       const persistedSession = networkFailure
         ? await waitForPersistedSession()
         : null;
-      if (persistedSession) {
+      if (persistedSession && !persistedSession.user.is_anonymous) {
         onAuthenticated?.(persistedSession);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         return;
@@ -232,7 +244,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
                 color={colors.ink}
                 hitSlop={14}
                 name="arrow-back"
-                onPress={() => navigation.goBack()}
+                onPress={() => goBackSafely(navigation)}
                 size={21}
                 style={styles.backButton}
               />

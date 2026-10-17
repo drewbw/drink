@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, type PropsWithChildren, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, type PropsWithChildren, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { playSound } from '../lib/sounds';
 import { getPreferences } from '../lib/preferences';
@@ -25,6 +25,10 @@ type EntranceProps = PropsWithChildren<{
 
 export function Entrance({ children, delay = 0, distance = 18, duration = 460, style }: EntranceProps) {
   const progress = useRef(new Animated.Value(0)).current;
+  const entranceMotion = useMemo(() => ({ opacity: progress, transform: [
+    { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [distance, 0] }) },
+    { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [.985, 1] }) },
+  ] }), [distance, progress]);
 
   useEffect(() => {
     let alive = true;
@@ -57,13 +61,7 @@ export function Entrance({ children, delay = 0, distance = 18, duration = 460, s
     <Animated.View
       style={[
         style,
-        {
-          opacity: progress,
-          transform: [
-            { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [distance, 0] }) },
-            { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [.985, 1] }) },
-          ],
-        },
+        entranceMotion,
       ]}
     >
       {children}
@@ -97,7 +95,8 @@ type IconName = keyof typeof Ionicons.glyphMap;
 export function WiggleIcon({ color, name, size, style }: { color: string; name: IconName; size: number; style?: StyleProp<ViewStyle> }) {
   const shared = useContext(PressPulse);
   const own = useRef(new Animated.Value(0)).current;
-  return <Animated.View style={[style, wiggleStyle(shared ?? own)]}><Ionicons color={color} name={name} size={size} /></Animated.View>;
+  const motion = useMemo(() => wiggleStyle(shared ?? own), [own, shared]);
+  return <Animated.View style={[style, motion]}><Ionicons color={color} name={name} size={size} /></Animated.View>;
 }
 
 type IconButtonProps = {
@@ -112,6 +111,7 @@ type IconButtonProps = {
 
 export function IconButton({ accessibilityLabel, color, hitSlop = 10, name, onPress, size = 20, style }: IconButtonProps) {
   const pulse = useRef(new Animated.Value(0)).current;
+  const motion = useMemo(() => wiggleStyle(pulse), [pulse]);
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel}
@@ -121,7 +121,7 @@ export function IconButton({ accessibilityLabel, color, hitSlop = 10, name, onPr
       onPressIn={() => runWiggle(pulse)}
       style={style}
     >
-      <Animated.View style={wiggleStyle(pulse)}><Ionicons color={color} name={name} size={size} /></Animated.View>
+      <Animated.View style={motion}><Ionicons color={color} name={name} size={size} /></Animated.View>
     </Pressable>
   );
 }

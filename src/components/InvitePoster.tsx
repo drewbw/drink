@@ -1,6 +1,7 @@
+import { AppAlert as Alert } from '../lib/dialogs';
 import { useRef, useState } from 'react';
-import * as MediaLibrary from 'expo-media-library';
-import { ActivityIndicator, Alert, Modal, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import * as MediaLibrary from 'expo-media-library/legacy';
+import { ActivityIndicator, Modal, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { captureRef } from 'react-native-view-shot';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -35,8 +36,8 @@ export function InvitePoster({ code, event, onClose, url, visible }: Props) {
     if (!printRef.current || saving) return;
     setSaving(true);
     try {
-      if (Platform.OS === 'ios') {
-        const permission = await MediaLibrary.requestPermissionsAsync(true);
+      if (Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) < 33)) {
+        const permission = await MediaLibrary.requestPermissionsAsync(true, []);
         if (!permission.granted) {
           Alert.alert('Save access needed', 'Allow drink2 to add the sign to your camera roll.');
           return;

@@ -2,6 +2,7 @@ import { Clipboard } from 'react-native';
 
 import { supabase } from './supabase';
 import type { EventRole } from './events';
+import type { EventAccess } from './eventAccess';
 
 export type InviteRole = EventRole;
 
@@ -21,6 +22,8 @@ export type EventJoinPreview = {
   event_type: string;
   starts_at: string;
   event_status: 'upcoming' | 'live' | 'completed';
+  invited_role: EventRole;
+  access: EventAccess;
 };
 
 export type BartenderRequest = {
@@ -77,7 +80,7 @@ export async function joinEventByToken(token: string) {
 }
 
 export async function previewEventJoin(input: { token?: string; code?: string }) {
-  const { data, error } = await requireClient().rpc('preview_event_join', {
+  const { data, error } = await requireClient().rpc('resolve_event_invite', {
     invite_token: input.token ?? null,
     invite_code: input.code ?? null,
   });

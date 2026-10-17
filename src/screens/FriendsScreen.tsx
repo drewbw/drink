@@ -1,3 +1,6 @@
+import { ProfileAvatar } from '../components/ProfileAvatar';
+import { AppAlert as Alert } from '../lib/dialogs';
+import { goBackSafely } from '../navigation/actions';
 import { useCallback, useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -5,7 +8,6 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
 import {
   ActivityIndicator,
-  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -27,15 +29,19 @@ import {
   type IncomingFriendRequest,
 } from '../lib/friends';
 import { IconButton, WiggleIcon, WigglePressable } from '../components/Motion';
+import { PeopleSearchPanel } from '../components/PeopleSearchPanel';
 import { getSessionUser, supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { LoadFailure } from '../components/LoadFailure';
 import { withTimeout } from '../lib/network';
+import { getProfileActivity, PROFILE_ACTIVITY_PAGE_SIZE, type PublicProfileActivity } from '../lib/profile';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Friends'>;
 
-export function FriendsScreen({ navigation }: Props) {
+export function FriendsScreen({ navigation, route }: Props) {
+  const viewedProfileId = route.params?.profileId;
+  const [publicFriends, setPublicFriends] = useState<PublicProfileActivity[]>([]);
   const [friends, setFriends] = useState<FriendProfile[]>([]);
   const [requests, setRequests] = useState<IncomingFriendRequest[]>([]);
   const [results, setResults] = useState<FriendSearchResult[]>([]);
@@ -44,12 +50,26 @@ export function FriendsScreen({ navigation }: Props) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [workingId, setWorkingId] = useState<string | null>(null);
   const [addMode, setAddMode] = useState(false);
+  const searchTerm = query.trim().replace(/^@+/, '').trim();
+  const matchingResults = searchTerm ? results.filter((person) => person.display_name.toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase()) || person.handle.toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase())) : [];
 
   const load = useCallback(async () => {
     setLoadError(false);
     try {
+      if (viewedProfileId) {
+        const rows: PublicProfileActivity[] = [];
+        for (let offset = 0; ; offset += PROFILE_ACTIVITY_PAGE_SIZE) {
+          const page = await getProfileActivity(viewedProfileId, 'friends', offset);
+          rows.push(...page);
+          if (page.length < PROFILE_ACTIVITY_PAGE_SIZE) break;
+        }
+        setPublicFriends(rows);
+        return;
+      }
       const [nextFriends, nextRequests, user] = await withTimeout(Promise.all([
         getFriends(),
         getPendingFriendRequests(),
@@ -63,30 +83,31 @@ export function FriendsScreen({ navigation }: Props) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [viewedProfileId]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   useEffect(() => {
-    if (!addMode) {
+    if (!addMode || !searchTerm) {
       setResults([]);
       setSearching(false);
+      setSearchError(false);
       return;
     }
-    const term = query.trim();
     setSearching(true);
+    setSearchError(false);
     let active = true;
     const timer = setTimeout(() => {
-      void withTimeout(searchPotentialFriends(term))
+      void withTimeout(searchPotentialFriends(searchTerm))
         .then((next) => { if (active) setResults(next); })
-        .catch(() => { if (active) setResults([]); })
+        .catch(() => { if (active) { setResults([]); setSearchError(true); } })
         .finally(() => { if (active) setSearching(false); });
     }, 280);
     return () => { active = false; clearTimeout(timer); };
-  }, [addMode, query]);
+  }, [addMode, searchTerm, searchAttempt]);
 
   const refreshSearch = async () => {
-    if (addMode) setResults(await searchPotentialFriends(query));
+    if (addMode) setSearchAttempt((current) => current + 1);
   };
 
   const add = async (person: FriendSearchResult) => {
@@ -116,26 +137,26 @@ export function FriendsScreen({ navigation }: Props) {
     }
   };
 
-  if (loadError) return <LoadFailure onBack={() => navigation.goBack()} onRetry={() => { setLoading(true); void load(); }} />;
+  if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
-        <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => navigation.goBack()} size={21} style={styles.headerButton} />
+        <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
         <Text style={styles.wordmark}>FRIENDS</Text>
-        <IconButton
+        {!viewedProfileId ? <IconButton
           accessibilityLabel={addMode ? 'Close add friends' : 'Add friends'}
           color={colors.inverse}
           name={addMode ? 'close' : 'add'}
-          onPress={() => { setAddMode((current) => !current); setQuery(''); }}
+          onPress={() => { setAddMode((current) => !current); setQuery(''); setSearching(false); }}
           size={20}
           style={[styles.headerButton, styles.headerAdd]}
-        />
+        /> : <View style={styles.headerButton} />}
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <Text accessibilityRole="header" style={styles.title}>Your people.</Text>
+        <Text accessibilityRole="header" style={styles.title}>{viewedProfileId ? `${route.params?.displayName}'s friends.` : 'Your people.'}</Text>
 
-        {addMode ? <View style={styles.searchBox}>
+        {addMode ? <PeopleSearchPanel search={<View style={styles.searchBox}>
           <Ionicons color={colors.muted} name="search" size={19} />
           <TextInput
             accessibilityLabel="Search registered profiles"
@@ -148,18 +169,15 @@ export function FriendsScreen({ navigation }: Props) {
             style={styles.searchInput}
             value={query}
           />
-          {searching ? <ActivityIndicator color={colors.ink} size="small" /> : null}
-        </View> : null}
-
-        {addMode ? (
-          <View style={styles.suggestions}>
-            <Text style={styles.sectionLabel}>{query.trim() ? 'MATCHING PROFILES' : 'REGISTERED PEOPLE'}</Text>
-            {results.length ? results.map((person) => {
+          {searching && searchTerm ? <ActivityIndicator color={colors.ink} size="small" /> : null}
+        </View>}>
+            {searchTerm ? <Text style={styles.sectionLabel}>MATCHING PROFILES</Text> : null}
+            {!searchTerm ? <Text style={styles.emptyText}>Type a name or @handle to find someone.</Text> : matchingResults.length ? matchingResults.map((person) => {
               const incoming = person.friendship_status === 'pending' && person.requested_by !== currentUserId;
               const label = person.friendship_status === 'accepted' ? 'Friends' : incoming ? 'Accept' : person.friendship_status === 'pending' ? 'Requested' : 'Add';
               return (
                 <PersonRow
-                  actionDisabled={person.friendship_status === 'accepted' || (person.friendship_status === 'pending' && !incoming)}
+                  actionDisabled={searching || person.friendship_status === 'accepted' || (person.friendship_status === 'pending' && !incoming)}
                   actionLabel={label}
                   avatarUrl={person.avatar_url}
                   handle={person.handle}
@@ -170,9 +188,8 @@ export function FriendsScreen({ navigation }: Props) {
                   onProfilePress={() => navigation.push('Profile', { profileId: person.profile_id })}
                 />
               );
-            }) : searching ? null : <Text style={styles.emptyText}>{query.trim() ? 'No matching profiles.' : 'No discoverable profiles yet.'}</Text>}
-          </View>
-        ) : null}
+            }) : searching ? null : searchError ? <Pressable accessibilityRole="button" onPress={() => setSearchAttempt((current) => current + 1)} style={styles.searchRetry}><Text style={styles.emptyText}>Couldn’t search. Tap to retry.</Text></Pressable> : <Text style={styles.emptyText}>No matching profiles.</Text>}
+        </PeopleSearchPanel> : null}
 
         {requests.length ? (
           <View style={styles.section}>
@@ -190,15 +207,13 @@ export function FriendsScreen({ navigation }: Props) {
         ) : null}
 
         <View style={styles.section}>
-          <View style={styles.friendsHeading}><Text style={styles.sectionLabel}>YOUR FRIENDS</Text><Text style={styles.count}>{friends.length}</Text></View>
-          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : friends.length ? friends.map((friend) => (
+          <View style={styles.friendsHeading}><Text style={styles.sectionLabel}>{viewedProfileId ? 'FRIENDS' : 'YOUR FRIENDS'}</Text><Text style={styles.count}>{viewedProfileId ? publicFriends.length : friends.length}</Text></View>
+          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : viewedProfileId ? publicFriends.length ? publicFriends.map((friend) => <PersonRow key={friend.item_id ?? friend.profile_id} avatarUrl={friend.avatar_url} handle={friend.handle ?? ''} name={friend.title} onProfilePress={() => { if (friend.profile_id) navigation.push('Profile', { profileId: friend.profile_id }); }} />) : <Text style={styles.emptyText}>No friends to show.</Text> : friends.length ? friends.map((friend) => (
             <PersonRow
               avatarUrl={friend.avatar_url}
               handle={friend.handle}
               key={friend.profile_id}
               name={friend.display_name}
-              detail={friend.bio}
-              meta={`${friend.friend_count} friend${friend.friend_count === 1 ? '' : 's'}`}
               onProfilePress={() => navigation.push('Profile', { profileId: friend.profile_id })}
             />
           )) : <Text style={styles.emptyText}>Add a friend and they will appear here.</Text>}
@@ -210,11 +225,11 @@ export function FriendsScreen({ navigation }: Props) {
 
 function PersonIdentity({ avatarUrl, detail, handle, meta, name, onPress }: { avatarUrl: string | null; detail?: string | null; handle: string; meta?: string; name: string; onPress?: () => void }) {
   const content = <>
-      <View style={styles.avatar}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatarImage} /> : <Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text>}</View>
-      <View style={styles.personCopy}><Text numberOfLines={1} style={styles.personName}>{name}</Text><Text style={styles.handle}>@{handle}</Text>{meta ? <Text style={styles.personMeta}>{meta}</Text> : null}{detail ? <Text numberOfLines={2} style={styles.personDetail}>{detail}</Text> : null}</View>
+      <ProfileAvatar name={name} uri={avatarUrl} inverse />
+      <View style={styles.personCopy}><Text numberOfLines={1} style={styles.personName}>{name}</Text>{handle ? <Text numberOfLines={1} style={styles.handle}>@{handle}</Text> : null}{meta ? <Text style={styles.personMeta}>{meta}</Text> : null}{detail ? <Text numberOfLines={2} style={styles.personDetail}>{detail}</Text> : null}</View>
     </>;
   return onPress
-    ? <Pressable accessibilityLabel={`View @${handle}'s profile`} onPress={onPress} style={({ pressed }) => [styles.identity, pressed && styles.identityPressed]}>{content}</Pressable>
+    ? <Pressable accessibilityLabel={`View ${handle ? `@${handle}` : name}'s profile`} onPress={onPress} style={({ pressed }) => [styles.identity, pressed && styles.identityPressed]}>{content}</Pressable>
     : <View style={styles.identity}>{content}</View>;
 }
 
@@ -251,9 +266,9 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 24, paddingTop: 25, paddingBottom: 40 },
   title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 39, lineHeight: 48, letterSpacing: -1.8 },
   intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, maxWidth: 310, marginTop: 10 },
-  searchBox: { height: 58, borderRadius: 19, backgroundColor: colors.surface, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 27 },
+  searchBox: { height: 58, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
   searchInput: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 13 },
-  suggestions: { marginTop: 12, borderRadius: 22, paddingHorizontal: 16, paddingTop: 16, backgroundColor: colors.surface },
+  searchRetry: { minHeight: 54, justifyContent: 'center' },
   section: { marginTop: 29 },
   sectionLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.25 },
   friendsHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

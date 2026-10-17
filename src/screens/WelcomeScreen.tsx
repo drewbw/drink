@@ -19,12 +19,12 @@ export function WelcomeScreen({ navigation }: Props) {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.wordmark}>DRINK2</Text>
+        <Text accessibilityRole="header" style={styles.wordmark}>drink2</Text>
       </View>
 
       <View style={styles.hero}>
         <View style={styles.statement}>
-          <Text accessibilityRole="header" style={styles.title}>The whole{`\n`}night,{`\n`}together.</Text>
+          <Text accessibilityRole="header" style={styles.title}>Good people.{`\n`}Great nights.{`\n`}Welcome in.</Text>
         </View>
       </View>
 
@@ -100,10 +100,9 @@ const styles = StyleSheet.create({
   },
   wordmark: {
     color: colors.ink,
-    fontFamily: fonts.semibold,
-    fontSize: 16,
-    letterSpacing: 4.8,
-    marginLeft: 4.8,
+    fontFamily: fonts.extraBold,
+    fontSize: 22,
+    letterSpacing: -1.45,
   },
   hero: {
     flex: 1,

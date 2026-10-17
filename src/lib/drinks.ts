@@ -2,6 +2,7 @@ import { getSessionUser, supabase } from './supabase';
 
 /** 'none' covers water, juice and every other order with no pour to measure. */
 export type DrinkStrength = 'none' | 'light' | 'standard' | 'strong';
+export type FulfilmentMode = 'pickup' | 'delivery' | null;
 
 export type ManualServeDetails = {
   ice: 'none' | 'light' | 'regular' | 'extra';
@@ -15,12 +16,15 @@ export type DrinkOrder = {
   mixer: string | null;
   strength: DrinkStrength;
   notes?: string | null;
+  /** Reuse on retry so a response lost on the network cannot duplicate the order. */
+  clientOrderKey?: string;
   /** Who it is for. An event-member handle makes the order theirs. */
   forName?: string | null;
   /** Walk-ups go to the whole bar instead of one bartender. */
   unassigned?: boolean;
   /** Bartender-facing service notes for a manually queued drink. */
   serve?: ManualServeDetails;
+  fulfilmentMode?: FulfilmentMode;
 };
 
 export type DrinkRequest = {
@@ -41,6 +45,9 @@ export type DrinkRequest = {
   walk_up: boolean;
   logged_by: string | null;
   logged_by_name: string | null;
+  fulfilment_mode?: FulfilmentMode;
+  serve_ratio?: string | null;
+  serving_volume_ml?: number;
 };
 
 export type ProfileDivision = {
@@ -67,7 +74,7 @@ export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
   const serve = order.serve
     ? `Serve: ${order.serve.ice} ice | ${order.serve.glass} glass | ${order.serve.ratio}`
     : null;
-  const note = order.unassigned ? [walkUp, serve].filter(Boolean).join('\n') : (order.notes ?? '');
+  const note = [order.unassigned ? walkUp : null, serve, order.notes?.trim()].filter(Boolean).join('\n');
   const core = {
     target_event_id: eventId,
     target_preset_id: null,
@@ -81,6 +88,10 @@ export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
     ...core,
     requested_for: order.forName ?? '',
     requested_unassigned: order.unassigned ?? false,
+    client_order_key: order.clientOrderKey ?? null,
+    requested_fulfilment: order.fulfilmentMode ?? null,
+    requested_ratio: order.serve?.ratio ?? null,
+    requested_volume_ml: 250,
   });
   if (error) throw error;
   const request = Array.isArray(data) ? data[0] : data;
@@ -88,6 +99,8 @@ export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
   // The database transaction queues the notification, even if the app closes immediately.
   return request as { request_id: string; assigned_bartender_id: string | null; assigned_bartender_name: string };
 }
+
+export function newOrderKey() { return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`; }
 
 /** Structured manual-order details stored in notes so older database functions remain compatible. */
 export function manualServeDetails(notes: string | null) {
@@ -111,13 +124,15 @@ export async function getEventDrinkRequests(eventId: string) {
   const pageSize = 400;
   const requests: DrinkRequest[] = [];
   const seen = new Set<string>();
-  for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await client.rpc('get_event_drink_requests', { target_event_id: eventId })
+  let after: string | null = null;
+  for (;;) {
+    let query = client.rpc('get_event_drink_requests', { target_event_id: eventId })
       // The event screen only renders the live queue. Historical tickets belong in stats,
       // and downloading them on every realtime refresh eventually stalls busy events.
       .eq('request_status', 'assigned')
-      .order('request_id', { ascending: true })
-      .range(offset, offset + pageSize - 1);
+      .order('request_id', { ascending: true });
+    if (after) query = query.gt('request_id', after);
+    const { data, error } = await query.limit(pageSize);
     if (error) throw error;
     for (const row of (data ?? []) as DrinkRequest[]) {
       if (!seen.has(row.request_id)) {
@@ -126,20 +141,42 @@ export async function getEventDrinkRequests(eventId: string) {
       }
     }
     if (!data || data.length < pageSize) break;
+    const nextCursor = data[data.length - 1].request_id as string;
+    if (nextCursor === after) throw new Error('The live queue could not finish refreshing.');
+    after = nextCursor;
   }
   return requests.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.request_id.localeCompare(b.request_id));
 }
 
 /** Keep one recent delivered ticket for the guest's arrival moment without loading event history. */
-export async function getRecentCompletedDrinkRequest(eventId: string, userId: string) {
-  const { data, error } = await requireClient().rpc('get_event_drink_requests', { target_event_id: eventId })
+export async function getRecentCompletedDrinkRequest(eventId: string, userId: string, notificationRequestId?: string) {
+  let query = requireClient().rpc('get_event_drink_requests', { target_event_id: eventId })
     .eq('requester_id', userId)
-    .eq('request_status', 'completed')
-    .gte('completed_at', new Date(Date.now() - 90_000).toISOString())
+    .eq('request_status', 'completed');
+  query = notificationRequestId ? query.eq('request_id', notificationRequestId) : query.gte('completed_at', new Date(Date.now() - 90_000).toISOString());
+  const { data, error } = await query
     .order('completed_at', { ascending: false })
     .limit(1);
   if (error) throw error;
   return ((data ?? [])[0] ?? null) as DrinkRequest | null;
+}
+
+/** Every uncollected pickup survives refresh/relaunch; delivery notices are transient. */
+export async function getGuestDrinkUpdates(eventId: string, userId: string, notificationRequestId?: string) {
+  const client = requireClient();
+  const [{ data, error }, delivered] = await Promise.all([
+    client.rpc('get_uncollected_pickups', { target_event_id: eventId }),
+    getRecentCompletedDrinkRequest(eventId, userId, notificationRequestId),
+  ]);
+  if (error) throw error;
+  const updates = (data ?? []) as DrinkRequest[];
+  if (delivered && delivered.fulfilment_mode !== 'pickup') updates.push(delivered);
+  return updates;
+}
+
+export async function markDrinkPickedUp(requestId: string) {
+  const { error } = await requireClient().rpc('mark_drink_picked_up', { target_request_id: requestId });
+  if (error) throw error;
 }
 
 export type SavedDrink = {
@@ -192,7 +229,12 @@ export async function forgetSavedDrink(savedId: string) {
  * The last few things this person actually ordered, anywhere. Row-level security already limits the
  * table to their own requests, so this is a plain read — and it powers the one-tap reorder.
  */
-export async function getMyRecentDrinks(limit = 4) {
+export async function getMyRecentDrinks(limit = 8, eventId?: string) {
+  if (eventId) {
+    const { data, error } = await requireClient().rpc('get_recent_drink_orders', { target_event_id: eventId, result_limit: limit });
+    if (error) throw error;
+    return (data ?? []) as Array<Pick<DrinkRequest, 'drink_name' | 'alcohol' | 'mixer' | 'strength'>>;
+  }
   const client = requireClient();
   const { data: userData } = await getSessionUser();
   if (!userData.user) return [];

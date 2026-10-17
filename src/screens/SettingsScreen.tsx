@@ -1,6 +1,8 @@
+import { AppAlert as Alert } from '../lib/dialogs';
+import { goBackSafely } from '../navigation/actions';
 import { useEffect, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconButton, SpringPressable } from '../components/Motion';
 import { LoadFailure } from '../components/LoadFailure';
@@ -14,11 +16,12 @@ import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
 const CATEGORIES: Array<{ key: keyof NotificationPreferences; label: string; detail: string }> = [
-  { key: 'new_orders', label: 'New orders', detail: 'When you’re hosting or working the bar.' },
-  { key: 'drink_ready', label: 'Your drink is ready', detail: 'When your order has been poured.' },
-  { key: 'order_nudges', label: 'Order reminders', detail: 'When a guest nudges the bar.' },
-  { key: 'friend_requests', label: 'Friend requests', detail: 'When someone wants to connect.' },
-  { key: 'bartender_invites', label: 'Bartender invitations', detail: 'When a host invites you to serve.' },
+  { key: 'bartender_invites', label: 'Event invitations', detail: 'When someone adds you to an event or invites you to the bar.' },
+  { key: 'drink_ready', label: 'Your drink delivered', detail: 'When it’s delivered or ready for collection.' },
+  { key: 'new_orders', label: 'Someone ordered a drink', detail: 'When you’re hosting or working the bar.' },
+  { key: 'order_nudges', label: 'Order nudges', detail: 'When someone waiting for a drink nudges the bar.' },
+  { key: 'event_ended', label: 'Event ended', detail: 'When an event you’re part of ends.' },
+  { key: 'important_activity', label: 'Important updates', detail: 'Stock, limited drinks, pacing and ride reminders, event changes and access decisions.' },
 ];
 
 export function SettingsScreen({ navigation }: Props) {
@@ -62,16 +65,16 @@ export function SettingsScreen({ navigation }: Props) {
         const result = await registerPushNotifications(true);
         if (!result.registered) { setDeviceStatus(result.reason ?? 'Enable notifications on this phone.'); Alert.alert('Settings saved', result.reason ?? 'This phone is not yet registered for notifications.'); return; }
       }
-      navigation.goBack();
+      goBackSafely(navigation);
     } catch { Alert.alert('Could not save all settings', 'Check your connection and try again.'); }
     finally { setSaving(false); }
   };
 
   if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
-  if (loadError) return <LoadFailure onBack={() => navigation.goBack()} onRetry={() => setAttempt((value) => value + 1)} />;
+  if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => setAttempt((value) => value + 1)} />;
   const change = (key: keyof NotificationPreferences, value: boolean) => setPreferences((previous) => ({ ...previous, [key]: value }));
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-    <View style={styles.header}><IconButton accessibilityLabel="Go back" name="arrow-back" color={colors.ink} onPress={() => navigation.goBack()} style={styles.headerButton} /><Text style={styles.wordmark}>SETTINGS</Text><View style={styles.headerButton} /></View>
+    <View style={styles.header}><IconButton accessibilityLabel="Go back" name="arrow-back" color={colors.ink} onPress={() => goBackSafely(navigation)} style={styles.headerButton} /><Text style={styles.wordmark}>SETTINGS</Text><View style={styles.headerButton} /></View>
     <ScrollView contentContainerStyle={styles.content}>
       <Text style={styles.section}>ORDERING & EVENTS</Text>
       <View style={styles.group}>

@@ -5,6 +5,8 @@ node_modules/
 
 # Expo
 .expo/
+.expo*/
+.expo-*.log
 .expo-export-test/
 .expo-export-*/
 .expo-*-check/
@@ -42,6 +44,7 @@ yarn-error.*
 !assets/certs/streamline3-ubt-root.pem
 
 # local env files
+.codex-audit/
 .env
 .env*.local
 
@@ -57,6 +60,10 @@ yarn-error.*
 # Local Android signing credentials downloaded from EAS
 credentials.json
 credentials/
+google-services.json
+*service-account*.json
+*firebase-adminsdk*.json
+.expo-dependency-audit.json
 supabase/.temp/
 hs_err_pid*.log
 replay_pid*.log
