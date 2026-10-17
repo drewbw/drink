@@ -1,6 +1,10 @@
 [functions.event-invite]
 verify_jwt = false
 
+[functions.drink2-signup-email]
+# The server callback uses its own private 256-bit token, checked by a service-only RPC.
+verify_jwt = false
+
 [auth]
 # Guests join an event with a name and nothing else.
 enable_anonymous_sign_ins = true
