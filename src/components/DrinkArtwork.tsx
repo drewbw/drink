@@ -1,3 +1,4 @@
+import { VEnergyCan } from './VEnergyCan';
 import { memo, useId } from 'react';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
@@ -18,6 +19,7 @@ export const BottleArtwork = memo(function BottleArtwork({ itemKey, tint, height
       ? 'M39 19H57V42C57 49 75 49 75 61V116Q75 124 66 124H30Q21 124 21 116V61C21 49 39 49 39 42Z'
       : 'M39 17H57V42C57 48 68 50 70 63L72 113Q73 124 62 124H34Q23 124 24 113L26 63C28 50 39 48 39 42Z';
   const body = `body${id}`, fill = `fill${id}`, clip = `clip${id}`;
+  if (itemKey === 'v-energy' || itemKey === 'v-blue') return <VEnergyCan blue={itemKey === 'v-blue'} height={height} />;
   return <Svg width={height * .72} height={height} viewBox="0 0 96 140" accessible={false}>
     <Defs>
       <LinearGradient id={body} x1="0" y1="0" x2="1" y2="0"><Stop stopColor={gin ? '#7C9F82' : '#CACBC3'} /><Stop offset={0.22} stopColor={gin ? '#E2ECE0' : '#FBFAF4'} /><Stop offset={0.7} stopColor={gin ? '#A5BCA5' : '#E8E7DD'} /><Stop offset="1" stopColor={gin ? '#6F9174' : '#B5B7AD'} /></LinearGradient>

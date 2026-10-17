@@ -230,6 +230,7 @@ export function InviteJoin({ token, appUrl }: { token: string; appUrl: string })
           setRemovalNotice(access.restriction === "banned" ? "You are banned from this event." : "The host kicked you.");
           setJoined(false);
         } else if (access.role && !access.removed) setJoined(true);
+        else if (!access.role && !access.removed) setJoined(false);
         setPreview((current) => current ? { ...current, access } : current);
       } catch { /* Keep the event usable during a transient connection failure. */ }
       finally { checking = false; }

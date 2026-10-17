@@ -30,7 +30,6 @@ import { supabase } from '../lib/supabase';
 import { errorText } from '../lib/errors';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
-import { getPreferences } from '../lib/preferences';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'CreateEvent'>;
 type Schedule = 'now' | 'tonight' | 'custom';
@@ -77,7 +76,7 @@ function shortDate(date: Date) {
 
 export function CreateEventScreen({ navigation }: Props) {
   const [title, setTitle] = useState('');
-  const [visibility, setVisibility] = useState<'public' | 'private'>(() => getPreferences().private_events ? 'private' : 'public');
+  const [visibility, setVisibility] = useState<'public' | 'private'>('public');
   const [eventType, setEventType] = useState<EventType | null>(null);
   const [schedule, setSchedule] = useState<Schedule>('now');
   const [selectedDate, setSelectedDate] = useState(tomorrowAtSix);

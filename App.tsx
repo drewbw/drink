@@ -1,4 +1,5 @@
 import { AppAlert as Alert } from './src/lib/dialogs';
+import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, StyleSheet, View } from 'react-native';
 import { createNavigationContainerRef, NavigationContainer, DefaultTheme } from '@react-navigation/native';
@@ -95,11 +96,20 @@ function DrinkApp() {
   const [isReady, setIsReady] = useState(!isSupabaseConfigured);
   const [navigationReady, setNavigationReady] = useState(false);
   const [activeRoute, setActiveRoute] = useState<string | undefined>();
+  const resumeState = useRef<{ userId: string | null; ready: boolean }>({ userId: null, ready: false });
+  const incomingIntent = useRef(0);
   const [activeEventId, setActiveEventId] = useState<string | null>(null);
   const [newYearOpen, setNewYearOpen] = useState(false);
   const captureRoute = () => {
     const current = navigationRef.getCurrentRoute();
     setActiveRoute(current?.name);
+    const userId = sessionRef.current?.user.id;
+    if (userId && resumeState.current.userId === userId && resumeState.current.ready) {
+      const params = current?.params && 'eventId' in current.params ? current.params : null;
+      if (current?.name === 'Home') void saveEventResume(userId, null).catch(() => undefined);
+      else if (params && typeof params.eventId === 'string' && ['EventDetails', 'DrinkRequest', 'BarStock', 'EventCamera'].includes(current?.name ?? ''))
+        void saveEventResume(userId, { eventId: params.eventId, ...('openTab' in params ? { openTab: params.openTab } : {}) }).catch(() => undefined);
+    }
     setActiveEventId(current?.params && 'eventId' in current.params && typeof current.params.eventId === 'string' ? current.params.eventId : null);
   };
   const [accessPromptOpen, setAccessPromptOpen] = useState(false);
@@ -174,6 +184,7 @@ function DrinkApp() {
         sessionRef.current = nextSession;
         setSession(nextSession);
       } else if (event === 'SIGNED_OUT') {
+        if (sessionRef.current) void saveEventResume(sessionRef.current.user.id, null).catch(() => undefined);
         authEpoch.current += 1;
         sessionRef.current = null;
         setSession(null);
@@ -195,6 +206,7 @@ function DrinkApp() {
       }
       const token = extractInviteToken(url);
       if (!token) return;
+      incomingIntent.current++;
       await acceptGuestUpgradeLink(url);
       setWantsSignIn(false);
       const params = new URL(url).searchParams;
@@ -224,7 +236,8 @@ function DrinkApp() {
     void finishGuestUpgrade().then(() => {
       if (!active || !navigationRef.isReady()) return;
       setPendingInvite(null);
-      navigationRef.navigate('JoinRole', { token, role: role ?? 'guest', autoJoin: true });
+      // A repeated URL gets a fresh join screen, even if a prior request is still mounted.
+      navigationRef.resetRoot({ index: 1, routes: [{ name: 'Home' }, { name: 'JoinRole', key: `invite-${incomingIntent.current}-${Date.now()}`, params: { token, role: role ?? 'guest', autoJoin: true } }] });
     }).catch(() => {
       if (active) Alert.alert('Could not link your guest profile', 'Please try opening the invitation again. Your guest orders have been kept.');
     });
@@ -261,7 +274,7 @@ function DrinkApp() {
       if (handledNotificationResponses.current.size > 50) handledNotificationResponses.current.delete(handledNotificationResponses.current.values().next().value!);
       const data = response.notification.request.content.data;
       const destination = getNotificationDestination(data ?? {});
-      if (destination) setPendingNotification(destination);
+      if (destination) { incomingIntent.current++; setPendingNotification(destination); }
       void sdk.clearLastNotificationResponseAsync().catch(() => undefined);
     };
     try { captureNotification(sdk.getLastNotificationResponse()); } catch { /* Unsupported host. */ }
@@ -276,6 +289,30 @@ function DrinkApp() {
     else navigationRef.navigate(pendingNotification.screen);
     setPendingNotification(null);
   }, [navigationReady, pendingNotification, session]);
+
+  useEffect(() => {
+    if (!navigationReady || !session) return;
+    const userId = session.user.id;
+    const intent = incomingIntent.current;
+    const startingRoute = navigationRef.getCurrentRoute()?.key;
+    resumeState.current = { userId, ready: false };
+    let active = true;
+    void readEventResume(userId).then(async (saved) => {
+      let destination: Awaited<ReturnType<typeof eventResumeDestination>> = null;
+      if (saved) {
+        try { destination = await withTimeout(eventResumeDestination(saved), 6_000); }
+        catch { destination = { name: 'EventDetails', params: saved }; }
+      }
+      if (!active || !navigationRef.isReady()) return;
+      resumeState.current.ready = true;
+      // An invitation, notification or user's tap always wins over a startup restore.
+      if (intent !== incomingIntent.current || startingRoute !== navigationRef.getCurrentRoute()?.key || pendingInvite || pendingNotification) { captureRoute(); return; }
+      if (destination) navigationRef.resetRoot({ index: 1, routes: [{ name: 'Home' }, destination] });
+      else if (saved) void saveEventResume(userId, null).catch(() => undefined);
+      captureRoute();
+    }).catch(() => { if (active) { resumeState.current.ready = true; captureRoute(); } });
+    return () => { active = false; };
+  }, [navigationReady, session?.user.id]);
 
   if (startupError) return <SafeAreaProvider><LoadFailure onRetry={() => { setIsReady(false); setStartupError(false); setStartupAttempt((value) => value + 1); }} /></SafeAreaProvider>;
 

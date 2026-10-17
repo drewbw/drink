@@ -5,7 +5,7 @@ import { withTimeout } from './network';
 export const DEFAULT_PREFERENCES = {
   push_enabled: true, new_orders: true, drink_ready: true, order_nudges: true,
   friend_requests: true, bartender_invites: true, event_ended: true, important_activity: true, notification_sound: true, sound_effects: true,
-  runner_mode: false, private_events: true, confirm_orders: false, quiet_entrances: false,
+  runner_mode: false, private_events: false, confirm_orders: false, quiet_entrances: false,
 };
 export type NotificationPreferences = typeof DEFAULT_PREFERENCES;
 let current: NotificationPreferences = { ...DEFAULT_PREFERENCES };

@@ -1,3 +1,4 @@
+import { VEnergyCan } from '../components/VEnergyCan';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { AutoStockControl } from '../components/AutoStockControl';
 import { getStockSettings, type StockSettings } from '../lib/stockAutomation';
@@ -132,7 +133,7 @@ export function EventDetailsScreen({ navigation, route }: Props) {
       const [invitesResult, photosResult, barResult, pendingResult] = await withTimeout(Promise.allSettled([
         getEventInvites(route.params.eventId),
         getEventPhotos(route.params.eventId, 18),
-        getEventBar(route.params.eventId),
+        getEventBar(route.params.eventId, stats.viewer_role === 'host' || stats.viewer_role === 'bartender'),
         pendingBartendersPromise,
       ]));
       if (version !== loadVersion.current) return;
@@ -1116,7 +1117,7 @@ function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings
 }
 
 function unitFor(item: BarItem) {
-  return item.item_key === ICE ? 'bag' : 'bottle';
+  return item.item_key === ICE ? 'bag' : ['v-energy','v-blue','red-bull','beer','cider','hard-seltzer'].includes(item.item_key) ? 'can' : 'bottle';
 }
 
 function StockRow({ item, onCommit, disabled }: { item: BarItem; disabled: boolean; onCommit: (item: BarItem, next: number) => void }) {
@@ -1134,6 +1135,7 @@ function StockRow({ item, onCommit, disabled }: { item: BarItem; disabled: boole
   return <View style={[styles.stockRow, !live && styles.stockRowOut]}>
     {item.item_key === ICE
       ? <IceBag level={value / PIPS} />
+      : item.item_key === 'v-energy' || item.item_key === 'v-blue' ? <VEnergyCan blue={item.item_key === 'v-blue'} height={70} />
       : <Bottle level={value / PIPS} tint={tintFor(item.item_key)} />}
     <View style={styles.stockCopy}>
       <View style={styles.stockNameRow}>

@@ -80,7 +80,6 @@ export function SettingsScreen({ navigation }: Props) {
       <View style={styles.group}>
         <SettingSwitch label="Runner mode by default" detail="Return to the drink picker after each order." value={preferences.runner_mode} onChange={(value) => change('runner_mode', value)} disabled={saving} />
         <SettingSwitch label="Confirm orders" detail="Review before sending a drink to the bar." value={preferences.confirm_orders} onChange={(value) => change('confirm_orders', value)} disabled={saving} />
-        <SettingSwitch label="New events are private" detail="Hide event titles and dates from profile visitors." value={preferences.private_events} onChange={(value) => change('private_events', value)} disabled={saving} />
         <SettingSwitch label="Instant page entrances" detail="Show page content without entrance animations." value={preferences.quiet_entrances} onChange={(value) => change('quiet_entrances', value)} disabled={saving} />
       </View>
       <Text style={styles.section}>NOTIFICATIONS</Text>

@@ -379,7 +379,8 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const menu = bar.buildBarMenu([], true);
     assert.ok(menu.pours.length > 15 && menu.cocktails.length > 20);
     assert.ok(menu.mixers.some((row) => row.name === 'Red Bull'));
-    assert.ok(menu.mixers.some((row) => row.name === 'V'));
+    assert.ok(menu.mixers.some((row) => row.name === 'V Green'));
+    assert.ok(menu.mixers.some((row) => row.name === 'V Blue'));
   });
   await test('scotch and brandy remain independent stock and recipe ingredients', async () => {
     const combined = bar.ALCOHOL_CATALOG.filter((row) => row.key === 'brandy' || row.key === 'scotch');
@@ -1522,5 +1523,6 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     await act(async()=>tree.unmount());
   });
   await require('./stock-feature-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
+  await require('./event-resume-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
   console.log(`PRODUCTION_REGRESSIONS_OK ${passed} passed`);
 })().catch((error) => { console.error(error); process.exit(1); });

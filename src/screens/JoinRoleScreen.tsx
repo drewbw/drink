@@ -1,6 +1,6 @@
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely, goHomeSafely } from '../navigation/actions';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
@@ -32,6 +32,9 @@ export function JoinRoleScreen({ navigation, route }: Props) {
   const [joining, setJoining] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const mounted = useRef(true);
+  const joinBusy = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   useEffect(() => {
     let active = true;
@@ -69,16 +72,18 @@ export function JoinRoleScreen({ navigation, route }: Props) {
   }, [navigation, preview?.event_id, preview?.access.removed]);
 
   const join = async () => {
-    if (!selectedRole || joining) return;
+    if (!selectedRole || joinBusy.current) return;
+    joinBusy.current = true;
     setJoining(true);
     try {
       const result = await joinEventWithRole({ token, code, role: selectedRole });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      navigation.replace('EventDetails', { eventId: result.event_id });
+      if (mounted.current) navigation.replace('EventDetails', { eventId: result.event_id });
     } catch (error) {
-      Alert.alert('Could not join', errorText(error));
+      if (mounted.current) Alert.alert('Could not join', errorText(error));
     } finally {
-      setJoining(false);
+      joinBusy.current = false;
+      if (mounted.current) setJoining(false);
     }
   };
 

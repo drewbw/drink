@@ -86,7 +86,7 @@ export async function createEvent(input: {
       input_title: input.title?.trim() || 'Untitled event',
       input_event_type: input.eventType ?? 'other',
       input_starts_at: input.startsAt ?? new Date().toISOString(),
-      input_visibility: input.visibility ?? 'private',
+      input_visibility: input.visibility ?? 'public',
       input_own_role: input.ownRole ?? 'host',
       input_time_zone: localTimeZone(),
       input_people: (input.people ?? []).map((person) => ({

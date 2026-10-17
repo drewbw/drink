@@ -8,6 +8,7 @@ begin
   update public.events set guests_can_order_anything=true where id=room;
   insert into public.event_people(event_id,user_id,name,role,added_by) values(room,guest_id,'Guest','guest',host_id),(room,other_id,'Other','guest',host_id);
   insert into public.event_bar_items(event_id,kind,item_key,name,available) values(room,'alcohol','gin','Gin',true) on conflict(event_id,kind,item_key) do update set available=true;
+  insert into public.event_bar_items(event_id,kind,item_key,name,available) values(room,'mixer','coke','Coke',true) on conflict(event_id,kind,item_key) do nothing;
   update public.event_bar_items set available=true,quantity=1 where event_id=room;
   insert into public.device_push_tokens(user_id,expo_push_token,platform) values(host_id,'ExpoPushToken[qa_v37_host]','android'),(guest_id,'ExpoPushToken[qa_v37_guest]','android');
   perform public.set_stock_automation(room,true,1);
@@ -55,7 +56,7 @@ begin
   exception when raise_exception then if sqlerrm<>'Choose a valid serving ratio' then raise; end if; end;
   perform set_config('request.jwt.claim.sub',host_id::text,true);
   -- A known recipe includes every dependency, including secondary bases omitted from its name.
-  insert into public.event_bar_items(event_id,kind,item_key,name,quantity,available) values(room,'alcohol','campari','Campari',1,true),(room,'alcohol','sweet-vermouth','Sweet vermouth',1,true);
+  insert into public.event_bar_items(event_id,kind,item_key,name,quantity,available) values(room,'alcohol','campari','Campari',1,true),(room,'alcohol','sweet-vermouth','Sweet vermouth',1,true) on conflict(event_id,kind,item_key) do update set quantity=1,available=true;
   perform public.set_stock_automation(room,true,1);
   perform set_config('request.jwt.claim.sub',guest_id::text,true);
   select request_id into ticket from public.create_drink_request(room,null,'Negroni','Gin','Campari, sweet vermouth','strong','Serve: regular ice | rocks glass | 1:2','',false,'qa_negroni_'||guest_id,'delivery','1:2',90);

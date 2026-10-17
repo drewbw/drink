@@ -1,6 +1,7 @@
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely } from '../navigation/actions';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createCoalescedRefresh } from '../lib/refresh';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
@@ -71,23 +72,30 @@ export function BarStockScreen({ navigation, route }: Props) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
-  const load = useCallback(async () => {
+  const loadVersion = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; loadVersion.current++; }; }, []);
+  const loadNow = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoadError(false);
     try {
       const [nextItems, unrestricted] = await withTimeout(Promise.all([
-        getEventBar(eventId),
+        getEventBar(eventId, true),
         getGuestFullMenu(eventId),
       ]));
+      if (!mounted.current || version !== loadVersion.current) return;
       setItems(nextItems);
       setFullMenu(unrestricted);
     } catch {
-      setLoadError(true);
+      if (mounted.current && version === loadVersion.current) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (mounted.current && version === loadVersion.current) setLoading(false);
     }
   }, [eventId]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  const refresh = useMemo(() => createCoalescedRefresh(loadNow, 300), [loadNow]);
+  const load = refresh.run;
+  useFocusEffect(useCallback(() => { void load(); return () => refresh.cancelPending(); }, [load, refresh]));
   // Two people often stock the bar at once. Whoever moves second still sees the first one's work.
   useEffect(() => {
     if (!supabase) return;
@@ -95,12 +103,12 @@ export function BarStockScreen({ navigation, route }: Props) {
     const channel = client
       .channel(`bar-stock-${eventId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${eventId}` },
-        () => void load())
+        () => refresh.schedule())
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
-        () => void getGuestFullMenu(eventId).then(setFullMenu).catch(() => undefined))
+        () => refresh.schedule())
       .subscribe();
     return () => { void client.removeChannel(channel); };
-  }, [eventId, load]);
+  }, [eventId, refresh]);
 
   const menu = useMemo(() => buildBarMenu(items, fullMenu), [fullMenu, items]);
   const active = SHELVES.find((item) => item.kind === shelf) ?? SHELVES[0];

@@ -101,7 +101,8 @@ export const MIXER_CATALOG: StockEntry[] = [
   { key: 'ginger-ale', name: 'Ginger ale', group: 'Soft drinks', tint: '#EBCE96', fizzy: true },
   { key: 'grapefruit-soda', name: 'Grapefruit soda', group: 'Soft drinks', tint: '#F2A08C', fizzy: true },
   { key: 'red-bull', name: 'Red Bull', group: 'Soft drinks', tint: '#D6E7F1', fizzy: true },
-  { key: 'v-energy', name: 'V', group: 'Soft drinks', tint: '#72B64A', fizzy: true },
+  { key: 'v-energy', name: 'V Green', group: 'Soft drinks', tint: '#78B82A', fizzy: true },
+  { key: 'v-blue', name: 'V Blue', group: 'Soft drinks', tint: '#169DCE', fizzy: true },
   { key: 'iced-tea', name: 'Iced tea', group: 'Soft drinks', tint: '#B5762F' },
   { key: 'orange-juice', name: 'Orange juice', group: 'Juices', tint: '#F09A22' },
   { key: 'pineapple-juice', name: 'Pineapple juice', group: 'Juices', tint: '#F2C64B' },
@@ -272,8 +273,12 @@ function barColumns() {
   return counting ? `${BAR_COLUMNS},quantity` : BAR_COLUMNS;
 }
 
-export async function getEventBar(eventId: string) {
+export async function getEventBar(eventId: string, prepareStock = false) {
   const client = requireClient();
+  if (prepareStock) {
+    const { error } = await client.rpc('prepare_event_stock', { target_event_id: eventId });
+    if (error) throw error;
+  }
   const read = (columns: string) => client
     .from('event_bar_items')
     .select(columns)

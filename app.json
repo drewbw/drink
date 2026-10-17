@@ -3,8 +3,10 @@
     "name": "DRINK2",
     "slug": "drink2",
     "scheme": "drink2",
-    "version": "1.0.4",
-    "runtimeVersion": { "policy": "appVersion" },
+    "version": "1.0.5",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "updates": {
       "url": "https://u.expo.dev/d2728d28-defc-432f-b974-80d91f37c451",
       "checkAutomatically": "NEVER"
