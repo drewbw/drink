@@ -1,5 +1,6 @@
 import { AppAlert as Alert } from '../lib/dialogs';
 import { LimitedDrinkComposer } from './LimitedDrinkComposer';
+import { BartenderRoundComposer } from './BartenderRoundComposer';
 import { pauseServiceNotices } from '../lib/serviceNoticePause';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
@@ -98,6 +99,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
   const [guestName, setGuestName] = useState('');
   const [fulfilment, setFulfilment] = useState<FulfilmentMode>('delivery');
   const [limitedOpen, setLimitedOpen] = useState(false);
+  const [roundOpen, setRoundOpen] = useState(false);
   useEffect(() => { pauseServiceNotices(visible); return () => pauseServiceNotices(false); }, [visible]);
   const [people, setPeople] = useState<Array<{ user_id: string; display_name: string; handle: string }>>([]);
   useEffect(() => {
@@ -132,6 +134,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
     setPending(null);
     setGuestName(''); setFulfilment('delivery'); setPeople([]);
     setLimitedOpen(false);
+    setRoundOpen(false);
     setSettingsOpen(false);
     setSuccess(null);
     successAnim.setValue(0);
@@ -353,7 +356,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
   };
 
   const nothing = !menu.pours.length && !menu.mixers.length && !menu.waters.some((item) => item.item_key !== ICE) && !menu.cocktails.length;
-  const menuHeight = Math.max(160, Math.min(490, windowHeight - insets.top - insets.bottom - 130 - (recent.length ? 70 : 0)));
+  const menuHeight = Math.max(160, Math.min(490, windowHeight - insets.top - insets.bottom - 220 - (recent.length ? 70 : 0)));
   const canMix = Boolean(baseKey || !bases.length);
 
   return (
@@ -427,7 +430,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
                 <Text style={styles.queueText}>{sending ? 'Adding' : guestName.trim() ? `Add order for ${guestName.trim()}` : 'Add to bar'}</Text>
                 {sending ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={19} />}
               </SpringPressable>
-            </ScrollView> : limitedOpen ? <LimitedDrinkComposer eventId={eventId} menu={menu} onBack={() => setLimitedOpen(false)} onCreated={onCreated} /> : <>
+            </ScrollView> : limitedOpen ? <LimitedDrinkComposer eventId={eventId} menu={menu} onBack={() => setLimitedOpen(false)} onCreated={onCreated} /> : roundOpen ? <BartenderRoundComposer eventId={eventId} onBack={() => setRoundOpen(false)} onCreated={onCreated} /> : <>
               <View style={styles.modes}>
                 <ModeTile mode="booze" on={mode === 'booze'} onPress={() => swap('booze')} />
                 <ModeTile mode="cocktails" on={mode === 'cocktails'} onPress={() => swap('cocktails')} />
@@ -455,6 +458,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
                 </ScrollView>}
               </Animated.View>}
               <Pressable accessibilityRole="button" onPress={() => setLimitedOpen(true)} style={{ minHeight: 42, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 }}><Text style={{ fontFamily: fonts.medium, color: colors.muted, fontSize: 10 }}>Other</Text><WiggleIcon color={colors.faint} name="ellipsis-horizontal" size={14} /></Pressable>
+              {!runnerMode ? <Pressable accessibilityRole="button" onPress={() => setRoundOpen(true)} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 }}><WiggleIcon color={colors.muted} name="people-outline" size={15} /><Text style={{ fontFamily: fonts.medium, color: colors.muted, fontSize: 11 }}>New bartender round</Text></Pressable> : null}
             </>}
           </Pressable>
         </Animated.View>

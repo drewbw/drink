@@ -15,10 +15,15 @@ import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { LoadFailure } from '../components/LoadFailure';
 import { withTimeout } from '../lib/network';
+import { EventDivisionGate } from '../components/EventDivisionGate';
+import { OutingRecapScreen } from './OutingRecapScreen';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EventWrapped'>;
 
-export function EventWrappedScreen({ navigation, route }: Props) {
+export function EventWrappedScreen(props: Props) {
+  return <EventDivisionGate eventId={props.route.params.eventId} onBack={() => goBackSafely(props.navigation)} drinks={<DrinkEventWrappedScreen {...props} />} outing={<OutingRecapScreen key={props.route.params.eventId} {...props} />} />;
+}
+function DrinkEventWrappedScreen({ navigation, route }: Props) {
   const { width } = useWindowDimensions();
   const posterWidth = Math.min(width - 40, 380);
   const cardRef = useRef<View>(null);

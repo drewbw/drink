@@ -1,5 +1,6 @@
 import { AppAlert as Alert } from './src/lib/dialogs';
 import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
+import { reconcileOutingSharing } from './src/lib/outingLocation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, StyleSheet, View } from 'react-native';
 import { createNavigationContainerRef, NavigationContainer, DefaultTheme } from '@react-navigation/native';
@@ -36,6 +37,7 @@ import { GuestWelcome } from './src/components/GuestWelcome';
 import { AccountPrompt } from './src/components/AccountPrompt';
 import { EventAccessPrompts } from './src/components/EventAccessPrompts';
 import { AppUpdatePrompt } from './src/components/AppUpdatePrompt';
+import { RateAppPrompt } from './src/components/RateAppPrompt';
 import { ServiceNotices } from './src/components/ServiceNotices';
 import { NewYearCelebration } from './src/components/NewYearCelebration';
 import { acceptGuestUpgradeLink, finishGuestUpgrade } from './src/lib/guestUpgrade';
@@ -108,7 +110,7 @@ function DrinkApp() {
       const params = current?.params && 'eventId' in current.params ? current.params : null;
       if (current?.name === 'Home') void saveEventResume(userId, null).catch(() => undefined);
       else if (params && typeof params.eventId === 'string' && ['EventDetails', 'DrinkRequest', 'BarStock', 'EventCamera'].includes(current?.name ?? ''))
-        void saveEventResume(userId, { eventId: params.eventId, ...('openTab' in params ? { openTab: params.openTab } : {}) }).catch(() => undefined);
+        void saveEventResume(userId, { eventId: params.eventId, ...('openTab' in params ? { openTab: params.openTab } : {}), ...('outingTab' in params ? { outingTab: params.outingTab } : {}) }).catch(() => undefined);
     }
     setActiveEventId(current?.params && 'eventId' in current.params && typeof current.params.eventId === 'string' ? current.params.eventId : null);
   };
@@ -116,6 +118,7 @@ function DrinkApp() {
   const [accountPromptOpen, setAccountPromptOpen] = useState(false);
   const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
   const [serviceNoticeOpen, setServiceNoticeOpen] = useState(false);
+  const [ratingOpen, setRatingOpen] = useState(false);
   const accountEvent = useRef<string | null>(null);
   const openAccount = (screen: 'SignIn' | 'SignUp') => {
     const current = navigationRef.getCurrentRoute();
@@ -130,6 +133,12 @@ function DrinkApp() {
   const [startupError, setStartupError] = useState(false);
   const [startupAttempt, setStartupAttempt] = useState(0);
   const [fontWaitExpired, setFontWaitExpired] = useState(false);
+  useEffect(() => {
+    if (!isReady) return;
+    const check = () => { void reconcileOutingSharing(session?.user.id ?? null).catch(() => undefined); };
+    check(); const listener = AppState.addEventListener('change', state => { if (state === 'active') check(); });
+    return () => listener.remove();
+  }, [isReady, session?.user.id]);
   const completePermanentAuth = useCallback((next: Session) => {
     if (!next.user.is_anonymous) {
       authenticate(next);
@@ -285,7 +294,8 @@ function DrinkApp() {
   useEffect(() => {
     if (!navigationReady || !session || !pendingNotification) return;
     if (pendingNotification.screen === 'EventWrapped') navigationRef.navigate('EventWrapped', { eventId: pendingNotification.eventId });
-    else if (pendingNotification.screen === 'EventDetails') navigationRef.navigate('EventDetails', { eventId: pendingNotification.eventId, openTab: pendingNotification.openTab, notificationRequestId: pendingNotification.notificationRequestId });
+    else if (pendingNotification.screen === 'DrinkRequest') navigationRef.navigate('DrinkRequest', { eventId: pendingNotification.eventId, eventTitle: pendingNotification.eventTitle, roundId: pendingNotification.roundId });
+    else if (pendingNotification.screen === 'EventDetails') navigationRef.navigate('EventDetails', { eventId: pendingNotification.eventId, openTab: pendingNotification.openTab, outingTab: pendingNotification.outingTab, notificationRequestId: pendingNotification.notificationRequestId });
     else navigationRef.navigate(pendingNotification.screen);
     setPendingNotification(null);
   }, [navigationReady, pendingNotification, session]);
@@ -362,14 +372,15 @@ function DrinkApp() {
       </NavigationContainer>
       {/* The invite is kept, so signing in instead still drops them straight into the event. */}
       {guestArriving ? <GuestWelcome onSignIn={() => setWantsSignIn(true)} /> : null}
-      {session ? <EventAccessPrompts onVisibleChange={setAccessPromptOpen} key={`access-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accountPromptOpen && !updatePromptOpen && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} onRemoved={(eventId) => {
+      {session ? <EventAccessPrompts onVisibleChange={setAccessPromptOpen} key={`access-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !newYearOpen && !accountPromptOpen && !updatePromptOpen && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} onRemoved={(eventId) => {
         const current = navigationRef.getCurrentRoute();
         if (current?.params && 'eventId' in current.params && current.params.eventId === eventId) navigationRef.reset({ index: 0, routes: [{ name: 'Home' }] });
       }} /> : null}
-      {session?.user.is_anonymous ? <AccountPrompt onVisibleChange={setAccountPromptOpen} key={`account-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onSignIn={() => openAccount('SignIn')} onSignUp={() => openAccount('SignUp')} /> : null}
-      <AppUpdatePrompt onVisibleChange={setUpdatePromptOpen} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && activeRoute !== 'DrinkRequest' && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} />
-      {session ? <ServiceNotices key={`service-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !newYearOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onVisibleChange={setServiceNoticeOpen} /> : null}
-      {session ? <NewYearCelebration key={`newyear-${session.user.id}`} userId={session.user.id} eventId={activeEventId} enabled={navigationReady && !serviceNoticeOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} onVisibleChange={setNewYearOpen} /> : null}
+      {session?.user.is_anonymous ? <AccountPrompt onVisibleChange={setAccountPromptOpen} key={`account-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onSignIn={() => openAccount('SignIn')} onSignUp={() => openAccount('SignUp')} /> : null}
+      <AppUpdatePrompt onVisibleChange={setUpdatePromptOpen} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && activeRoute !== 'DrinkRequest' && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} />
+      {session ? <RateAppPrompt key={`rating-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && ['Home', 'EventWrapped'].includes(activeRoute ?? '')} onVisibleChange={setRatingOpen} /> : null}
+      {session ? <ServiceNotices onOrderRound={(eventId, eventTitle, roundId) => navigationRef.navigate('DrinkRequest', { eventId, eventTitle, roundId })} key={`service-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !ratingOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onVisibleChange={setServiceNoticeOpen} /> : null}
+      {session ? <NewYearCelebration key={`newyear-${session.user.id}`} userId={session.user.id} eventId={activeEventId} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} onVisibleChange={setNewYearOpen} /> : null}
     </SafeAreaProvider>
   );
 }

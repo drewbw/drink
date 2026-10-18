@@ -108,18 +108,18 @@ export function JoinRoleScreen({ navigation, route }: Props) {
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
         <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
-        <Text style={styles.wordmark}>JOIN EVENT</Text><View style={styles.headerButton} />
+        <Text style={styles.wordmark}>{preview?.event_type==='outings'?'JOIN OUTING':'JOIN EVENT'}</Text><View style={styles.headerButton} />
       </View>
       <View style={styles.content}>
         <Text style={styles.eyebrow}>YOU’RE INVITED</Text>
         <Text accessibilityRole="header" style={styles.title}>{preview?.title ?? 'Event'}</Text>
-        <Text style={styles.intro}>Choose how you’re showing up. You’ll stay connected to this event, even after it ends.</Text>
+        <Text style={styles.intro}>{preview?.event_type==='outings'?'A shared plan, a place to meet, and everyone in the loop. Join to RSVP and see the group.':'Choose how you’re showing up. You’ll stay connected to this event, even after it ends.'}</Text>
         <View style={styles.roles}>{ROLES.filter((item) => item.role === preview?.invited_role).map(({ role, icon, caption }) => {
           const selected = selectedRole === role;
           return (
             <WigglePressable accessibilityRole="radio" accessibilityState={{ selected }} key={role} onPress={() => setSelectedRole(role)} style={[styles.roleCard, selected && styles.roleCardSelected]}>
               <View style={[styles.roleIcon, selected && styles.roleIconSelected]}><WiggleIcon color={selected ? colors.ink : colors.inverse} name={icon} size={21} /></View>
-              <View style={styles.roleCopy}><Text style={[styles.roleTitle, selected && styles.roleTitleSelected]}>{ROLE_LABELS[role].singular}</Text><Text style={[styles.roleCaption, selected && styles.roleCaptionSelected]}>{caption}</Text></View>
+              <View style={styles.roleCopy}><Text style={[styles.roleTitle, selected && styles.roleTitleSelected]}>{preview?.event_type==='outings'?(role==='host'?'Organizer':'Member'):ROLE_LABELS[role].singular}</Text><Text style={[styles.roleCaption, selected && styles.roleCaptionSelected]}>{preview?.event_type==='outings'?'Plan together, chat and share photos':caption}</Text></View>
               <WiggleIcon color={selected ? colors.inverse : colors.faint} name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} />
             </WigglePressable>
           );

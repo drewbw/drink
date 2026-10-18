@@ -1,7 +1,7 @@
 import { getSessionUser, supabase } from './supabase';
 import { localTimeZone } from './eventClock';
 
-export type EventType = 'wedding' | 'party' | 'festival' | 'break' | 'tea' | 'meal' | 'other';
+export type EventType = 'wedding' | 'party' | 'festival' | 'break' | 'tea' | 'meal' | 'other' | 'outings';
 export type EventRole = 'bartender' | 'host' | 'guest';
 
 export type EventPerson = {
@@ -52,11 +52,11 @@ export type EventDashboard = {
 };
 
 export const EVENT_TYPES: Array<{ value: EventType; label: string; icon: string }> = [
+  { value: 'party', label: 'Party', icon: 'sparkles-outline' },
   { value: 'wedding', label: 'Wedding', icon: 'heart-outline' },
-  { value: 'break', label: 'Lunch', icon: 'fast-food-outline' },
-  { value: 'tea', label: 'Dinner', icon: 'moon-outline' },
   { value: 'meal', label: 'Meal', icon: 'restaurant-outline' },
   { value: 'other', label: 'Other', icon: 'ellipsis-horizontal-outline' },
+  { value: 'outings', label: 'Outings', icon: 'compass-outline' },
 ];
 
 export const ROLE_LABELS: Record<EventRole, { singular: string; plural: string }> = {

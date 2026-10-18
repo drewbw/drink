@@ -70,6 +70,10 @@ export function notificationEnabled(kind: unknown) {
     case 'order-cancelled': return current.important_activity;
     case 'stock-empty':
     case 'limited-drink':
+    case 'bartender-round':
+    case 'outing-chat':
+    case 'outing-plan':
+    case 'outing-late':
     case 'pace-warning':
     case 'safe-ride': return current.important_activity;
     default: return false;

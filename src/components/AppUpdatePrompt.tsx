@@ -8,9 +8,15 @@ import { availableStoreUpdate, type ReleasePolicy } from '../lib/appUpdates';
 import { supabase } from '../lib/supabase';
 import { withTimeout } from '../lib/network';
 import { publishAvailableUpdate } from '../lib/updateAvailability';
+import { checkPlayUpdate, openPlayStore, PLAY_STORE_URL } from '../lib/playUpdates';
 
 type Available = { key: string; kind: 'ota' | 'store'; critical: boolean; message: string; version?: string; url?: string };
 export function AppUpdatePrompt({ enabled, onVisibleChange }: { enabled: boolean; onVisibleChange?: (visible: boolean) => void }) {
+  const updates = Updates.useUpdates();
+  const pending = useRef(updates.isUpdatePending);
+  pending.current = updates.isUpdatePending;
+  const pendingId = useRef<string | undefined>(updates.downloadedUpdate?.updateId);
+  pendingId.current = updates.downloadedUpdate?.updateId;
   const [available, setAvailable] = useState<Available | null>(null);
   const [busy, setBusy] = useState(false);
   const [installError, setInstallError] = useState(false);
@@ -24,26 +30,35 @@ export function AppUpdatePrompt({ enabled, onVisibleChange }: { enabled: boolean
   const retryAfter = useRef(0);
   const allow = useRef(enabled);
   allow.current = enabled;
-  const check = useCallback(async () => {
-    if (__DEV__ || !allow.current || checking.current || Date.now() < retryAfter.current || Date.now() - lastChecked.current < 60 * 60 * 1000) return;
+  const check = useCallback(async (force = false) => {
+    if (__DEV__ || !allow.current || checking.current || (!force && (Date.now() < retryAfter.current || Date.now() - lastChecked.current < 60 * 60 * 1000))) return;
     checking.current = true;
     retryAfter.current = Date.now() + 60_000;
     try {
       let next: Available | null = null;
       let checked = false;
+      // Play knows staged-rollout eligibility. An empty policy table must not disable updates.
+      const play = await checkPlayUpdate().catch(() => null);
+      if (play) {
+        checked = true;
+        if (play.available) next = { key: `store-android-${play.build}`, kind: 'store', critical: false, message: 'A new DRINK2 is available on Google Play.', url: PLAY_STORE_URL };
+      }
       if (supabase) {
-        const { data, error } = await withTimeout(supabase.from('app_release_policy').select('latest_build,minimum_build,version,store_url,message').eq('platform', Platform.OS).maybeSingle(), 8_000);
+        const { data, error } = await withTimeout(supabase.from('app_release_policy').select('latest_build,minimum_build,version,store_url,message').eq('platform', Platform.OS).maybeSingle(), 8_000).catch(() => ({ data: null, error: true }));
         if (!error) {
           checked = true;
           const store = availableStoreUpdate(data as ReleasePolicy | null, Application.nativeBuildVersion, Platform.OS);
-          if (store) next = { key: `store-${Platform.OS}-${store.latest_build}`, kind: 'store', critical: store.critical, message: store.message, version: store.version, url: store.store_url };
+          if (store && (!play || (play.available && store.latest_build <= play.build))) next = { key: `store-${Platform.OS}-${store.latest_build}`, kind: 'store', critical: store.critical, message: store.message, version: store.version, url: store.store_url };
         }
       }
       if (!next && Updates.isEnabled) {
-        const update = await withTimeout(Updates.checkForUpdateAsync(), 12_000);
-        checked = true;
-        if (update.isAvailable) next = { key: `ota-${update.manifest.id}`, kind: 'ota', critical: false, message: 'A new update is ready. Update now to get the latest improvements.' };
-        else if (update.isRollBackToEmbedded) next = { key: `rollback-${Updates.updateId}`, kind: 'ota', critical: false, message: 'A stable version of drink2 is ready to install.' };
+        if (pending.current) { next = { key: `ota-${pendingId.current ?? 'downloaded'}`, kind: 'ota', critical: false, message: 'A new DRINK2 is downloaded and ready. Restart to apply it.' }; checked = true; }
+        else {
+          const update = await withTimeout(Updates.checkForUpdateAsync(), 12_000);
+          checked = true;
+          if (update.isAvailable) next = { key: `ota-${update.manifest.id}`, kind: 'ota', critical: false, message: 'A new update is ready. Update now to get the latest improvements.' };
+          else if (update.isRollBackToEmbedded) next = { key: `rollback-${Updates.updateId}`, kind: 'ota', critical: false, message: 'A stable version of drink2 is ready to install.' };
+        }
       }
       if (!checked) return;
       lastChecked.current = Date.now();
@@ -57,9 +72,11 @@ export function AppUpdatePrompt({ enabled, onVisibleChange }: { enabled: boolean
   useEffect(() => {
     mounted.current = true;
     const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') { void check(); setPromptAttempt((value) => value + 1); } });
-    return () => { mounted.current = false; foreground.remove(); visibleCallback.current?.(false); };
+    const retry = setInterval(() => { if (AppState.currentState === 'active') void check(); }, 60_000);
+    return () => { mounted.current = false; clearInterval(retry); foreground.remove(); visibleCallback.current?.(false); };
   }, [check]);
   useEffect(() => { if (enabled) void check(); }, [check, enabled]);
+  useEffect(() => { if (enabled && updates.isUpdatePending) void check(true); }, [check, enabled, updates.isUpdatePending]);
   const dismiss = () => {
     if (!available || available.critical || busy) return;
     void AsyncStorage.setItem(`drink2:update-dismissed:${available.key}`, String(Date.now())).catch(() => undefined);
@@ -73,8 +90,9 @@ export function AppUpdatePrompt({ enabled, onVisibleChange }: { enabled: boolean
     presented.current = null;
     setInstallError(false);
     try {
-      if (available.kind === 'store' && available.url) { await Linking.openURL(available.url); if (!available.critical) { setAvailable(null); visibleCallback.current?.(false); } }
+      if (available.kind === 'store' && available.url) { if (Platform.OS === 'android' && available.url === PLAY_STORE_URL) await openPlayStore(); else await Linking.openURL(available.url); lastChecked.current = 0; if (!available.critical) { setAvailable(null); visibleCallback.current?.(false); } }
       else {
+        if (pending.current) { await Updates.reloadAsync(); return; }
         const fetched = await Updates.fetchUpdateAsync();
         if (!fetched.isNew && !fetched.isRollBackToEmbedded) throw new Error('No update was downloaded.');
         await Updates.reloadAsync();

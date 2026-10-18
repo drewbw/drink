@@ -52,6 +52,7 @@ export function configureNotificationPresentation() {
 export async function configureNotificationChannels() {
   if (Platform.OS !== 'android' || !Notifications) return;
   await Promise.all([
+    Notifications.setNotificationCategoryAsync?.('bartender-round', [{ identifier: 'order-drink', buttonTitle: 'Order drink', options: { opensAppToForeground: true } }]),
     Notifications.setNotificationChannelAsync(BELL_CHANNEL, { name: 'Drink2 bell', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 80, 60, 100] }),
     Notifications.setNotificationChannelAsync(SILENT_CHANNEL, { name: 'Drink2 silent alerts', importance: Notifications.AndroidImportance.HIGH, sound: null, enableVibrate: false }),
   ]);

@@ -6,12 +6,13 @@ import type { RootStackParamList } from '../navigation/types';
 type Resume = RootStackParamList['EventDetails'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tabs = new Set(['overview', 'orders', 'gallery', 'top', 'stock']);
+const outingTabs = new Set(['overview','location','chat','photos']);
 const writes = new Map<string, Promise<void>>();
 const key = (userId: string) => `drink2:open-event:${userId}`;
 
 /** Serialize writes so a slow event save cannot overwrite a later Home/leave action. */
-export function saveEventResume(userId: string, value: { eventId: string; openTab?: unknown } | null) {
-  const clean = value ? { eventId: value.eventId, ...(typeof value.openTab === 'string' && tabs.has(value.openTab) ? { openTab: value.openTab } : {}) } : null;
+export function saveEventResume(userId: string, value: { eventId: string; openTab?: unknown; outingTab?: unknown } | null) {
+  const clean = value ? { eventId: value.eventId, ...(typeof value.openTab === 'string' && tabs.has(value.openTab) ? { openTab: value.openTab } : {}), ...(typeof value.outingTab === 'string' && outingTabs.has(value.outingTab) ? { outingTab: value.outingTab } : {}) } : null;
   const previous = writes.get(userId) ?? Promise.resolve();
   const write = previous.catch(() => undefined).then(() => clean
     ? AsyncStorage.setItem(key(userId), JSON.stringify(clean))
@@ -27,7 +28,7 @@ export async function readEventResume(userId: string): Promise<Resume | null> {
     const raw = await AsyncStorage.getItem(key(userId));
     const value = raw ? JSON.parse(raw) : null;
     if (!value || typeof value.eventId !== 'string' || !uuid.test(value.eventId)) return null;
-    return { eventId: value.eventId, ...(tabs.has(value.openTab) ? { openTab: value.openTab as Resume['openTab'] } : {}) };
+    return { eventId: value.eventId, ...(tabs.has(value.openTab) ? { openTab: value.openTab as Resume['openTab'] } : {}), ...(outingTabs.has(value.outingTab) ? { outingTab: value.outingTab as Resume['outingTab'] } : {}) };
   } catch { return null; }
 }
 

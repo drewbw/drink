@@ -15,7 +15,7 @@ export function homePriorityItems(friends: IncomingFriendRequest[], bartenders: 
   const items: HomePriorityItem[] = [
     ...friends.map((request): HomePriorityItem => ({ key: `friend:${request.friendship_id}`, type: 'friend', date: request.created_at, request })),
     ...bartenders.map((request): HomePriorityItem => ({ key: `bartender:${request.request_id}`, type: 'bartender', date: request.created_at, request })),
-    ...activity.filter((item) => !item.read_at && (item.kind === 'event-access' || item.kind === 'event-invite' && item.data.screen !== 'Home' && !item.data.inviteRequestId))
+    ...activity.filter((item) => !item.read_at && (item.kind.startsWith('outing-') || item.kind === 'event-access' || item.kind === 'event-invite' && item.data.screen !== 'Home' && !item.data.inviteRequestId))
       .map((item): HomePriorityItem => ({ key: `activity:${item.id}`, type: 'activity', date: item.created_at, activity: item })),
   ];
   return [...new Map(items.map((item) => [item.key, item])).values()].sort((a, b) =>

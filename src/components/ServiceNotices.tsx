@@ -13,8 +13,9 @@ import { withTimeout } from '../lib/network';
 import { errorText } from '../lib/errors';
 import { colors, fonts } from '../theme';
 import { useServiceNoticesPaused } from '../lib/serviceNoticePause';
+import { getBartenderRound, roundIsOpen, type BartenderRound } from '../lib/bartenderRounds';
 
-export function ServiceNotices({ userId, enabled, onVisibleChange }: { userId: string; enabled: boolean; onVisibleChange: (visible: boolean) => void }) {
+export function ServiceNotices({ userId, enabled, onVisibleChange, onOrderRound }: { userId: string; enabled: boolean; onVisibleChange: (visible: boolean) => void; onOrderRound?: (eventId: string, eventTitle: string, roundId: string) => void }) {
   const [items, setItems] = useState<ActivityItem[]>([]);
   const paused = useServiceNoticesPaused();
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
@@ -33,6 +34,7 @@ export function ServiceNotices({ userId, enabled, onVisibleChange }: { userId: s
     const channel = supabase?.channel(`service-notices-${userId}`)
       .on('postgres_changes', { schema: 'public', table: 'activity_notifications', event: '*', filter: `recipient=eq.${userId}` }, () => refresh.schedule())
       .on('postgres_changes', { schema: 'public', table: 'event_drink_drops', event: 'UPDATE' }, () => refresh.schedule())
+      .on('postgres_changes', { schema: 'public', table: 'bartender_rounds', event: 'UPDATE' }, () => refresh.schedule())
       .subscribe((status) => { if (status === 'SUBSCRIBED') refresh.schedule(); });
     const poll = setInterval(() => { if (allow.current) refresh.schedule(); }, 30_000);
     return () => { active = false; clearInterval(poll); state.remove(); refresh.cancelPending(); if (channel) void supabase?.removeChannel(channel); callbacks.current(false); };
@@ -46,7 +48,33 @@ export function ServiceNotices({ userId, enabled, onVisibleChange }: { userId: s
   }, []);
   if (!selected) return null;
   const related = selected.kind === 'stock-empty' ? items.filter((item) => item.kind === 'stock-empty' && item.data.eventId === selected.data.eventId && !hidden.has(item.id)) : [selected];
-  return <Modal visible={visible} transparent animationType="fade" onRequestClose={() => undefined} statusBarTranslucent><NoticeCard key={selected.id} item={selected} related={related} dismiss={dismiss} /></Modal>;
+  return <Modal visible={visible} transparent animationType="fade" onRequestClose={() => undefined} statusBarTranslucent>{selected.kind === 'bartender-round' ? <RoundNoticeCard key={selected.id} item={selected} dismiss={dismiss} onOrder={onOrderRound} /> : <NoticeCard key={selected.id} item={selected} related={related} dismiss={dismiss} />}</Modal>;
+}
+
+function RoundNoticeCard({ item, dismiss, onOrder }: { item: ActivityItem; dismiss: (ids: string[]) => Promise<void>; onOrder?: (eventId: string, eventTitle: string, roundId: string) => void }) {
+  const [round, setRound] = useState<BartenderRound | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const lock = useRef(false);
+  const roundId = typeof item.data.roundId === 'string' ? item.data.roundId : '';
+  useEffect(() => {
+    let active = true;
+    const load = async () => { try { const next = await getBartenderRound(roundId); if (active) { setRound(next); setLoaded(true); setError(''); } } catch (cause) { if (active) setError(errorText(cause)); } };
+    void load(); const timer = setInterval(() => { void load(); }, 15_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [roundId]);
+  const run = async (order: boolean) => {
+    if (lock.current) return;
+    lock.current = true; setBusy(true); setError('');
+    try {
+      await dismiss([item.id]);
+      if (order && round) onOrder?.(round.event_id, typeof item.data.eventTitle === 'string' ? item.data.eventTitle : 'Event bar', round.id);
+    } catch (cause) { setError(errorText(cause)); }
+    finally { lock.current = false; setBusy(false); }
+  };
+  const open = roundIsOpen(round);
+  return <View style={styles.backdrop}><View accessibilityViewIsModal style={[styles.card, { padding: 25 }]}><View style={styles.top}><Text style={styles.eyebrow}>BARTENDER ROUND</Text><WiggleIcon name="people-outline" size={20} color={colors.muted} /></View><Text accessibilityRole="header" style={styles.title}>The bar is taking orders.</Text><Text style={styles.body}>{item.data.eventTitle ? String(item.data.eventTitle) : 'Choose your drink from the event menu.'}</Text><Text style={styles.spots}>{!loaded ? 'Checking the round…' : open ? `${round!.max_drinks - round!.ordered_drinks} of ${round!.max_drinks} drinks left · one per person` : 'This round has finished.'}</Text>{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}<Pressable accessibilityRole="button" disabled={busy || !open || !onOrder} onPress={() => void run(true)} style={[styles.action, (busy || !open) && styles.disabled]}>{busy ? <ActivityIndicator color={colors.inverse} /> : <Text style={styles.actionText}>Order drink</Text>}</Pressable><Pressable accessibilityRole="button" disabled={busy} onPress={() => void run(false)} style={styles.later}><Text style={styles.laterText}>Maybe later</Text></Pressable></View></View>;
 }
 
 function NoticeCard({ item, related, dismiss }: { item: ActivityItem; related: ActivityItem[]; dismiss: (ids: string[]) => Promise<void> }) {

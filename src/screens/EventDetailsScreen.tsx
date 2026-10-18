@@ -1,3 +1,6 @@
+import { EventDivisionGate } from '../components/EventDivisionGate';
+import { EventSectionTabs } from '../components/EventSectionTabs';
+import { OutingScreen } from './OutingScreen';
 import { VEnergyCan } from '../components/VEnergyCan';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { AutoStockControl } from '../components/AutoStockControl';
@@ -64,7 +67,11 @@ const STOCK_TAB: TabSpec = { value: 'stock', label: 'Stock', icon: 'beer-outline
 const PIPS = 10;
 const ROLES: EventRole[] = ['host', 'bartender', 'guest'];
 
-export function EventDetailsScreen({ navigation, route }: Props) {
+export function EventDetailsScreen(props: Props) {
+  return <EventDivisionGate eventId={props.route.params.eventId} onBack={() => goBackSafely(props.navigation)} drinks={<DrinkEventDetailsScreen {...props} />} outing={<OutingScreen key={props.route.params.eventId} {...props} />} />;
+}
+
+function DrinkEventDetailsScreen({ navigation, route }: Props) {
   const [event, setEvent] = useState<DrinkEvent | null>(null);
   const [people, setPeople] = useState<DashboardPerson[]>([]);
   const [bartenderStats, setBartenderStats] = useState<BartenderStat[]>([]);
@@ -541,7 +548,7 @@ export function EventDetailsScreen({ navigation, route }: Props) {
 }
 
 function TabBar({ onChange, tab, tabs }: { onChange: (tab: DashboardTab) => void; tab: DashboardTab; tabs: TabSpec[] }) {
-  return <LiquidSegmentedControl accessibilityLabel="Event sections" options={tabs} value={tab} onChange={onChange} height={51} radius={18} fontSize={7} iconSize={14} vertical thumbColor={colors.canvas} activeColor={colors.ink} inactiveColor={colors.faint} style={{ marginHorizontal: 20 }} />;
+  return <EventSectionTabs options={tabs} value={tab} onChange={onChange} />;
 }
 
 type OverviewProps = {
@@ -1251,7 +1258,7 @@ function InviteSheet({ canManage, event, invite, onClose, onPoster, onRole, role
     void Haptics.selectionAsync();
     onRole(nextRole);
   };
-  return <Modal animationType="slide" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><View style={[styles.inviteSheet, { maxHeight: '94%', minHeight: 0 }]}><ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+  return <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><View style={[styles.inviteSheet, { maxHeight: '94%', minHeight: 0 }]}><ScrollView bounces={false} showsVerticalScrollIndicator={false}>
     <View style={styles.sheetHead}><Text style={styles.sheetTitle}>Scan to join.</Text><IconButton accessibilityLabel="Close" color={colors.ink} name="close" onPress={onClose} size={19} style={styles.sheetClose} /></View>
     {/* Only the bar team hands out host and bartender roles; a guest can still bring friends in. */}
     {canManage ? <View style={{ marginTop: 26 }}><LiquidSegmentedControl accessibilityLabel="Invite role" options={ROLES.map((item) => ({ value: item, label: ROLE_LABELS[item].singular }))} value={role} onChange={selectRole} height={44} fontSize={10} /></View> : null}

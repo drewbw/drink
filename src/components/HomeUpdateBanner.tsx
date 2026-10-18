@@ -5,17 +5,19 @@ import { useAvailableUpdate } from '../lib/updateAvailability';
 import { AppAlert } from '../lib/dialogs';
 import { colors, fonts } from '../theme';
 import { WiggleIcon } from './Motion';
+import { openPlayStore, PLAY_STORE_URL } from '../lib/playUpdates';
 export function HomeUpdateBanner() {
   const update = useAvailableUpdate();
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const { isUpdatePending } = Updates.useUpdates();
   if (!update) return null;
   const install = async () => {
     if (lock.current) return;
     lock.current = true; setBusy(true);
     try {
-      if (update.kind === 'store' && update.url) await Linking.openURL(update.url);
-      else { const downloaded = await Updates.fetchUpdateAsync(); if (!downloaded.isNew && !downloaded.isRollBackToEmbedded) throw new Error('Update unavailable'); await Updates.reloadAsync(); }
+      if (update.kind === 'store' && update.url) { if (update.url === PLAY_STORE_URL) await openPlayStore(); else await Linking.openURL(update.url); }
+      else { if (!isUpdatePending) { const downloaded = await Updates.fetchUpdateAsync(); if (!downloaded.isNew && !downloaded.isRollBackToEmbedded) throw new Error('Update unavailable'); } await Updates.reloadAsync(); }
     } catch { AppAlert.alert('Could not update', 'Check your connection and try again.'); }
     finally { lock.current = false; setBusy(false); }
   };

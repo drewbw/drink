@@ -1,4 +1,5 @@
 import { ProfileAvatar } from '../components/ProfileAvatar';
+import { ProfileFriendButton } from '../components/ProfileFriendButton';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely } from '../navigation/actions';
 import { useCallback, useRef, useState } from 'react';
@@ -34,6 +35,7 @@ import { getProfileDivision, type ProfileDivision } from '../lib/drinks';
 import { divisionFromServes } from '../lib/rank';
 import { errorSays, errorText } from '../lib/errors';
 import { unregisterPushNotifications } from '../lib/notifications';
+import { stopOutingSharing } from '../lib/outingLocation';
 import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -174,6 +176,7 @@ export function ProfileScreen({ navigation, route }: Props) {
 
   const signOut = async () => {
     try {
+      await stopOutingSharing();
       await unregisterPushNotifications();
       const { error } = await withTimeout(supabase?.auth.signOut({ scope: 'local' }) ?? Promise.resolve({ error: null }), 15_000, 'Logout timed out. Please try again.');
       if (error) throw error;
@@ -361,6 +364,7 @@ export function ProfileScreen({ navigation, route }: Props) {
               <>
                 <Text accessibilityRole="header" style={styles.name}>{profile?.display_name || 'Your profile'}</Text>
                 <Text style={styles.handle}>@{profile?.handle || 'choose_handle'}</Text>
+                {!isOwnProfile ? <ProfileFriendButton profileId={profile.id} onSignIn={() => navigation.navigate('SignIn')} /> : null}
                 {hasEliteRank ? <EliteBadge /> : null}
                 {!!profile?.bio && <Text style={styles.bio}>{profile.bio}</Text>}
                 {!!profile.location && <Text style={styles.bio}>{profile.location}</Text>}
@@ -444,7 +448,7 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
       {canOpen ? <WiggleIcon color={colors.faint} name="chevron-forward" size={16} /> : null}
     </Pressable>;
   };
-  return <Modal animationType="slide" onRequestClose={onClose} statusBarTranslucent transparent visible={kind !== null}>
+  return <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible={kind !== null}>
     <View style={styles.activityBackdrop}>
       <Pressable accessibilityLabel="Close list" onPress={onClose} style={StyleSheet.absoluteFill} />
       <View style={[styles.activitySheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>

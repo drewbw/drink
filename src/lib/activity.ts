@@ -3,7 +3,7 @@ import { withTimeout } from './network';
 export type ActivityItem = { id: string; kind: string; title: string; body: string; data: Record<string, unknown>; created_at: string; read_at: string | null };
 export type ActivityCursor = Pick<ActivityItem, 'id' | 'created_at'>;
 const COLUMNS = 'id,kind,title,body,data,created_at,read_at';
-export const HOME_PRIORITY_KINDS = ['event-invite', 'event-access'] as const;
+export const HOME_PRIORITY_KINDS = ['event-invite', 'event-access', 'outing-plan', 'outing-late', 'outing-chat'] as const;
 async function clientAndUser() {
   if (!supabase) throw new Error('Activity is unavailable.');
   const { data, error } = await getSessionUser();

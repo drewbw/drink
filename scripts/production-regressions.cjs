@@ -14,6 +14,10 @@ function sourceModule(path, dependencies = {}, globals = {}) {
   vm.runInNewContext(output + expose, {
     exports, require: (id) => {
       // Native surfaces are tested separately; utility-only screen imports do not load SDKs.
+      if (!(id in dependencies) && id.endsWith('/outingLocation')) return { stopOutingSharing: async () => {} };
+      if (!(id in dependencies) && id.endsWith('/EventDivisionGate')) return { EventDivisionGate: ({ drinks }) => drinks };
+      if (!(id in dependencies) && id.endsWith('/OutingScreen')) return { OutingScreen: 'OutingScreen' };
+      if (!(id in dependencies) && id.endsWith('/OutingRecapScreen')) return { OutingRecapScreen: 'OutingRecapScreen' };
       if (!(id in dependencies) && id.endsWith('/AutoStockControl')) return { AutoStockControl: 'AutoStockControl' };
       if (!(id in dependencies) && id.endsWith('/LimitedDrinkComposer')) return { LimitedDrinkComposer: 'LimitedDrinkComposer' };
       if (!(id in dependencies) && id.endsWith('/ProfileAvatar')) return { ProfileAvatar: 'ProfileAvatar' };
@@ -495,6 +499,9 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   const motion = Object.fromEntries(['IconButton', 'SpringPressable', 'WiggleIcon', 'WigglePressable', 'Entrance'].map((key) => [key, key]));
   const net = sourceModule('src/lib/network.ts', {}, fastClock);
   const common = {
+    '../lib/bartenderRounds': { getBartenderRound: async () => null, getActiveBartenderRound: async () => null, roundIsOpen: () => false },
+    '../lib/stockPresets': { getStockPresets: async () => [], presetChoices: () => [], presetFromStock: () => [] },
+    './supabase': {},
     './AnimatedDecisionRow': { AnimatedDecisionRow: ({ onDecision, children }) => children((accept) => { void onDecision(accept, async () => {}); }, false) },
     '../lib/stockAutomation': { getStockSettings: async () => ({ auto_quantity: false, consumption_rate: 1 }) },
     '../components/CountUp': { CountUp: ({ value, style }) => React.createElement('Text', { style }, String(value).padStart(2, '0')) },
@@ -700,7 +707,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       const alerts=[]; const writes=[];
       const { AppUpdatePrompt }=sourceModule('src/components/AppUpdatePrompt.tsx',{...common,
         'react-native':{...native,Alert:{alert:(...args)=>alerts.push(args)},Linking:{openURL:async()=>{throw new Error('offline')}}},
-        'expo-application':{nativeBuildVersion:'1'},'expo-updates':{isEnabled:false},
+        'expo-application':{nativeBuildVersion:'1'},'expo-updates':{isEnabled:false,useUpdates:()=>({isUpdatePending:false})},
         '@react-native-async-storage/async-storage':{getItem:async()=>null,setItem:async(...args)=>writes.push(args)},
         '../lib/supabase':{supabase:{from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{},error:null})})})})}},
         '../lib/appUpdates':{availableStoreUpdate:()=>({latest_build:90,critical,message:'A new version is ready.',store_url:'https://play.google.com/store/apps/details?id=com.drink2.mobile'})},
@@ -1394,6 +1401,20 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.equal(sent.alcohol,'Bourbon');assert.equal(sent.mixer,'Coke');assert.equal(sent.forName,'Walk-up');assert.equal(sent.serve.ice,'regular');
     await act(async()=>tree.unmount());
   });
+  await test('gallery download-all saves fresh photos beyond the visible grid and locks repeated taps', async () => {
+    let reads=0,finish;const exported=[];
+    const photos=Array.from({length:24},(_,n)=>({id:String(n+1),event_id:'e',uploader_id:'g',signed_url:'url'+n,storage_path:'e/'+n+'.jpg'}));
+    const {InlineEventGallery}=sourceModule('src/components/InlineEventGallery.tsx',{...common,'../lib/gallery':{getEventPhotos:async()=>++reads===1?photos.slice(0,21):photos,exportEventGallery:async(targets,_title,progress)=>{exported.push(targets.map(p=>p.id));progress(1,targets.length);await new Promise(resolve=>finish=resolve);return targets.length;}}});
+    let tree;await act(async()=>{tree=create(React.createElement(InlineEventGallery,{eventId:'e',title:'Night',initialPhotos:photos.slice(0,18),userId:'g',manage:false,canUpload:true,onCamera(){}}));});
+    const download=()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Download all photos');
+    assert.ok(download());assert.equal(tree.root.findAll(n=>n.props.accessibilityLabel==='Select photos').length,0);
+    assert.equal(tree.root.findAllByType('Pressable').filter(n=>n.props.accessibilityLabel?.startsWith('Event photo ')).length,18);
+    await act(async()=>{download().props.onPress();download().props.onPress();});
+    assert.equal(exported.length,1);assert.equal(exported[0].length,24);assert.ok(exported[0].includes('24'));
+    assert.equal(download().props.disabled,true);assert.ok(tree.root.findAllByType('Text').some(n=>n.children.includes('Saving 1 of 24')));
+    await act(async()=>finish());assert.equal(download().props.disabled,false);
+    await act(async()=>tree.unmount());
+  });
   await test('gallery tab selects and saves a subset without opening the separate screen', async () => {
     let finish;let haptics=0;const exported=[];
     const photos=[1,2,3].map(n=>({id:String(n),event_id:'e',uploader_id:n===2?'other':'g',storage_path:'e/g/'+n+'.jpg',signed_url:'url'+n,taken_at:new Date().toISOString()}));
@@ -1506,7 +1527,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     await activity.getPriorityActivity();
     assert.ok(calls.some(c=>c[0]==='eq'&&c[1]==='recipient'&&c[2]==='viewer'));
     assert.ok(calls.some(c=>c[0]==='is'&&c[1]==='read_at'&&c[2]===null));
-    assert.equal(calls.find(c=>c[0]==='in')[2].join(','),'event-invite,event-access');
+    assert.equal(calls.find(c=>c[0]==='in')[2].join(','),'event-invite,event-access,outing-plan,outing-late,outing-chat');
     assert.ok(calls.findIndex(c=>c[0]==='in')<calls.findIndex(c=>c[0]==='limit'));assert.equal(calls.find(c=>c[0]==='limit')[1],5);
   });
   await test('Home renders one bounded priority list and friend responses cannot double-submit', async () => {
@@ -1525,5 +1546,8 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   });
   await require('./stock-feature-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
   await require('./event-resume-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
+  await require('./rounds-ui-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
+  await require('./outings-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
+  await require('./outings-ui-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
   console.log(`PRODUCTION_REGRESSIONS_OK ${passed} passed`);
 })().catch((error) => { console.error(error); process.exit(1); });

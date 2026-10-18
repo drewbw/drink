@@ -18,6 +18,7 @@ import { withTimeout } from '../lib/network';
 import { getPreferences } from '../lib/preferences';
 import { errorText } from '../lib/errors';
 import { playSound } from '../lib/sounds';
+import { getBartenderRound, roundIsOpen, type BartenderRound } from '../lib/bartenderRounds';
 import { goBackSafely } from '../navigation/actions';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -30,6 +31,9 @@ export const recipeKey = (item: Recipe) => JSON.stringify([item.name, item.alcoh
 
 export function DrinkRequestScreen({ navigation, route }: Props) {
   const { eventId, eventTitle } = route.params;
+  const roundId = route.params.roundId;
+  const [round, setRound] = useState<BartenderRound | null>(null);
+  const [roundError, setRoundError] = useState(false);
   const [stock, setStock] = useState<BarItem[]>(() => getCachedEventBar(eventId) ?? []);
   const [fullMenu, setFullMenu] = useState(route.params.fullMenu ?? false);
   const [recent, setRecent] = useState<Recipe[]>([]);
@@ -68,6 +72,15 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     } catch { if (epoch === version.current) setFailed(true); }
     finally { if (epoch === version.current) setLoading(false); }
   }, [eventId]);
+  useEffect(() => {
+    if (!roundId) { setRound(null); return; }
+    let live = true;
+    const refreshRound = async () => { try { const value = await getBartenderRound(roundId); if (live) { setRound(value); setRoundError(false); } } catch { if (live) setRoundError(true); } };
+    void refreshRound();
+    const timer = setInterval(() => { void refreshRound(); }, 15_000);
+    const channel = supabase?.channel(`request-round-${roundId}`).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'bartender_rounds', filter: `id=eq.${roundId}` }, () => { void refreshRound(); }).subscribe();
+    return () => { live = false; clearInterval(timer); if (channel) void supabase?.removeChannel(channel); };
+  }, [roundId]);
   useFocusEffect(useCallback(() => { void load(); return () => { version.current++; }; }, [load]));
   useEffect(() => {
     if (!supabase) return;
@@ -85,7 +98,7 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
   const mixer = mixerKey === 'neat' && base ? null : mixers.find((item) => item.item_key === mixerKey) ?? mixers[0] ?? null;
   const built: Recipe | null = base || mixer ? { name: beer ? base!.name : base && !mixer && ice ? `${base.name}, on the rocks` : nameBuiltDrink(base?.name ?? null, mixer?.name ?? null, mixer?.item_key), alcohol: base?.name ?? null, mixer: beer ? null : mixer?.name ?? null, strength: base ? (beer ? 'standard' : strength) : 'none' } : null;
   const order = mode === 'build' ? built : selected;
-  const available = Boolean(order && isReorderable({ drink_name: order.name, alcohol: order.alcohol, mixer: order.mixer }, menu));
+  const available = Boolean(order && (!roundId || (round?.event_id === eventId && roundIsOpen(round))) && isReorderable({ drink_name: order.name, alcohol: order.alcohol, mixer: order.mixer }, menu));
   const choices = useMemo(() => {
     const seen = new Set<string>();
     return [...recent, ...saved].filter((item) => { const key = recipeKey(item); if (seen.has(key)) return false; seen.add(key); return isReorderable({ drink_name: item.name, alcohol: item.alcohol, mixer: item.mixer }, menu); });
@@ -109,7 +122,7 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     const signature = JSON.stringify([recipeKey(order), ice, fulfilment, notes.trim(), orderGlass]);
     if (action.current?.signature !== signature) action.current = { signature, key: newOrderKey() };
     try {
-      await createDrinkRequest(eventId, { ...order, clientOrderKey: action.current.key, fulfilmentMode: fulfilment, notes: notes.trim(), serve: { ice: ice && !orderBeer ? 'regular' : 'none', glass: orderGlass, ratio: order.alcohol && order.mixer ? (order.strength === 'strong' ? '1:2' : order.strength === 'light' ? '1:6' : '1:4') : order.alcohol ? '1:0' : '0:1' } });
+      await createDrinkRequest(eventId, { ...order, roundId, clientOrderKey: action.current.key, fulfilmentMode: fulfilment, notes: notes.trim(), serve: { ice: ice && !orderBeer ? 'regular' : 'none', glass: orderGlass, ratio: order.alcohol && order.mixer ? (order.strength === 'strong' ? '1:2' : order.strength === 'light' ? '1:6' : '1:4') : order.alcohol ? '1:0' : '0:1' } });
       action.current = null; playSound('success'); void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       if (active.current) navigation.popTo('EventDetails', { eventId, openTab: 'orders' });
     } catch (error) { if (active.current) Alert.alert('Order could not be sent', errorText(error)); }
@@ -130,7 +143,8 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
         <Text numberOfLines={1} style={styles.event}>{eventTitle}</Text>
         <IconButton name="bookmark-outline" size={20} color={order && !saving ? colors.ink : colors.faint} accessibilityLabel="Save this drink" onPress={() => { void keep(); }} style={styles.iconButton} />
       </View>
-      <View style={styles.intro}><Text accessibilityRole="header" style={styles.title}>Request a drink</Text><Text style={styles.subtitle}>Made for you. Just a few taps away.</Text></View>
+      <View style={styles.intro}><Text accessibilityRole="header" style={styles.title}>Request a drink</Text></View>
+      {roundId ? <Text accessibilityLiveRegion="polite" style={[styles.meta, { marginHorizontal: 24, marginBottom: 12 }]}>{roundError ? 'Round status unavailable. Retrying…' : !round ? 'Checking round…' : roundIsOpen(round) ? `Bartender round · ${round.max_drinks - round.ordered_drinks} drinks left · one per person` : 'This bartender round has finished.'}</Text> : null}
       <View style={styles.tabs} accessibilityRole="tablist">
         {([{ value: 'build', label: 'Your mix', accessibility: 'Build your own' }, { value: 'cocktails', label: 'Cocktails', accessibility: 'Cocktails' }, { value: 'recent', label: 'Recent', accessibility: 'Recent & saved' }] as const).map((tab) => <Pressable
           key={tab.value} accessibilityRole="tab" accessibilityLabel={tab.accessibility} accessibilityState={{ selected: mode === tab.value }}
@@ -169,10 +183,9 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
       <View style={styles.footer}>
         <Pressable accessibilityRole="button" accessibilityLabel="Customise drink" accessibilityState={{ expanded: detailsOpen, disabled: !order || sending }} disabled={!order || sending} onPress={() => setDetailsOpen(true)} style={styles.orderOptions}><Text style={styles.optionsLabel}>Order options</Text><View style={styles.optionsSummary}><Text numberOfLines={1} style={styles.optionsValue}>{[fulfilment === 'pickup' ? 'Pickup' : 'Delivery', !orderBeer && ice ? 'Ice' : null, notes.trim() ? 'Note added' : null].filter(Boolean).join(' · ')}</Text><WiggleIcon name="chevron-down" size={14} color={colors.muted} /></View></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Send order" accessibilityState={{ disabled: sending || loading || !available, busy: sending }} disabled={sending || loading || !available} onPress={() => { void send(); }} style={({ pressed }) => [styles.send, (sending || loading || !available) && styles.disabled, pressed && styles.pressed]}>
-          <View style={styles.sendCopy}><Text numberOfLines={1} style={styles.sendText}>{sending ? 'Sending your order…' : order?.name ?? 'Choose a drink'}</Text><Text style={styles.sendMeta}>{sending ? 'One moment' : 'Request drink'}</Text></View>
-          {sending ? <ActivityIndicator color={colors.inverse} /> : <View style={styles.sendArrow}><WiggleIcon name="arrow-forward" size={20} color={colors.ink} /></View>}
+          <View style={styles.sendCopy}><Text numberOfLines={1} style={styles.sendText}>{sending ? 'Requesting…' : 'Request drink'}</Text></View>
+          {sending ? <ActivityIndicator color={colors.ink} /> : <View style={styles.sendArrow}><WiggleIcon name="arrow-forward" size={20} color={colors.ink} /></View>}
         </Pressable>
-        <Text style={styles.footerHint}>{fulfilment === 'pickup' ? 'We’ll notify you when it’s ready to collect.' : 'We’ll notify you when your drink is delivered.'}</Text>
       </View>
       <DrinkOptionsSheet visible={detailsOpen} onClose={() => setDetailsOpen(false)} beer={orderBeer} alcoholic={Boolean(order?.alcohol)} ice={ice} onIce={setIce} strength={order?.strength ?? 'standard'} onStrength={(next) => { if (mode === 'build') setStrength(next); else setSelected((current) => current ? { ...current, strength: next } : current); }} fulfilment={fulfilment} onFulfilment={setFulfilment} notes={notes} onNotes={setNotes} />
     </KeyboardAvoidingView>
@@ -192,5 +205,5 @@ const styles = StyleSheet.create({
   searchRow: { flexDirection: 'row', gap: 9, alignItems: 'center', height: 46, borderRadius: 13, backgroundColor: colors.surface, paddingHorizontal: 13 }, search: { flex: 1, height: 46, fontFamily: fonts.regular, fontSize: 11, color: colors.ink, paddingVertical: 0 }, cocktailGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, justifyContent: 'space-between' },
   recipe: { minHeight: 87, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line, gap: 12 }, recentArt: { width: 65, height: 70, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F6F5F0' }, recipeCopy: { flex: 1, paddingVertical: 12 }, recipeName: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 13, letterSpacing: -.2 }, radio: { width: 19, height: 19, borderRadius: 10, borderWidth: 1, borderColor: '#BABCB3' }, radioOn: { borderWidth: 6, borderColor: colors.ink }, empty: { paddingVertical: 45, gap: 6 },
   orderOptions: { minHeight: 42, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 }, optionsLabel: { fontFamily: fonts.medium, fontSize: 11, color: colors.ink }, optionsSummary: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }, optionsValue: { fontFamily: fonts.regular, color: colors.muted, fontSize: 10, flexShrink: 1 },
-  footer: { paddingHorizontal: 24, paddingTop: 0, paddingBottom: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.canvas }, send: { minHeight: 65, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 18, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'space-between', flexDirection: 'row', gap: 12 }, sendCopy: { flex: 1 }, sendText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.inverse }, sendMeta: { fontFamily: fonts.regular, color: '#B5B9AA', fontSize: 10, marginTop: 4 }, sendArrow: { height: 34, width: 34, borderRadius: 17, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' }, footerHint: { fontFamily: fonts.regular, color: colors.muted, fontSize: 9, textAlign: 'center', marginTop: 9, marginBottom: 2 }, disabled: { opacity: .4 }, pressed: { opacity: .75 },
+  footer: { paddingHorizontal: 24, paddingTop: 0, paddingBottom: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.canvas }, send: { minHeight: 65, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 18, borderWidth: 1, borderColor: colors.line, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'space-between', flexDirection: 'row', gap: 12 }, sendCopy: { flex: 1 }, sendText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.ink }, sendMeta: { fontFamily: fonts.regular, color: '#B5B9AA', fontSize: 10, marginTop: 4 }, sendArrow: { height: 34, width: 34, borderRadius: 17, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' }, footerHint: { fontFamily: fonts.regular, color: colors.muted, fontSize: 9, textAlign: 'center', marginTop: 9, marginBottom: 2 }, disabled: { opacity: .4 }, pressed: { opacity: .75 },
 });

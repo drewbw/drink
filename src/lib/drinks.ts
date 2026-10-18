@@ -25,6 +25,7 @@ export type DrinkOrder = {
   /** Bartender-facing service notes for a manually queued drink. */
   serve?: ManualServeDetails;
   fulfilmentMode?: FulfilmentMode;
+  roundId?: string;
 };
 
 export type DrinkRequest = {
@@ -84,8 +85,9 @@ export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
     requested_strength: order.strength,
     requested_notes: note,
   };
-  const { data, error } = await client.rpc('create_drink_request', {
+  const { data, error } = await client.rpc(order.roundId ? 'request_bartender_round_drink' : 'create_drink_request', {
     ...core,
+    ...(order.roundId ? { target_round_id: order.roundId } : {}),
     requested_for: order.forName ?? '',
     requested_unassigned: order.unassigned ?? false,
     client_order_key: order.clientOrderKey ?? null,

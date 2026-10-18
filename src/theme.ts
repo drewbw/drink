@@ -11,7 +11,7 @@ export const colors = {
   onInk: '#A9AAA5',
   onInkFaint: '#7C7D77',
   onInkLine: '#FFFFFF1A',
-  scrim: '#11110FA8',
+  scrim: '#11110F66',
 };
 
 export const fonts = {

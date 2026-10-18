@@ -16,7 +16,7 @@ module.exports = () => {
   }
   return {
     ...expo,
-    plugins: [...(expo.plugins || []), './plugins/with-delivery-apps'],
+    plugins: [...(expo.plugins || []), './plugins/with-delivery-apps', './plugins/with-play-updates'],
     android: { ...expo.android, ...(firebaseConfigured ? { googleServicesFile: candidate } : {}) },
     extra: { ...expo.extra, firebaseConfigured },
   };

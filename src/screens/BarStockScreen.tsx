@@ -21,6 +21,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Bottle, GhostBottle } from '../components/Bottle';
+import { StockPresets } from '../components/StockPresets';
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import {
   buildBarMenu,
@@ -331,6 +332,7 @@ export function BarStockScreen({ navigation, route }: Props) {
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text accessibilityRole="header" style={styles.title}>Stock the bar.</Text>
+        <StockPresets eventId={eventId} stock={items} onApplied={() => { void load(); }} />
 
         <View style={styles.fullMenuRow}>
           <Text style={styles.fullMenuLabel}>Let guests order anything</Text>
@@ -408,7 +410,7 @@ export function BarStockScreen({ navigation, route }: Props) {
           ))}
       </ScrollView>
 
-      <Modal animationType="slide" onRequestClose={() => setAdding(false)} transparent visible={adding}>
+      <Modal animationType="fade" onRequestClose={() => setAdding(false)} transparent visible={adding}>
         <Pressable onPress={() => setAdding(false)} style={styles.sheetBackdrop}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             <Pressable style={styles.sheet}>

@@ -3,7 +3,7 @@
     "name": "DRINK2",
     "slug": "drink2",
     "scheme": "drink2",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -60,6 +60,17 @@
     },
     "plugins": [
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow DRINK2 to show your live location to your outing members when you choose to share.",
+          "locationAlwaysAndWhenInUsePermission": "Allow DRINK2 to keep sharing your live position and arrival estimate with your outing members in the background. You can stop sharing at any time.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isAndroidMotionActivityEnabled": false
+        }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "Allow drink2 to scan invitations and take event photos.",
@@ -69,7 +80,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow drink2 to choose a profile photo.",
+          "photosPermission": "Allow drink2 to choose a profile photo or upload photos to your outing.",
           "microphonePermission": false
         }
       ],

@@ -59,6 +59,7 @@ export function EventCameraScreen({ navigation, route }: Props) {
       navigationTimer.current = setTimeout(() => navigation.popTo('EventDetails', {
           eventId: route.params.eventId,
           openTab: 'gallery',
+          outingTab: 'photos',
           galleryRefreshKey: Date.now(),
         }), 620);
     } catch (error) {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { deleteEventPhotos, exportEventGallery, getEventPhotos, type EventPhoto } from '../lib/gallery';
@@ -9,8 +9,8 @@ import { GalleryImage, PhotoSelectionMark } from './GalleryImage';
 import { IconButton, SpringPressable, WiggleIcon } from './Motion';
 import { colors, fonts } from '../theme';
 
-type Props = { eventId: string; title: string; initialPhotos: EventPhoto[]; userId: string | null; manage: boolean; canUpload: boolean; onCamera: () => void };
-export function InlineEventGallery({ eventId, title, initialPhotos, userId, manage, canUpload, onCamera }: Props) {
+type Props = { eventId: string; title: string; initialPhotos: EventPhoto[]; userId: string | null; manage: boolean; canUpload: boolean; onCamera: () => void; onUpload?: () => void };
+export function InlineEventGallery({ eventId, title, initialPhotos, userId, manage, canUpload, onCamera, onUpload }: Props) {
   const [photos, setPhotos] = useState(initialPhotos);
   const [selected, setSelected] = useState(new Set<string>());
   const [selecting, setSelecting] = useState(false);
@@ -39,12 +39,13 @@ export function InlineEventGallery({ eventId, title, initialPhotos, userId, mana
   const begin = (id: string) => { if (working.current || selecting) return; setSelecting(true); setSelected(new Set([id])); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); };
   const picked = photos.filter((photo) => selected.has(photo.id));
   const canDelete = picked.length > 0 && picked.every((photo) => manage || photo.uploader_id === userId);
-  const save = async (ids: Set<string>) => {
-    if (working.current || !ids.size) return;
+  const save = async (ids?: Set<string>) => {
+    if (working.current || (ids && !ids.size)) return;
     working.current = true; setBusy(true);
     try {
-      const fresh = (await getEventPhotos(eventId)).filter((photo) => ids.has(photo.id));
-      if (!fresh.length) throw new Error('These photos are no longer available.');
+      const current = await getEventPhotos(eventId);
+      const fresh = ids ? current.filter((photo) => ids.has(photo.id)) : current;
+      if (!fresh.length) throw new Error(ids ? 'These photos are no longer available.' : 'No photos are available to download.');
       const total = await exportEventGallery(fresh, title, (done, count) => { if (active.current) setProgress(`Saving ${done} of ${count}`); });
       if (active.current) Alert.alert('Photos saved', `${total} ${total === 1 ? 'photo saved' : 'photos saved'} to your library.`);
     } catch (error) { if (active.current) Alert.alert('Could not save photos', errorText(error)); }
@@ -60,11 +61,13 @@ export function InlineEventGallery({ eventId, title, initialPhotos, userId, mana
   const confirmDelete = (targets: EventPhoto[]) => Alert.alert(`Delete ${targets.length === 1 ? 'photo' : `${targets.length} photos`}?`, 'This removes the originals from the event for everyone.', [{ text: 'Keep photos', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void erase(targets); } }]);
   const afterPreview = (action: () => void) => { setPreview(null); later.current = setTimeout(() => { if (active.current) action(); }, 250); };
   return <View>
-    <View style={styles.head}><Text style={styles.title}>{selecting ? `${selected.size} selected` : 'Tonight'}</Text><View style={styles.actions}>
-      {photos.length ? <IconButton name={selecting ? 'close' : 'checkmark-circle-outline'} color={colors.ink} accessibilityLabel={selecting ? 'Cancel photo selection' : 'Select photos'} onPress={() => { if (busy) return; setSelecting(!selecting); setSelected(new Set()); }} style={styles.icon} /> : null}
+    <View style={styles.head}><Text style={styles.title}>{selecting ? `${selected.size} selected` : onUpload ? 'Photos' : 'Tonight'}</Text><View style={styles.actions}>
+      {canUpload && onUpload && !selecting ? <IconButton accessibilityLabel="Upload photos" name="cloud-upload-outline" color={colors.ink} onPress={onUpload} style={styles.icon} /> : null}
+      {photos.length ? selecting ? <IconButton name="close" color={colors.ink} accessibilityLabel="Cancel photo selection" onPress={() => { if (busy) return; setSelecting(false); setSelected(new Set()); }} style={styles.icon} /> : <Pressable accessibilityRole="button" accessibilityLabel="Download all photos" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => { void save(); }} style={[styles.icon, busy && styles.disabled]}>{busy ? <ActivityIndicator size="small" color={colors.ink} /> : <WiggleIcon name="download-outline" color={colors.ink} size={20} />}</Pressable> : null}
       {canUpload && !selecting ? <SpringPressable accessibilityRole="button" accessibilityLabel="Take photo" containerStyle={styles.cameraWrap} onPress={onCamera} scaleTo={.9} style={styles.camera}><WiggleIcon color={colors.inverse} name="camera" size={18} /></SpringPressable> : null}
       {selecting ? <Pressable accessibilityRole="button" accessibilityLabel="Select all photos" disabled={busy} onPress={() => setSelected(new Set(photos.map((photo) => photo.id)))} style={styles.textButton}><Text style={styles.actionText}>Select all</Text></Pressable> : null}
     </View></View>
+    {busy && !selecting ? <Text accessibilityLiveRegion="polite" style={styles.meta}>{progress || 'Preparing photos…'}</Text> : null}
     {failed ? <Pressable accessibilityRole="button" onPress={() => { void reload(); }} style={styles.retry}><Text style={styles.meta}>Photos couldn’t refresh. Tap to retry.</Text></Pressable> : null}
     <View style={styles.grid}>{photos.slice(0, shown).map((photo, index) => <Pressable key={photo.id} accessibilityRole="button" accessibilityLabel={`Event photo ${index + 1}`} accessibilityState={{ selected: selected.has(photo.id) }} disabled={busy} delayLongPress={750} onLongPress={() => begin(photo.id)} onPress={() => selecting ? toggle(photo.id) : setPreview(photo)} style={styles.photoTarget}>
       <GalleryImage photo={photo} style={styles.photo} />{selecting ? <PhotoSelectionMark selected={selected.has(photo.id)} /> : null}
@@ -76,6 +79,7 @@ export function InlineEventGallery({ eventId, title, initialPhotos, userId, mana
   </View>;
 }
 const styles = StyleSheet.create({
+  upload:{minHeight:38,paddingHorizontal:10,borderRadius:12,backgroundColor:colors.surface,flexDirection:'row',alignItems:'center',gap:5},uploadText:{fontFamily:fonts.medium,fontSize:10,color:colors.ink},
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginVertical: 12, gap: 8 }, title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 17 }, actions: { flexDirection: 'row', alignItems: 'center', gap: 4 }, icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }, textButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }, actionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
   cameraWrap: { alignSelf: 'auto' }, camera: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 7 }, photoTarget: { width: '49%', aspectRatio: .88 }, photo: { width: '100%', height: '100%' }, meta: { fontFamily: fonts.regular, color: colors.muted, fontSize: 11 }, retry: { paddingVertical: 16 }, empty: { minHeight: 140, justifyContent: 'center', alignItems: 'center', gap: 10 },

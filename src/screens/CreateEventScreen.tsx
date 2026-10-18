@@ -247,7 +247,7 @@ export function CreateEventScreen({ navigation }: Props) {
             {EVENT_TYPES.map((type) => {
               const selected = eventType === type.value;
               return (
-                <SpringPressable accessibilityRole="radio" accessibilityState={{ selected }} containerStyle={styles.typeContainer} key={type.value} onPress={() => { void Haptics.selectionAsync(); setEventType(selected ? null : type.value); }} style={[styles.typeButton, selected && styles.typeButtonSelected]}>
+                <SpringPressable accessibilityRole="radio" accessibilityState={{ selected }} containerStyle={styles.typeContainer} key={type.value} onPress={() => { void Haptics.selectionAsync(); setEventType(selected ? null : type.value); if (!selected && type.value === 'outings') { setOwnRole('host'); setVisibility('private'); setPeople((rows) => rows.map((person) => person.role === 'bartender' ? { ...person, role: 'guest' } : person)); if (schedule === 'now') { setSchedule('tonight'); setSelectedDate(nextTonight()); } } }} style={[styles.typeButton, selected && styles.typeButtonSelected]}>
                   <WiggleIcon color={selected ? colors.inverse : colors.ink} name={type.icon as keyof typeof Ionicons.glyphMap} size={18} />
                   <Text style={[styles.typeText, selected && styles.typeTextSelected]}>{type.label}</Text>
                 </SpringPressable>
@@ -275,14 +275,14 @@ export function CreateEventScreen({ navigation }: Props) {
             {schedule !== 'now' ? <TimePicker onChange={setSelectedDate} selected={selectedDate} /> : null}
           </Entrance>
 
-          <Entrance delay={235}><Text style={styles.label}>YOUR ROLE</Text><View style={styles.choiceGrid}>{ROLE_OPTIONS.map((role) => <ChoiceCard caption={role.caption} key={role.value} label={ROLE_LABELS[role.value].singular} onPress={() => setOwnRole(role.value)} selected={ownRole === role.value} />)}</View></Entrance>
+          {eventType !== 'outings' ? <Entrance delay={235}><Text style={styles.label}>YOUR ROLE</Text><View style={styles.choiceGrid}>{ROLE_OPTIONS.map((role) => <ChoiceCard caption={role.caption} key={role.value} label={ROLE_LABELS[role.value].singular} onPress={() => setOwnRole(role.value)} selected={ownRole === role.value} />)}</View></Entrance> : null}
 
           <View style={styles.peopleHeading}>
             <Text style={styles.label}>YOUR PEOPLE</Text>
             <Text style={styles.peopleCount}>{people.length}</Text>
           </View>
 
-          {ROLES.map((role) => (
+          {ROLES.filter((role) => eventType !== 'outings' || role !== 'bartender').map((role) => (
             <RolePeople
               key={role}
               onAdd={() => setActionRole(role)}
@@ -293,7 +293,7 @@ export function CreateEventScreen({ navigation }: Props) {
           ))}
 
           <SpringPressable disabled={saving} onPress={() => void submit()} style={[styles.createButton, saving && styles.pressed]}>
-            <Text style={styles.createText}>{saving ? 'Saving event' : savedEvent.current ? 'Save + open event' : 'Create event'}</Text>
+            <Text style={styles.createText}>{saving ? 'Saving event' : savedEvent.current ? 'Save + open event' : eventType === 'outings' ? 'Create outing' : 'Create event'}</Text>
             {saving ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
           </SpringPressable>
         </ScrollView>
@@ -323,7 +323,7 @@ function ChoiceCard({ caption, label, onPress, selected }: { caption: string; la
   </SpringPressable>;
 }
 
-function MiniCalendar({ onSelect, selected }: { onSelect: (date: Date) => void; selected: Date }) {
+export function MiniCalendar({ onSelect, selected }: { onSelect: (date: Date) => void; selected: Date }) {
   const [month, setMonth] = useState(() => new Date(selected.getFullYear(), selected.getMonth(), 1));
   const firstDay = (month.getDay() + 6) % 7;
   const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
@@ -365,7 +365,7 @@ function MiniCalendar({ onSelect, selected }: { onSelect: (date: Date) => void; 
   </View>;
 }
 
-function TimePicker({ onChange, selected }: { onChange: (date: Date) => void; selected: Date }) {
+export function TimePicker({ onChange, selected }: { onChange: (date: Date) => void; selected: Date }) {
   const hour24 = selected.getHours();
   const hour12 = hour24 % 12 || 12;
   const period: 'AM' | 'PM' = hour24 >= 12 ? 'PM' : 'AM';
@@ -418,7 +418,7 @@ function RoleFriendPicker({ friends, loading, onClose, onToggle, role, selectedI
   selectedIds: Set<string | undefined>;
 }) {
   return (
-    <Modal animationType="slide" onRequestClose={onClose} transparent visible={Boolean(role)}>
+    <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}>
       <View style={styles.modalBackdrop}>
         <View style={styles.pickerSheet}>
           <View style={styles.pickerHeader}>
@@ -458,8 +458,8 @@ const styles = StyleSheet.create({
   label: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4, marginBottom: 10, marginTop: 22 },
   titleInput: { minHeight: 58, borderBottomWidth: 1, borderBottomColor: colors.ink, color: colors.ink, fontFamily: fonts.medium, fontSize: 18, paddingVertical: 12 },
   typeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  typeContainer: { width: '31.5%' },
-  typeButton: { minHeight: 70, borderRadius: 18, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 7 },
+  typeContainer: { width: '48.5%' },
+  typeButton: { minHeight: 44, flexDirection: 'row', borderRadius: 18, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 7 },
   typeButtonSelected: { backgroundColor: colors.ink }, typeText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10 }, typeTextSelected: { color: colors.inverse },
   choiceGrid: { flexDirection: 'row', gap: 8 },
   choiceContainer: { flex: 1 },

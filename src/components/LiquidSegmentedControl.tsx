@@ -11,14 +11,16 @@ type Props<T extends string> = {
   accessibilityLabel: string; disabled?: boolean; deselectable?: boolean; swipe?: boolean;
   style?: StyleProp<ViewStyle>; height?: number; inset?: number; radius?: number; fontSize?: number; iconSize?: number;
   thumbColor?: string; activeColor?: string; inactiveColor?: string; vertical?: boolean;
+  fromValue?: T;
 };
 
 /** One mounted indicator travels, stretches, and settles; selection never swaps the thumb. */
-export function LiquidSegmentedControl<T extends string>({ options, value, onChange, accessibilityLabel, disabled, deselectable, swipe = true, style, height = 42, inset = 4, radius = height / 2, fontSize = 11, iconSize = 17, thumbColor = colors.ink, activeColor = colors.inverse, inactiveColor = colors.muted, vertical }: Props<T>) {
+export function LiquidSegmentedControl<T extends string>({ options, value, onChange, accessibilityLabel, disabled, deselectable, swipe = true, style, height = 42, inset = 4, radius = height / 2, fontSize = 11, iconSize = 17, thumbColor = colors.ink, activeColor = colors.inverse, inactiveColor = colors.muted, vertical, fromValue }: Props<T>) {
   const index = options.findIndex((option) => option.value === value);
   const [width, setWidth] = useState(0);
   const reduced = useReducedMotion();
-  const position = useRef(new Animated.Value(Math.max(0, index))).current;
+  const initialIndex = fromValue === undefined ? index : options.findIndex(option => option.value === fromValue);
+  const position = useRef(new Animated.Value(Math.max(0, initialIndex))).current;
   const stretch = useRef(new Animated.Value(0)).current;
   const visible = useRef(new Animated.Value(index < 0 ? 0 : 1)).current;
   const segment = Math.max(0, (width - inset * 2) / options.length);
@@ -45,7 +47,7 @@ export function LiquidSegmentedControl<T extends string>({ options, value, onCha
     else animateRef.current(next);
   };
   const chooseRef = useRef(choose); chooseRef.current = choose;
-  const previous = useRef({ index, reduced });
+  const previous = useRef({ index: initialIndex, reduced });
   const origin = useRef(0);
   const drag = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_, gesture) => !latest.current.disabled && latest.current.segment > 0 && Math.abs(gesture.dx) > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.25,
