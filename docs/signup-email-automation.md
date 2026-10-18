@@ -30,11 +30,19 @@ Use the Supabase connector's SQL tool with project `aanlrvuwtmunkbmejoeg`. The p
    in:sent to:wycherleydrew@gmail.com "DRINK2SIGNUP<job UUID without hyphens>"
    ```
 
-   Read matching messages to confirm the recipient, full reference, signup identity and count. If an exact matching sent message exists, use its Gmail message ID to acknowledge the job in step 6, without sending another email. If more than one exact match exists, acknowledge one and report the duplicate. If a result is ambiguous, defer and report it; do not guess.
+   Read matching messages to confirm the recipient, full reference in the HTML body, name/handle and count. If an exact matching sent message exists, use its Gmail message ID to acknowledge the job in step 6, without sending another email. If more than one exact match exists, acknowledge one and report the duplicate. If a result is ambiguous, defer and report it; do not guess.
 
 4. If no matching sent message exists and `send_started_at` is non-null, a previous send may have succeeded before its response was lost. Gmail searches may lag. Defer with `gmail_delivery_uncertain` and retry the Sent search on later runs. Once the recorded attempt is over 30 minutes old and still unverified, mark it failed with `gmail_delivery_unverified` and report that manual reconciliation is needed. **Never automatically resend an uncertain attempt.** This deliberately prioritizes avoiding duplicate emails over silently retrying an ambiguous delivery.
 
-5. For a fresh job with no sent match and null `send_started_at`, prepare an HTML email. Escape all metadata as text and strip control characters from the subject. Use subject `DRINK2 — new signup: <name>` (prefix `[TEST]` only for a test job). Include name, email, handle if present, signup time in Pacific/Auckland, and `Total registered users at signup: <total_users>`. Put the full reference in a small readable footer. Do not include passwords, tokens or unrelated account data. A test message must clearly identify its fictional user and state that no account was created.
+5. For a fresh job with no sent match and null `send_started_at`, use the canonical renderer `scripts/render-signup-email.cjs`. The user requested a very short, prettier email: exactly two metrics (`+1` NEW USER and `<total_users>` TOTAL USERS), then the person's name and @handle. No email address, timestamp or explanatory paragraphs. The template uses black text, small gray labels, generous spacing and thin rules, with no green accents or shadow. The total is the count at that signup, including the new user. Missing handles display `Handle not set`.
+
+   Write the claimed job as JSON to a temporary file inside `.codex-audit/` using the file-editing tool, treating all values as data. Run the following from `C:\Users\broad\OneDrive\Documents\drink\drink`, and parse its JSON output directly as arguments for the Gmail send tool. Never interpolate signup values into a shell command, invent another design or rewrite the renderer's HTML by hand.
+
+   ```powershell
+   node scripts/render-signup-email.cjs --input .codex-audit/signup-email-job.json
+   ```
+
+   The renderer validates the fixed recipient/count/reference, escapes metadata, normalizes the handle and cleans the subject. It puts the full stable reference in a hidden HTML element so Gmail can search it without displaying technical text. Preserve that element exactly. The subject is `drink2 — <name>`, prefixed `[TEST]` only for test jobs. A test adds only `TEST` and `Preview only · no account created.` Never create or send test jobs during scheduled runs. Remove the temporary job JSON after processing to avoid retaining extra account metadata locally.
 
    Immediately before the Gmail send tool, record the attempt in a separate committed SQL call:
 
@@ -42,7 +50,7 @@ Use the Supabase connector's SQL tool with project `aanlrvuwtmunkbmejoeg`. The p
    select private.begin_signup_gmail_send('<id>'::uuid,'<lease>'::uuid) as allowed;
    ```
 
-   Send only if the returned value is true. Send once through the Gmail connector, with the recipient fixed to `wycherleydrew@gmail.com`, HTML UTF-8 content and the returned reference in its body. If the tool response is missing or ambiguous, do not send again: follow step 4 and reconcile against Sent.
+   Send only if the returned value is true. Send once through the Gmail connector using the renderer's exact recipient, subject and HTML UTF-8 payload. If the tool response is missing or ambiguous, do not send again: follow step 4 and reconcile against Sent.
 
 6. Record a successful or reconciled Gmail message ID:
 
@@ -73,6 +81,12 @@ If a tool connection fails, retain pending work and report the actual failure. F
 - Verification on 18 October 2026: Gmail SQL regressions and existing live trigger SQL regressions passed, along with all 16 worker regressions. Security advisors showed the same existing warning groups for [anonymous-session policies](https://supabase.com/docs/guides/database/database-advisors?queryGroups=lint&lint=0012_auth_allow_anonymous_sign_ins) and [password protection](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection). Private tables retain their intentional [RLS without client policies](https://supabase.com/docs/guides/database/database-linter?lint=0008_rls_enabled_no_policy).
 
 No Android rebuild is needed for this automation.
+
+## Compact email design
+
+`scripts/render-signup-email.cjs` is the single template used by the automation. It renders `+1` and the total-user count above the name and handle. The production body has no email address, timestamp, paragraphs or visible reference. The HTML uses inline styles and presentation tables for email-client compatibility, wraps long names/handles and needs no external fonts or images. The local preview is available at `http://127.0.0.1:8112/signup-email-preview.html` while its preview server is running.
+
+The fixed-recipient, metadata-escaping, numeric-count and reference-validation checks passed, and the rendered preview was inspected. The short template was sent through the durable Gmail queue as job `ec112893-8f47-454e-add7-d87d68bf98e0`, with subject `[TEST] drink2 — DRINK2 Test User` and Gmail message ID `1a14ce9692a910c5`. A full read confirmed the exact HTML, count 31, name/handle and INBOX/SENT labels. Searching Sent for the hidden reference returned this same message. Its receipt was acknowledged in the outbox; no account was created.
 
 ## Test evidence
 
