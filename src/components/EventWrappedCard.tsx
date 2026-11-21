@@ -1,3 +1,4 @@
+import type { LayoutChangeEvent, ViewInstance } from 'react-native';
 import type { Ref } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Ellipse, Path } from 'react-native-svg';
@@ -5,18 +6,18 @@ import { fonts } from '../theme';
 
 export type WrappedHighlight = { label: string; value: string | null; count: number };
 export const WRAPPED_HEIGHT_RATIO = 1.25;
-type Props = { width: number; title: string; date: string; hostName: string; total: number; highlights: WrappedHighlight[]; posterRef?: Ref<View> };
+type Props = { width: number; title: string; date: string; hostName: string; total: number; highlights: WrappedHighlight[]; posterRef?: Ref<ViewInstance>; onLayout?: (event: LayoutChangeEvent) => void };
 
-export function EventWrappedCard({ width, title, date, hostName, total, highlights, posterRef }: Props) {
+export function EventWrappedCard({ width, title, date, hostName, total, highlights, posterRef, onLayout }: Props) {
   const s = width / 360;
   const count = total.toLocaleString();
   const totalSize = Math.min(82, 310 / count.length);
   const text = { allowFontScaling: false } as const;
   const description = `${title}. ${date}. ${count} drinks served. ${highlights.map((item) => `${item.label}: ${item.value || 'None yet'}${item.count ? `, ${item.count}` : ''}`).join('. ')}. Hosted by ${hostName}.`;
-  return <View ref={posterRef} collapsable={false} accessible accessibilityRole="image" accessibilityLabel={description} style={[styles.poster, { width, height: width * WRAPPED_HEIGHT_RATIO, borderRadius: 24 * s, padding: 20 * s }]}>
-    <View style={[styles.header, { height: 24 * s }]}><Text {...text} style={[styles.brand, { fontSize: 17 * s, lineHeight: 24 * s }]}>drink2</Text><Text {...text} style={[styles.edition, { fontSize: 8 * s, letterSpacing: 1.8 * s }]}>WRAPPED</Text></View>
-    <View style={{ marginTop: 8 * s, height: 62 * s }}>
-      <Text {...text} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={.8} style={[styles.title, { fontSize: 22 * s, lineHeight: 24 * s }]}>{title}</Text>
+  return <View ref={posterRef} onLayout={onLayout} collapsable={false} accessible accessibilityRole="image" accessibilityLabel={description} style={[styles.poster, { width, minHeight: width * WRAPPED_HEIGHT_RATIO, borderRadius: 24 * s, padding: 20 * s }]}>
+    <View style={[styles.header, { minHeight: 24 * s }]}><Text {...text} style={[styles.brand, { fontSize: 17 * s, lineHeight: 24 * s }]}>drink2</Text><Text {...text} style={[styles.edition, { fontSize: 8 * s, letterSpacing: 1.8 * s }]}>WRAPPED</Text></View>
+    <View style={{ marginTop: 8 * s, minHeight: 62 * s }}>
+      <Text {...text} style={[styles.title, { fontSize: 22 * s, lineHeight: 31 * s }]}>{title}</Text>
       <Text {...text} style={[styles.date, { fontSize: 9 * s, lineHeight: 11 * s, marginTop: 3 * s }]}>{date}</Text>
     </View>
     <View style={{ height: 132 * s, marginTop: 2 * s }}>
@@ -36,12 +37,12 @@ export function EventWrappedCard({ width, title, date, hostName, total, highligh
       </View>
     </View>
     <View style={{ marginTop: 8 * s }}>
-      {highlights.map((item, index) => <View key={item.label} style={[styles.highlight, { height: 46 * s, paddingVertical: 4 * s, borderBottomWidth: index < highlights.length - 1 ? 1 : 0 }]}>
-        <View style={styles.copy}><Text {...text} style={[styles.label, { fontSize: 7 * s, lineHeight: 8 * s, letterSpacing: .8 * s }]}>{item.label}</Text><Text {...text} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={.8} style={[styles.value, { fontSize: ((item.value?.length ?? 0) > 24 ? 12 : 16) * s, lineHeight: ((item.value?.length ?? 0) > 24 ? 13 : 18) * s, marginTop: 3 * s }]}>{item.value || '—'}</Text></View>
+      {highlights.map((item, index) => <View key={item.label} style={[styles.highlight, { minHeight: 46 * s, paddingVertical: 4 * s, borderBottomWidth: index < highlights.length - 1 ? 1 : 0 }]}>
+        <View style={styles.copy}><Text {...text} style={[styles.label, { fontSize: 7 * s, lineHeight: 10 * s, letterSpacing: .8 * s }]}>{item.label}</Text><Text {...text} style={[styles.value, { fontSize: ((item.value?.length ?? 0) > 24 ? 12 : 16) * s, lineHeight: ((item.value?.length ?? 0) > 24 ? 17 : 23) * s, marginTop: 3 * s }]}>{item.value || '—'}</Text></View>
         {item.count > 0 ? <Text {...text} numberOfLines={1} adjustsFontSizeToFit style={[styles.count, { maxWidth: 70 * s, fontSize: Math.min(21, 90 / item.count.toLocaleString().length) * s }]}>{item.count.toLocaleString()}</Text> : null}
       </View>)}
     </View>
-    <View style={[styles.footer, { paddingTop: 8 * s }]}><Text {...text} numberOfLines={1} style={[styles.host, { fontSize: 8 * s, lineHeight: 10 * s }]}>Hosted by {hostName}</Text></View>
+    <View style={[styles.footer, { paddingTop: 8 * s }]}><Text {...text} style={[styles.host, { fontSize: 8 * s, lineHeight: 12 * s }]}>Hosted by {hostName}</Text></View>
   </View>;
 }
 const styles = StyleSheet.create({

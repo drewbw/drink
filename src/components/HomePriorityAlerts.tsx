@@ -81,12 +81,11 @@ export function HomePriorityAlerts({ availableHeight, onCount, invitations, resp
   const capacity = homeAlertCapacity(availableHeight ?? height, fontScale);
   const visible = items.slice(0, capacity);
   const rowHeight = homeAlertRowHeight(fontScale);
-  const contentHeight = visible.length ? visible.length * rowHeight : failed && capacity > 0 ? 44 : 0;
-  return <View testID="home-priority-slot" onLayout={(event) => { if (availableHeight === undefined) setHeight(event.nativeEvent.layout.height); }} style={[styles.slot, availableHeight !== undefined && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: contentHeight, marginVertical: contentHeight ? 8 : 0 }]}>
+  return <View testID="home-priority-slot" onLayout={(event) => { if (availableHeight === undefined) setHeight(event.nativeEvent.layout.height); }} style={[styles.slot, availableHeight !== undefined && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', marginVertical: visible.length || (failed && capacity > 0) ? 8 : 0 }]}>
     {visible.length ? <>
       {visible.map((item) => {
-        if (item.type === 'activity') return <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.activity.title + '. ' + item.activity.body} onPress={() => { void open(item.activity); }} style={[styles.row, { height: rowHeight }]}>
-          <View style={styles.icon}><Ionicons name="mail-outline" color={colors.ink} size={18} /></View><View style={styles.copy}><Text numberOfLines={1} style={styles.name}>{item.activity.title}</Text><Text numberOfLines={1} style={styles.meta}>{item.activity.body}</Text></View><Ionicons name="chevron-forward" color={colors.muted} size={16} />
+        if (item.type === 'activity') return <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.activity.title + '. ' + item.activity.body} onPress={() => { void open(item.activity); }} style={[styles.row, { minHeight: rowHeight }]}>
+          <View style={styles.icon}><Ionicons name="mail-outline" color={colors.ink} size={18} /></View><View style={styles.copy}><Text style={styles.name}>{item.activity.title}</Text><Text style={styles.meta}>{item.activity.body}</Text></View><Ionicons name="chevron-forward" color={colors.muted} size={16} />
         </Pressable>;
         const friend = item.type === 'friend';
         const name = friend ? item.request.display_name : item.request.host_name;
@@ -100,18 +99,18 @@ export function HomePriorityAlerts({ availableHeight, onCount, invitations, resp
           try { await onInvite(item.request, accept, exit); }
           finally { busy.current.delete(id); version.current++; if (focused.current) refresh.schedule(); }
         };
-        return <AnimatedDecisionRow key={item.key} height={rowHeight} onDecision={decide}>{(respond, pending) => <View style={[styles.row, { height: rowHeight }]}>
+        return <AnimatedDecisionRow key={item.key} height={rowHeight} onDecision={decide}>{(respond, pending) => <View style={[styles.row, { minHeight: rowHeight }]}>
           <Pressable disabled={!friend || disabled || pending} accessibilityRole={friend ? 'button' : undefined} accessibilityLabel={`View ${name}'s profile`} onPress={() => { if (item.type === 'friend' && !disabled && !pending) onProfile(item.request.profile_id); }} style={styles.person}>
-            <ProfileAvatar name={name} uri={friend ? item.request.avatar_url : null} size={32} /><View style={styles.copy}><Text numberOfLines={1} style={styles.name}>{friend ? name : item.request.event_title}</Text><Text numberOfLines={1} style={styles.meta}>{friend ? 'Friend request' : `${name} invited you to the bar`}</Text></View>
+            <ProfileAvatar name={name} uri={friend ? item.request.avatar_url : null} size={32} /><View style={styles.copy}><Text style={styles.name}>{friend ? name : item.request.event_title}</Text><Text style={styles.meta}>{friend ? 'Friend request' : `${name} invited you to the bar`}</Text></View>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`Decline ${label}`} disabled={disabled || pending} onPress={() => respond(false)} style={[styles.action, (disabled || pending) && styles.disabled]}><Ionicons name="close" color={colors.muted} size={18} /></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`Accept ${label}`} disabled={disabled || pending} onPress={() => respond(true)} style={[styles.action, styles.accept, (disabled || pending) && styles.disabled]}>{disabled || pending ? <ActivityIndicator color={colors.inverse} size="small" /> : <Ionicons name="checkmark" color={colors.inverse} size={18} />}</Pressable>
         </View>}</AnimatedDecisionRow>;
       })}
-    </> : failed && capacity > 0 ? <Pressable accessibilityRole="button" onPress={() => { void refresh.run(); }} style={styles.empty}><Ionicons name="refresh-outline" color={colors.muted} size={17} /><Text numberOfLines={1} style={styles.meta}>Couldn’t refresh alerts. Tap to retry.</Text></Pressable> : null}
+    </> : failed && capacity > 0 ? <Pressable accessibilityRole="button" onPress={() => { void refresh.run(); }} style={styles.empty}><Ionicons name="refresh-outline" color={colors.muted} size={17} /><Text style={[styles.meta, { flex: 1 }]}>Couldn’t refresh alerts. Tap to retry.</Text></Pressable> : null}
   </View>;
 }
 const styles = StyleSheet.create({
   slot: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0, marginVertical: 8, overflow: 'hidden' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }, person: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9 }, copy: { flex: 1, minWidth: 0, gap: 3 }, name: { fontFamily: fonts.semibold, fontSize: 11, color: colors.ink }, meta: { fontFamily: fonts.regular, fontSize: 10, color: colors.muted }, icon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', marginRight: 5 }, action: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 }, accept: { backgroundColor: colors.ink, height: 36, width: 36, marginHorizontal: 4 }, disabled: { opacity: .5 }, empty: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  row: { paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }, person: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9 }, copy: { flex: 1, minWidth: 0, gap: 3 }, name: { fontFamily: fonts.semibold, fontSize: 11, color: colors.ink }, meta: { fontFamily: fonts.regular, fontSize: 10, color: colors.muted }, icon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', marginRight: 5 }, action: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 }, accept: { backgroundColor: colors.ink, height: 36, width: 36, marginHorizontal: 4 }, disabled: { opacity: .5 }, empty: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
 });

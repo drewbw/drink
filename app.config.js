@@ -1,8 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { expo } = require('./app.json');
 
-module.exports = () => {
+module.exports = ({ config: expo }) => {
   const candidate = process.env.GOOGLE_SERVICES_JSON || './google-services.json';
   const firebaseConfigured = fs.existsSync(path.resolve(candidate));
   if (process.env.GOOGLE_SERVICES_JSON && !firebaseConfigured) {
@@ -16,7 +15,12 @@ module.exports = () => {
   }
   return {
     ...expo,
-    plugins: [...(expo.plugins || []), './plugins/with-delivery-apps', './plugins/with-play-updates'],
+    // Expo Go does not use OTA runtime matching. Avoid recomputing the native
+    // fingerprint for each Metro manifest while generated build files change.
+    // Release/prebuild configuration retains the native fingerprint policy.
+    runtimeVersion: process.env.NODE_ENV === 'development' ? 'sdk58-development' : expo.runtimeVersion,
+    plugins: [...(expo.plugins || []), 'expo-video', './plugins/with-delivery-apps', './plugins/with-play-updates', './plugins/with-moments-widget', './plugins/with-share-to-moments', './plugins/with-high-refresh-rate'],
+    ios: { ...expo.ios, infoPlist: { ...expo.ios?.infoPlist, CADisableMinimumFrameDurationOnPhone: true } },
     android: { ...expo.android, ...(firebaseConfigured ? { googleServicesFile: candidate } : {}) },
     extra: { ...expo.extra, firebaseConfigured },
   };

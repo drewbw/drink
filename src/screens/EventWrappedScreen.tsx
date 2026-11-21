@@ -1,3 +1,4 @@
+import type { ViewInstance } from 'react-native';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely, goHomeSafely } from '../navigation/actions';
 import { useEffect, useRef, useState } from 'react';
@@ -15,18 +16,14 @@ import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { LoadFailure } from '../components/LoadFailure';
 import { withTimeout } from '../lib/network';
-import { EventDivisionGate } from '../components/EventDivisionGate';
-import { OutingRecapScreen } from './OutingRecapScreen';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EventWrapped'>;
 
-export function EventWrappedScreen(props: Props) {
-  return <EventDivisionGate eventId={props.route.params.eventId} onBack={() => goBackSafely(props.navigation)} drinks={<DrinkEventWrappedScreen {...props} />} outing={<OutingRecapScreen key={props.route.params.eventId} {...props} />} />;
-}
-function DrinkEventWrappedScreen({ navigation, route }: Props) {
+export function EventWrappedScreen({ navigation, route }: Props) {
   const { width } = useWindowDimensions();
   const posterWidth = Math.min(width - 40, 380);
-  const cardRef = useRef<View>(null);
+  const cardRef = useRef<ViewInstance>(null);
+  const cardRatio = useRef(WRAPPED_HEIGHT_RATIO);
   const [event, setEvent] = useState<DrinkEvent | null>(null);
   const [stats, setStats] = useState<EventDashboard | null>(null);
   const [wrapped, setWrapped] = useState<EventWrapped | null>(null);
@@ -71,7 +68,7 @@ function DrinkEventWrappedScreen({ navigation, route }: Props) {
           return;
         }
       }
-      await MediaLibrary.saveToLibraryAsync(await capturePoster(cardRef));
+      await MediaLibrary.saveToLibraryAsync(await capturePoster(cardRef, cardRatio.current));
       Alert.alert('Saved', 'Your event recap is in your photo library.');
     } catch {
       Alert.alert('Could not save recap', 'Try again in a moment.');
@@ -88,7 +85,7 @@ function DrinkEventWrappedScreen({ navigation, route }: Props) {
         Alert.alert('Sharing unavailable', 'Save the recap to your camera roll instead.');
         return;
       }
-      await Sharing.shareAsync(await capturePoster(cardRef), {
+      await Sharing.shareAsync(await capturePoster(cardRef, cardRatio.current), {
         dialogTitle: `Share ${event?.title ?? 'your night'}`,
         mimeType: 'image/png',
         UTI: 'public.png',
@@ -123,7 +120,7 @@ function DrinkEventWrappedScreen({ navigation, route }: Props) {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <EventWrappedCard posterRef={cardRef} width={posterWidth} title={event.title} date={when} hostName={hostName} total={poured} highlights={highlights} />
+        <EventWrappedCard posterRef={cardRef} onLayout={({ nativeEvent: { layout } }) => { if (layout.width) cardRatio.current = layout.height / layout.width; }} width={posterWidth} title={event.title} date={when} hostName={hostName} total={poured} highlights={highlights} />
 
         <View style={[styles.actions, { width: posterWidth }]}>
           <SpringPressable containerStyle={styles.shareButtonWrap} disabled={sharing} onPress={() => void share()} style={[styles.shareButton, sharing && styles.disabled]}>
@@ -140,24 +137,24 @@ function DrinkEventWrappedScreen({ navigation, route }: Props) {
   );
 }
 
-function capturePoster(ref: React.RefObject<View | null>) {
-  return captureRef(ref, { format: 'png', quality: 1, result: 'tmpfile', width: 1080, height: Math.round(1080 * WRAPPED_HEIGHT_RATIO) });
+function capturePoster(ref: React.RefObject<ViewInstance | null>, ratio: number) {
+  return captureRef(ref, { format: 'png', quality: 1, result: 'tmpfile', width: 1080, height: Math.round(1080 * ratio) });
 }
 
 const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
   screen: { flex: 1, backgroundColor: colors.canvas },
-  header: { height: 56, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { minHeight: 56, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 2.2 },
+  wordmark: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 10, letterSpacing: 2.2 },
   content: { paddingHorizontal: 20, paddingTop: 6, paddingBottom: 16, alignItems: 'center' },
   actions: { flexDirection: 'row', gap: 9, marginTop: 12 },
   shareButtonWrap: { flex: 1 },
   saveButtonWrap: { width: 58 },
-  shareButton: { width: '100%', height: 56, borderRadius: 19, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
-  shareText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
-  saveButton: { width: '100%', height: 56, borderRadius: 19, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  shareButton: { width: '100%', minHeight: 56, borderRadius: 19, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
+  shareText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 12 },
+  saveButton: { width: '100%', minHeight: 56, borderRadius: 19, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: .55 },
-  doneButton: { width: '100%', height: 40, alignItems: 'center', justifyContent: 'center' },
+  doneButton: { width: '100%', minHeight: 40, alignItems: 'center', justifyContent: 'center' },
   doneText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10 },
 });

@@ -1,7 +1,7 @@
 import { getSessionUser, supabase } from './supabase';
 import { localTimeZone } from './eventClock';
 
-export type EventType = 'wedding' | 'party' | 'festival' | 'break' | 'tea' | 'meal' | 'other' | 'outings';
+export type EventType = 'wedding' | 'party' | 'festival' | 'break' | 'tea' | 'meal' | 'other';
 export type EventRole = 'bartender' | 'host' | 'guest';
 
 export type EventPerson = {
@@ -56,7 +56,6 @@ export const EVENT_TYPES: Array<{ value: EventType; label: string; icon: string 
   { value: 'wedding', label: 'Wedding', icon: 'heart-outline' },
   { value: 'meal', label: 'Meal', icon: 'restaurant-outline' },
   { value: 'other', label: 'Other', icon: 'ellipsis-horizontal-outline' },
-  { value: 'outings', label: 'Outings', icon: 'compass-outline' },
 ];
 
 export const ROLE_LABELS: Record<EventRole, { singular: string; plural: string }> = {
@@ -106,7 +105,7 @@ export async function getMyEvents() {
   const events: DrinkEvent[] = [];
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await client.from('events').select('*')
-      .neq('status', 'cancelled')
+      .neq('event_type', 'outings').neq('status', 'cancelled')
       .order('starts_at', { ascending: false })
       .order('id', { ascending: false })
       .range(offset, offset + pageSize - 1);
@@ -146,9 +145,9 @@ export async function getActiveEvents() {
   const client = requireClient();
   const now = new Date().toISOString();
   const [live, future, started] = await Promise.all([
-    client.from('events').select('*').eq('status', 'live').order('starts_at', { ascending: false }).limit(1),
-    client.from('events').select('*').eq('status', 'upcoming').gte('starts_at', now).order('starts_at', { ascending: true }).limit(1),
-    client.from('events').select('*').eq('status', 'upcoming').lt('starts_at', now).order('starts_at', { ascending: false }).limit(1),
+    client.from('events').select('*').neq('event_type', 'outings').eq('status', 'live').order('starts_at', { ascending: false }).limit(1),
+    client.from('events').select('*').neq('event_type', 'outings').eq('status', 'upcoming').gte('starts_at', now).order('starts_at', { ascending: true }).limit(1),
+    client.from('events').select('*').neq('event_type', 'outings').eq('status', 'upcoming').lt('starts_at', now).order('starts_at', { ascending: false }).limit(1),
   ]);
   if (live.error) throw live.error;
   if (future.error) throw future.error;
@@ -163,7 +162,7 @@ export async function getEvent(eventId: string) {
   const pageSize = 400;
   const [{ data: event, error: eventError }, { data: people, error: peopleError }, { data: userData }] =
     await Promise.all([
-      client.from('events').select('*').eq('id', eventId).single(),
+      client.from('events').select('*').neq('event_type', 'outings').eq('id', eventId).single(),
       client.from('event_people').select('id,event_id,user_id,name,role,created_at')
         .eq('event_id', eventId).order('created_at').order('id').range(0, pageSize - 1),
       getSessionUser(),

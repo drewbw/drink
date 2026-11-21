@@ -1,7 +1,9 @@
 import { ProfileAvatar } from '../components/ProfileAvatar';
+import { ProfileFlag } from '../components/ProfileFlag';
+import { VerifiedBadge } from '../components/VerifiedBadge';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely } from '../navigation/actions';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -21,6 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   getFriends,
   getPendingFriendRequests,
+  getVerifiedProfileIds,
   respondFriendRequest,
   searchPotentialFriends,
   sendFriendRequest,
@@ -39,6 +42,19 @@ import { getProfileActivity, PROFILE_ACTIVITY_PAGE_SIZE, type PublicProfileActiv
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Friends'>;
 
+function useVerifiedProfiles(profiles: readonly { profile_id: string | null }[]) {
+  const [lookup, setLookup] = useState<{ profiles: typeof profiles; ids: Set<string> }>();
+  useEffect(() => {
+    if (!profiles.length) return;
+    let active = true;
+    void getVerifiedProfileIds(profiles).then((ids) => {
+      if (active) setLookup({ profiles, ids });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [profiles]);
+  return lookup?.profiles === profiles ? lookup.ids : undefined;
+}
+
 export function FriendsScreen({ navigation, route }: Props) {
   const viewedProfileId = route.params?.profileId;
   const [publicFriends, setPublicFriends] = useState<PublicProfileActivity[]>([]);
@@ -54,6 +70,9 @@ export function FriendsScreen({ navigation, route }: Props) {
   const [searchAttempt, setSearchAttempt] = useState(0);
   const [workingId, setWorkingId] = useState<string | null>(null);
   const [addMode, setAddMode] = useState(false);
+  const listedPeople = useMemo(() => viewedProfileId ? publicFriends : [...friends, ...requests], [viewedProfileId, publicFriends, friends, requests]);
+  const verifiedFriends = useVerifiedProfiles(listedPeople);
+  const verifiedResults = useVerifiedProfiles(results);
   const searchTerm = query.trim().replace(/^@+/, '').trim();
   const matchingResults = searchTerm ? results.filter((person) => person.display_name.toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase()) || person.handle.toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase())) : [];
 
@@ -142,7 +161,7 @@ export function FriendsScreen({ navigation, route }: Props) {
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
         <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
-        <Text style={styles.wordmark}>FRIENDS</Text>
+        <View />
         {!viewedProfileId ? <IconButton
           accessibilityLabel={addMode ? 'Close add friends' : 'Add friends'}
           color={colors.inverse}
@@ -154,9 +173,9 @@ export function FriendsScreen({ navigation, route }: Props) {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <Text accessibilityRole="header" style={styles.title}>{viewedProfileId ? `${route.params?.displayName}'s friends.` : 'Your people.'}</Text>
+        <Text accessibilityRole="header" style={styles.title}>{viewedProfileId ? `${route.params?.displayName}'s friends.` : 'Friends'}</Text>
 
-        {addMode ? <PeopleSearchPanel search={<View style={styles.searchBox}>
+        {addMode ? <PeopleSearchPanel showResults={Boolean(searchTerm)} search={<View style={styles.searchBox}>
           <Ionicons color={colors.muted} name="search" size={19} />
           <TextInput
             accessibilityLabel="Search registered profiles"
@@ -172,11 +191,12 @@ export function FriendsScreen({ navigation, route }: Props) {
           {searching && searchTerm ? <ActivityIndicator color={colors.ink} size="small" /> : null}
         </View>}>
             {searchTerm ? <Text style={styles.sectionLabel}>MATCHING PROFILES</Text> : null}
-            {!searchTerm ? <Text style={styles.emptyText}>Type a name or @handle to find someone.</Text> : matchingResults.length ? matchingResults.map((person) => {
+            {!searchTerm ? null : matchingResults.length ? matchingResults.map((person) => {
               const incoming = person.friendship_status === 'pending' && person.requested_by !== currentUserId;
               const label = person.friendship_status === 'accepted' ? 'Friends' : incoming ? 'Accept' : person.friendship_status === 'pending' ? 'Requested' : 'Add';
               return (
                 <PersonRow
+                  profileId={person.profile_id}
                   actionDisabled={searching || person.friendship_status === 'accepted' || (person.friendship_status === 'pending' && !incoming)}
                   actionLabel={label}
                   avatarUrl={person.avatar_url}
@@ -186,6 +206,7 @@ export function FriendsScreen({ navigation, route }: Props) {
                   name={person.display_name}
                   onActionPress={() => void add(person)}
                   onProfilePress={() => navigation.push('Profile', { profileId: person.profile_id })}
+                  verified={verifiedResults?.has(person.profile_id)}
                 />
               );
             }) : searching ? null : searchError ? <Pressable accessibilityRole="button" onPress={() => setSearchAttempt((current) => current + 1)} style={styles.searchRetry}><Text style={styles.emptyText}>Couldn’t search. Tap to retry.</Text></Pressable> : <Text style={styles.emptyText}>No matching profiles.</Text>}
@@ -196,7 +217,7 @@ export function FriendsScreen({ navigation, route }: Props) {
             <Text style={styles.sectionLabel}>FRIEND REQUESTS</Text>
             {requests.map((request) => (
               <View key={request.friendship_id} style={styles.requestRow}>
-                <PersonIdentity avatarUrl={request.avatar_url} handle={request.handle} name={request.display_name} onPress={() => navigation.push('Profile', { profileId: request.profile_id })} />
+                <PersonIdentity profileId={request.profile_id} avatarUrl={request.avatar_url} handle={request.handle} name={request.display_name} onPress={() => navigation.push('Profile', { profileId: request.profile_id })} verified={verifiedFriends?.has(request.profile_id)} />
                 <IconButton accessibilityLabel={`Decline ${request.display_name}`} color={colors.muted} name="close" onPress={() => void answer(request, false)} size={17} style={styles.smallAction} />
                 <WigglePressable accessibilityLabel={`Accept ${request.display_name}`} onPress={() => void answer(request, true)} style={styles.acceptAction}>
                   {workingId === request.profile_id ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="checkmark" size={18} />}
@@ -207,14 +228,15 @@ export function FriendsScreen({ navigation, route }: Props) {
         ) : null}
 
         <View style={styles.section}>
-          <View style={styles.friendsHeading}><Text style={styles.sectionLabel}>{viewedProfileId ? 'FRIENDS' : 'YOUR FRIENDS'}</Text><Text style={styles.count}>{viewedProfileId ? publicFriends.length : friends.length}</Text></View>
-          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : viewedProfileId ? publicFriends.length ? publicFriends.map((friend) => <PersonRow key={friend.item_id ?? friend.profile_id} avatarUrl={friend.avatar_url} handle={friend.handle ?? ''} name={friend.title} onProfilePress={() => { if (friend.profile_id) navigation.push('Profile', { profileId: friend.profile_id }); }} />) : <Text style={styles.emptyText}>No friends to show.</Text> : friends.length ? friends.map((friend) => (
+          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : viewedProfileId ? publicFriends.length ? publicFriends.map((friend) => <PersonRow key={friend.item_id ?? friend.profile_id} profileId={friend.profile_id} avatarUrl={friend.avatar_url} handle={friend.handle ?? ''} name={friend.title} onProfilePress={() => { if (friend.profile_id) navigation.push('Profile', { profileId: friend.profile_id }); }} verified={Boolean(friend.profile_id && verifiedFriends?.has(friend.profile_id))} />) : <Text style={styles.emptyText}>No friends to show.</Text> : friends.length ? friends.map((friend) => (
             <PersonRow
+              profileId={friend.profile_id}
               avatarUrl={friend.avatar_url}
               handle={friend.handle}
               key={friend.profile_id}
               name={friend.display_name}
               onProfilePress={() => navigation.push('Profile', { profileId: friend.profile_id })}
+              verified={verifiedFriends?.has(friend.profile_id)}
             />
           )) : <Text style={styles.emptyText}>Add a friend and they will appear here.</Text>}
         </View>
@@ -223,17 +245,25 @@ export function FriendsScreen({ navigation, route }: Props) {
   );
 }
 
-function PersonIdentity({ avatarUrl, detail, handle, meta, name, onPress }: { avatarUrl: string | null; detail?: string | null; handle: string; meta?: string; name: string; onPress?: () => void }) {
+function PersonIdentity({ avatarUrl, detail, handle, meta, name, onPress, verified, profileId }: { profileId?: string | null; avatarUrl: string | null; detail?: string | null; handle: string; meta?: string; name: string; onPress?: () => void; verified?: boolean }) {
   const content = <>
       <ProfileAvatar name={name} uri={avatarUrl} inverse />
-      <View style={styles.personCopy}><Text numberOfLines={1} style={styles.personName}>{name}</Text>{handle ? <Text numberOfLines={1} style={styles.handle}>@{handle}</Text> : null}{meta ? <Text style={styles.personMeta}>{meta}</Text> : null}{detail ? <Text numberOfLines={2} style={styles.personDetail}>{detail}</Text> : null}</View>
+      <View style={styles.personCopy}>
+        <View style={styles.personNameRow}>
+          <Text accessibilityLabel={verified ? `${name}, verified` : undefined} style={styles.personName}>{name}</Text>
+          {verified ? <VerifiedBadge size={16} /> : null}
+          <ProfileFlag profileId={profileId} size={13} />
+        </View>
+        {handle ? <Text style={styles.handle}>@{handle}</Text> : null}{meta ? <Text style={styles.personMeta}>{meta}</Text> : null}{detail ? <Text style={styles.personDetail}>{detail}</Text> : null}
+      </View>
     </>;
   return onPress
-    ? <Pressable accessibilityLabel={`View ${handle ? `@${handle}` : name}'s profile`} onPress={onPress} style={({ pressed }) => [styles.identity, pressed && styles.identityPressed]}>{content}</Pressable>
+    ? <Pressable accessibilityLabel={`View ${handle ? `@${handle}` : name}'s profile${verified ? ', verified' : ''}`} onPress={onPress} style={({ pressed }) => [styles.identity, pressed && styles.identityPressed]}>{content}</Pressable>
     : <View style={styles.identity}>{content}</View>;
 }
 
-function PersonRow({ actionDisabled, actionLabel, avatarUrl, detail, handle, loading, meta, name, onActionPress, onProfilePress }: {
+function PersonRow({ actionDisabled, actionLabel, avatarUrl, detail, handle, loading, meta, name, onActionPress, onProfilePress, verified, profileId }: {
+  profileId?: string | null;
   actionDisabled?: boolean;
   actionLabel?: string;
   avatarUrl: string | null;
@@ -244,10 +274,11 @@ function PersonRow({ actionDisabled, actionLabel, avatarUrl, detail, handle, loa
   meta?: string;
   onActionPress?: () => void;
   onProfilePress?: () => void;
+  verified?: boolean;
 }) {
   return (
     <View style={styles.personRow}>
-      <PersonIdentity avatarUrl={avatarUrl} detail={detail} handle={handle} meta={meta} name={name} onPress={onProfilePress} />
+      <PersonIdentity avatarUrl={avatarUrl} detail={detail} handle={handle} meta={meta} name={name} onPress={onProfilePress} verified={verified} profileId={profileId} />
       {actionLabel ? (
         <Pressable disabled={actionDisabled || loading} onPress={onActionPress} style={[styles.addAction, (actionDisabled || loading) && styles.actionDisabled]}>
           {loading ? <ActivityIndicator color={colors.inverse} size="small" /> : <Text style={[styles.addActionText, actionDisabled && styles.addActionTextDisabled]}>{actionLabel}</Text>}
@@ -264,9 +295,9 @@ const styles = StyleSheet.create({
   headerAdd: { borderRadius: 14, backgroundColor: colors.ink },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 2.2 },
   content: { paddingHorizontal: 24, paddingTop: 25, paddingBottom: 40 },
-  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 39, lineHeight: 48, letterSpacing: -1.8 },
+  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 39, lineHeight: 54, letterSpacing: -1.8 },
   intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, maxWidth: 310, marginTop: 10 },
-  searchBox: { height: 58, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  searchBox: { minHeight: 58, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
   searchInput: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 13 },
   searchRetry: { minHeight: 54, justifyContent: 'center' },
   section: { marginTop: 29 },
@@ -281,11 +312,12 @@ const styles = StyleSheet.create({
   avatarImage: { width: '100%', height: '100%' },
   avatarText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
   personCopy: { flex: 1, marginLeft: 12 },
-  personName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
+  personNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  personName: { flexShrink: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   handle: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, marginTop: 2 },
   personMeta: { color: colors.ink, fontFamily: fonts.medium, fontSize: 9, letterSpacing: .2, marginTop: 4 },
   personDetail: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 15, marginTop: 4, paddingRight: 8 },
-  addAction: { minWidth: 72, height: 36, borderRadius: 13, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },
+  addAction: { minWidth: 72, minHeight: 36, borderRadius: 13, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },
   addActionText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 10 },
   addActionTextDisabled: { color: colors.muted },
   actionDisabled: { backgroundColor: colors.surface },

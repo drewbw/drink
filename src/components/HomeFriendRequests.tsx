@@ -64,8 +64,8 @@ export function HomeFriendRequests({ onProfile, onAll }: { onProfile: (profileId
       <Pressable accessibilityRole="button" accessibilityLabel={`View ${request.display_name}'s profile`} onPress={() => onProfile(request.profile_id)} style={styles.person}>
         <View style={styles.avatar}><ProfileAvatar name={request.display_name} uri={request.avatar_url} size={38} /></View>
         <View style={styles.copy}>
-          <Text numberOfLines={1} style={styles.name}>{request.display_name}</Text>
-          {request.handle ? <Text numberOfLines={1} style={styles.handle}>@{request.handle}</Text> : null}
+          <Text style={styles.name}>{request.display_name}</Text>
+          {request.handle ? <Text style={styles.handle}>@{request.handle}</Text> : null}
         </View>
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={`Decline friend request from ${request.display_name}`} disabled={working.has(request.friendship_id)} onPress={() => void answer(request, false)} style={[styles.action, working.has(request.friendship_id) && styles.busy]}><Ionicons name="close" size={19} color={colors.muted} /></Pressable>

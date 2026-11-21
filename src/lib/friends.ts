@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { withTimeout } from './network';
 
 export type FriendProfile = {
   friendship_id: string;
@@ -26,6 +27,19 @@ export type IncomingFriendRequest = FriendProfile & { created_at: string };
 function requireClient() {
   if (!supabase) throw new Error('Supabase is not configured.');
   return supabase;
+}
+
+export async function getVerifiedProfileIds(profiles: readonly { profile_id: string | null }[]) {
+  const ids = [...new Set(profiles.flatMap(({ profile_id }) => profile_id ? [profile_id] : []))];
+  const verified = new Set<string>();
+  for (let start = 0; start < ids.length; start += 100) {
+    const { data, error } = await withTimeout(requireClient().rpc('list_verified_profiles', {
+      profile_ids: ids.slice(start, start + 100),
+    }));
+    if (error) throw error;
+    for (const { profile_id } of (data ?? []) as { profile_id: string }[]) verified.add(profile_id);
+  }
+  return verified;
 }
 
 export async function getFriends() {

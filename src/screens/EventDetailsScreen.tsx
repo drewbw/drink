@@ -1,14 +1,21 @@
-import { EventDivisionGate } from '../components/EventDivisionGate';
+import { nativeMotionAvailable } from '../lib/nativeMotion';
+import { useAmbientMotion } from '../lib/motionActivity';
+import { AnimatedDisclosure } from '../components/AnimatedDisclosure';
+import { EventPosts } from '../components/EventPosts';
+import type { EventExitSurfaceProps } from '../components/EventExitSurfaceNative';
+import { MotionSurface } from '../components/MotionSurface';
+import { SmoothModal as Modal, ModalPresence } from '../components/SmoothModal';
 import { EventSectionTabs } from '../components/EventSectionTabs';
-import { OutingScreen } from './OutingScreen';
 import { VEnergyCan } from '../components/VEnergyCan';
 import { ProfileAvatar } from '../components/ProfileAvatar';
+import { EventMeSheet } from '../components/EventMeSheet';
+import { GuestOrderCard } from '../components/GuestOrderCard';
 import { AutoStockControl } from '../components/AutoStockControl';
 import { getStockSettings, type StockSettings } from '../lib/stockAutomation';
 import { InlineEventGallery } from '../components/InlineEventGallery';
 import { EventCode } from '../components/EventCode';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { goBackSafely, goHomeSafely } from '../navigation/actions';
+import { goHomeSafely } from '../navigation/actions';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -16,7 +23,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Animated, AppState, Easing, FlatList, Modal, PanResponder, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, AppState, BackHandler, Easing, FlatList, PanResponder, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -25,12 +32,15 @@ import { IceBag } from '../components/IceBag';
 import { InvitePoster } from '../components/InvitePoster';
 import { ManualOrderSheet } from '../components/ManualOrderSheet';
 import { OrdersViewSlider } from '../components/OrdersViewSlider';
+import { servingStrengthLabel } from '../lib/drinkStrength';
 import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
 import { NativeActionSheet } from '../components/NativeActionSheet';
+import { PartyGameEntry } from '../components/PartyGameEntry';
 import { RollingCounter } from '../components/RollingCounter';
 import { EventStatsSheet } from '../components/EventStatsSheet';
 import { useOrderMemory } from '../lib/orderMemory';
 import { useReducedMotion } from '../lib/motionPreferences';
+import { ORDER_COLLAPSE_CURVE, ORDER_COLLAPSE_DURATION, ORDER_DETAIL_FADE_STOPS, ORDER_DETAIL_FADE_VALUES, ORDER_TICKET_GAP, ORDER_UNDO_DURATION } from '../lib/orderCollapseMotion';
 import { createCoalescedRefresh, mergeHeldTickets } from '../lib/refresh';
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import { errorSays, errorText } from '../lib/errors';
@@ -49,6 +59,36 @@ import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EventDetails'>;
+const EVENT_EXIT_CURVE = [.32, 0, .28, 1] as const;
+const EventExitSurface = nativeMotionAvailable
+  ? (require('../components/EventExitSurfaceNative') as typeof import('../components/EventExitSurfaceNative')).EventExitSurfaceNative
+  : EventExitSurfaceFallback;
+
+function EventExitSurfaceFallback({ exiting, height, duration, curve, onExited, children }: EventExitSurfaceProps) {
+  const offset = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!exiting) { offset.setValue(0); return; }
+    const animation = Animated.timing(offset, {
+      toValue: height, duration, easing: Easing.bezier(...curve), useNativeDriver: true, isInteraction: false,
+    });
+    animation.start(({ finished }) => { if (finished) onExited(); });
+    return () => animation.stop();
+  }, [curve, duration, exiting, height, offset, onExited]);
+  return <Animated.View style={[styles.screen, { transform: [{ translateY: offset }] }]} pointerEvents={exiting ? 'none' : 'auto'}>{children}</Animated.View>;
+}
+
+const NativeOrderCollapse = nativeMotionAvailable ? (require('../components/OrderCollapseNative') as typeof import('../components/OrderCollapseNative')).OrderCollapseNative : null;
+function OrderCollapse({ collapsing, radius, onCollapsed, progress, height, children }: { collapsing: boolean; radius: number; onCollapsed: () => void; progress: Animated.Value; height: number; children: ReactNode }) {
+  if (NativeOrderCollapse) return <NativeOrderCollapse collapsing={collapsing} radius={radius} onCollapsed={onCollapsed}>{children}</NativeOrderCollapse>;
+  const space = collapsing ? progress.interpolate({ inputRange: [0, 1], outputRange: [height + ORDER_TICKET_GAP, 0] }) : undefined;
+  const shell = collapsing ? progress.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) : undefined;
+  return <Animated.View style={{ height: space, paddingBottom: collapsing ? 0 : ORDER_TICKET_GAP }}>
+    <Animated.View style={{ height: shell, borderRadius: radius, overflow: 'hidden', backgroundColor: collapsing ? colors.ink : undefined }}>
+      {children}
+    </Animated.View>
+  </Animated.View>;
+}
+
 type DashboardTab = 'overview' | 'orders' | 'gallery' | 'top' | 'stock';
 type DashboardPerson = EventPerson & { avatar_url?: string | null };
 type BartenderStat = { id: string; profileId: string | null; name: string; avatarUrl: string | null; serves: number; pending: boolean };
@@ -65,13 +105,51 @@ const TABS: TabSpec[] = [
 const STOCK_TAB: TabSpec = { value: 'stock', label: 'Stock', icon: 'beer-outline' };
 /** How many bottles the meter can express before it just shows the number. */
 const PIPS = 10;
+const ORDER_GRID_BATCH = 20;
+const ORDER_EMPTY_TIMING = { duration: ORDER_COLLAPSE_DURATION, curve: ORDER_COLLAPSE_CURVE };
 const ROLES: EventRole[] = ['host', 'bartender', 'guest'];
 
-export function EventDetailsScreen(props: Props) {
-  return <EventDivisionGate eventId={props.route.params.eventId} onBack={() => goBackSafely(props.navigation)} drinks={<DrinkEventDetailsScreen {...props} />} outing={<OutingScreen key={props.route.params.eventId} {...props} />} />;
-}
+export function EventDetailsScreen({ navigation, route }: Props) {
+  const { height } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  const exitPending = useRef(false);
+  const [exiting, setExiting] = useState(false);
 
-function DrinkEventDetailsScreen({ navigation, route }: Props) {
+  const returnHome = useCallback(() => {
+    const state = navigation.getState();
+    const current = state.routes[state.index];
+    if (exitPending.current || current?.key !== route.key) return;
+    if (!state.routeNames.includes('Home')) {
+      goHomeSafely(navigation);
+      return;
+    }
+    exitPending.current = true;
+    const home = state.routes.slice(0, state.index).find((screen) => screen.name === 'Home');
+    // The transparent route must have Home directly underneath it during the slide.
+    if (!home || state.index !== 1) {
+      navigation.reset({ ...state, index: 1, routes: [home ?? { name: 'Home', key: `${current.key}-home` }, current] });
+    }
+    navigation.setOptions({ animation: 'none' });
+    setExiting(true);
+  }, [navigation, route.key]);
+
+  const finishExit = useCallback(() => {
+    const state = navigation.getState();
+    if (state.routes[state.index]?.key === route.key) {
+      navigation.popTo('Home');
+      return;
+    }
+    exitPending.current = false;
+    navigation.setOptions({ animation: 'slide_from_bottom' });
+    setExiting(false);
+  }, [navigation, route.key]);
+  useFocusEffect(useCallback(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      returnHome();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [returnHome]));
   const [event, setEvent] = useState<DrinkEvent | null>(null);
   const [people, setPeople] = useState<DashboardPerson[]>([]);
   const [bartenderStats, setBartenderStats] = useState<BartenderStat[]>([]);
@@ -101,15 +179,21 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
   const [posterOpen, setPosterOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
   const [personActions, setPersonActions] = useState<DashboardPerson | null>(null);
+  // Your own avatar opens the "you at this event" sheet: role switching, profile and settings.
+  const [meOpen, setMeOpen] = useState(false);
   const [roleActions, setRoleActions] = useState(false);
   const knownRequests = useRef<Set<string>>(new Set());
   // Requests mid-delivery-animation. The queue holds still so a card is never yanked out from under it.
   const serving = useRef<Set<string>>(new Set());
+  const confirmedDeliveries = useRef(new Set<string>());
+  // A read started before a local delivery or undo cannot replace the newer queue.
+  const queueVersion = useRef(0);
   const tabDefaulted = useRef(Boolean(route.params.openTab));
 
   const loadNow = useCallback(async () => {
     if (!focused.current) return;
     const version = ++loadVersion.current;
+    const queueAtRead = queueVersion.current;
     setLoadError(false);
     try {
       const [eventResult, stats, eventRequests] = await withTimeout(Promise.all([
@@ -126,8 +210,10 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
       setPeople(eventResult.people);
       setCurrentUserId(eventResult.currentUserId);
       setDashboard(stats);
-      setRequests((current) => mergeHeldTickets([...eventRequests, ...recent], current, serving.current));
-      knownRequests.current = new Set(eventRequests.map((request) => request.request_id));
+      if (queueAtRead === queueVersion.current) {
+        setRequests((current) => queueAtRead === queueVersion.current ? mergeHeldTickets([...eventRequests, ...recent], current, serving.current) : current);
+        knownRequests.current = new Set(eventRequests.map((request) => request.request_id));
+      }
       if (!tabDefaulted.current) {
         tabDefaulted.current = true;
         if (stats.viewer_role === 'bartender') setTab('orders');
@@ -245,6 +331,7 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
   const refreshRequestsNow = useCallback(async () => {
     if (!focused.current) return;
     const version = loadVersion.current;
+    const queueAtRead = queueVersion.current;
     try {
       const [next, recent] = await Promise.all([
         getEventDrinkRequests(route.params.eventId),
@@ -252,14 +339,14 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
           ? getGuestDrinkUpdates(route.params.eventId, currentUserId, route.params.notificationRequestId)
           : Promise.resolve([]),
       ]);
-      if (version !== loadVersion.current) return;
+      if (version !== loadVersion.current || queueAtRead !== queueVersion.current) return;
       if (dashboard?.can_manage) {
         const fresh = next.find((request) => request.request_status === 'assigned' && !knownRequests.current.has(request.request_id)
           && request.requester_id !== currentUserId && request.logged_by !== currentUserId);
         if (fresh) void showLocalDrinkNotification('Someone ordered a drink', `${fresh.requester_name} ordered ${fresh.drink_name}.`, route.params.eventId, fresh.request_id).catch(() => undefined);
       }
       knownRequests.current = new Set(next.map((request) => request.request_id));
-      setRequests((current) => mergeHeldTickets([...next, ...recent], current, serving.current));
+      setRequests((current) => queueAtRead === queueVersion.current ? mergeHeldTickets([...next, ...recent], current, serving.current) : current);
     } catch { /* Preserve the current queue during a transient refresh failure. */ }
   }, [currentUserId, dashboard?.viewer_role, dashboard?.can_manage, route.params.eventId, route.params.notificationRequestId]);
   const refreshRequestsRef = useRef(refreshRequestsNow);
@@ -268,7 +355,7 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
   const refreshRequests = queueRefresh.run;
   useEffect(() => { if (route.params.notificationRequestId && focused.current) void refreshRequests(); }, [refreshRequests, route.params.notificationRequestId]);
 
-  useFocusEffect(useCallback(() => { focused.current = true; void load(); return () => { focused.current = false; loadVersion.current += 1; fullRefresh.cancelPending(); queueRefresh.cancelPending(); serving.current.clear(); }; }, [fullRefresh, load, queueRefresh]));
+  useFocusEffect(useCallback(() => { focused.current = true; void load(); return () => { focused.current = false; loadVersion.current += 1; fullRefresh.cancelPending(); queueRefresh.cancelPending(); serving.current.clear(); confirmedDeliveries.current.clear(); }; }, [fullRefresh, load, queueRefresh]));
   useEffect(() => {
     if (route.params.openTab) setTab(route.params.openTab);
   }, [route.params.galleryRefreshKey, route.params.openTab]);
@@ -336,6 +423,7 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
   }, [delivered?.id]);
 
   const eventType = useMemo(() => EVENT_TYPES.find((item) => item.value === event?.event_type), [event?.event_type]);
+  const hasStockedAlcohol = bar.some((item) => item.kind === 'alcohol' && inStock(item));
   const menu = useMemo(() => buildBarMenu(bar, event?.guests_can_order_anything === true), [bar, event?.guests_can_order_anything]);
   const openBar = useCallback(() => {
     if (event) navigation.navigate('BarStock', { eventId: event.id, eventTitle: event.title });
@@ -359,6 +447,12 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
   const complete = async (requestId: string) => {
     try {
       await completeDrinkRequest(requestId);
+      queueVersion.current++;
+      if (serving.current.has(requestId)) confirmedDeliveries.current.add(requestId);
+      else {
+        setRequests((current) => current.filter((request) => request.request_id !== requestId));
+        if (focused.current) fullRefresh.schedule();
+      }
       if (dashboard?.viewer_role === 'bartender') {
         const drinkName = requests.find((request) => request.request_id === requestId)?.drink_name ?? 'Drink';
         void showDeliveredDrinkNotification(drinkName, route.params.eventId).catch(() => undefined);
@@ -382,10 +476,19 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
   };
   const serveEnd = (requestId: string) => {
     serving.current.delete(requestId);
-    void load();
+    if (confirmedDeliveries.current.delete(requestId)) {
+      queueVersion.current++;
+      setRequests((current) => current.filter((request) => request.request_id !== requestId));
+    }
+    if (focused.current) fullRefresh.schedule();
   };
   const takeBack = async (requestId: string) => {
-    try { await reopenDrinkRequest(requestId); return true; }
+    try {
+      await reopenDrinkRequest(requestId);
+      confirmedDeliveries.current.delete(requestId);
+      queueVersion.current++;
+      return true;
+    }
     catch (error) { Alert.alert('Could not undo', errorText(error)); return false; }
   };
   const cancel = async (requestId: string) => {
@@ -414,11 +517,13 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
   };
   const openPerson = (person: DashboardPerson) => {
     if (person.user_id === currentUserId) {
-      setPersonActions(person);
+      void Haptics.selectionAsync();
+      setMeOpen(true);
     } else if (person.user_id) navigation.navigate('Profile', { profileId: person.user_id });
     else Alert.alert(person.name, 'This person has not joined with a profile yet.');
   };
   const kickPerson = (person: DashboardPerson) => {
+    if (person.user_id === currentUserId) { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); setMeOpen(true); return; }
     if (!dashboard?.can_manage || !event || person.user_id === currentUserId || person.user_id === event.owner_id) return;
     Alert.alert(`Kick ${person.name}?`, 'Their pending drinks will be cancelled. They can request to join again.', [
       { text: 'Cancel', style: 'cancel' },
@@ -489,8 +594,9 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
     try { await load(); } finally { setRefreshing(false); }
   };
 
-  if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
-  if (!event || !dashboard) return <LoadFailure message={loadError ? 'This event could not be loaded. Check your connection or event access.' : undefined} onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
+  const surfaceProps = { exiting, height, duration: reduced ? 0 : 390, curve: EVENT_EXIT_CURVE, onExited: finishExit };
+  if (loading) return <EventExitSurface {...surfaceProps}><SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView></EventExitSurface>;
+  if (!event || !dashboard) return <EventExitSurface {...surfaceProps}><LoadFailure message={loadError ? 'This event could not be loaded. Check your connection or event access.' : undefined} onBack={returnHome} onRetry={() => { setLoading(true); void load(); }} /></EventExitSurface>;
 
   const tabs = dashboard.can_manage ? [...TABS, STOCK_TAB] : TABS;
   const guestInvite = invites.find((item) => item.role === 'guest');
@@ -505,45 +611,61 @@ function DrinkEventDetailsScreen({ navigation, route }: Props) {
   const startLabel = new Intl.DateTimeFormat('en-NZ', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(event.starts_at));
 
   return (
+    <EventExitSurface {...surfaceProps}>
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       {loadError ? <Pressable onPress={() => void load()} style={{ padding: 12 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12, textAlign: 'center' }}>Some details couldn’t refresh. Tap to retry.</Text></Pressable> : null}
       <InviteSheet canManage={dashboard.can_manage} event={event} invite={invites.find((item) => item.role === inviteRole) ?? null} onClose={() => setInviteRole(null)} onPoster={() => setPosterOpen(true)} onRole={setInviteRole} role={inviteRole} />
       {/* A sign on a wall always hands out the guest role, never host or bartender. */}
       <InvitePoster code={event.join_code} event={event} onClose={() => setPosterOpen(false)} url={guestInviteUrl} visible={posterOpen} />
       <ManualOrderSheet eventId={event.id} initialStock={bar} onClose={() => setManualOpen(false)} onCreated={() => void refreshRequests()} requests={requests} runnerMode={runnerMode} unrestricted={event.guests_can_order_anything === true} visible={manualOpen} />
+      {currentUserId ? <EventMeSheet
+        visible={meOpen}
+        onClose={() => setMeOpen(false)}
+        name={people.find((person) => person.user_id === currentUserId)?.name ?? 'You'}
+        avatarUrl={people.find((person) => person.user_id === currentUserId)?.avatar_url}
+        role={dashboard.viewer_role}
+        eventTitle={event.title}
+        isOwner={event.owner_id === currentUserId}
+        canChangeRole={event.status !== 'completed' && event.status !== 'cancelled'}
+        onChangeRole={async (role) => { const result = await requestRoleChange(event.id, role); void load(); return result; }}
+        onViewProfile={() => navigation.navigate('Profile')}
+        onSettings={() => navigation.navigate('Settings')}
+      /> : null}
       <NativeActionSheet visible={Boolean(personActions)} title={personActions?.name ?? 'Your event profile'} message={`${ROLE_LABELS[dashboard.viewer_role].singular} · ${event.title}`} onClose={() => setPersonActions(null)} actions={[
         { label: 'View profile', icon: 'person-outline', onPress: () => navigation.navigate('Profile') },
         ...(event.status !== 'completed' && event.status !== 'cancelled' ? [{ label: 'Change role', detail: 'Choose how you take part in this event', icon: 'swap-horizontal-outline' as const, onPress: () => setRoleActions(true) }] : []),
       ]} />
       <NativeActionSheet visible={roleActions} title="Change your role" message={dashboard.viewer_role === 'guest' ? 'The bar team approves requests to become a host or bartender.' : 'Choose how you want to take part.'} onClose={() => setRoleActions(false)} actions={ROLES.filter((role) => role !== dashboard.viewer_role).map((role) => ({ label: ROLE_LABELS[role].singular, icon: role === 'host' ? 'key-outline' : role === 'bartender' ? 'wine-outline' : 'person-outline', onPress: () => changeRole(role) }))} />
       <OrdersTab showOrders={tab === 'orders'} header={<View style={styles.eventTop}>
-      <Entrance delay={20}><View style={styles.header}>
-        <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
+      <View style={styles.header}>
+        <View style={{flexDirection:'row',alignItems:'center'}}><IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={returnHome} size={21} style={styles.headerButton} />
+        </View>
         <Text style={styles.wordmark}>EVENT</Text>
         <View style={styles.headerActions}>
           <IconButton accessibilityLabel="Event statistics" color={colors.muted} name="stats-chart-outline" onPress={() => setStatsOpen(true)} size={17} style={styles.headerButton} />
           <IconButton accessibilityLabel="Show the invite QR code" color={colors.ink} name="qr-code-outline" onPress={() => setInviteRole('guest')} size={19} style={styles.headerButton} />
-          <IconButton accessibilityLabel="Go home" color={colors.ink} name="home-outline" onPress={() => goHomeSafely(navigation)} size={19} style={styles.headerButton} />
+          <IconButton accessibilityLabel="Go home" color={colors.ink} name="home-outline" onPress={returnHome} size={19} style={styles.headerButton} />
         </View>
-      </View></Entrance>
+      </View>
 
-      <Entrance delay={55}><View style={styles.eventHead}>
+      <View style={styles.eventHead}>
         <View style={styles.eventMeta}><Ionicons color={colors.muted} name={(eventType?.icon ?? 'ellipsis-horizontal-outline') as keyof typeof Ionicons.glyphMap} size={13} /><Text style={styles.eventMetaText}>{eventType?.label ?? 'Event'} - {startLabel}</Text></View>
-        <Text numberOfLines={1} style={styles.title}>{event.title}</Text>
-      </View></Entrance>
+        <Text accessibilityRole="header" style={[styles.title, { lineHeight: 39, paddingBottom: 3 }]}>{event.title}</Text>
+      </View>
 
       <View style={styles.eventBody}>
-      <Entrance delay={95}><TabBar onChange={setTab} tab={tab} tabs={tabs} /></Entrance>
+      <TabBar onChange={setTab} tab={tab} tabs={tabs} />
       </View></View>} refreshing={refreshing} onRefresh={() => void refresh()} runnerMode={runnerMode} onRunner={() => setRunnerMode((value) => !value)} currentUserId={currentUserId} dashboard={dashboard} event={event} onBar={openBar} onPickup={pickup} onUndo={takeBack} onCancel={confirmCancel} onComplete={complete} onManual={() => setManualOpen(true)} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onServeEnd={serveEnd} onServeStart={serveStart} requests={requests}>
         <Entrance key={`${tab}-${route.params.galleryRefreshKey ?? 0}`} distance={12} duration={330}>
-        {tab === 'overview' ? <OverviewTab onPerson={openPerson} onKick={kickPerson} currentUserId={currentUserId} bartenders={bartenderStats} canEnd={dashboard.can_manage || alone} dashboard={dashboard} ending={ending} event={event} incoming={incoming} delivered={delivered} isOwner={event.owner_id === currentUserId} leaving={leaving} menu={menu} nudged={Boolean(incoming && nudgedId === incoming.request_id)} nudging={nudging} onBarTab={() => setTab('stock')} onCancelOrder={() => { if (incoming) confirmCancel(incoming.request_id); }} onEnd={confirmEnd} onGallery={() => setTab('gallery')} onLeave={confirmLeave} onNudge={() => { if (incoming) void nudge(incoming.request_id); }} onOrders={() => setTab('orders')} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onTop={() => setTab('top')} onWrapped={() => navigation.navigate('EventWrapped', { eventId: event.id })} openCount={openCount} people={people} photos={photos} /> : null}
+        {tab === 'overview' ? <OverviewTab onGames={() => navigation.navigate('PartyGames', { eventId: event.id, eventTitle: event.title })} onPerson={openPerson} onKick={kickPerson} currentUserId={currentUserId} bartenders={bartenderStats} canEnd={dashboard.can_manage || alone} dashboard={dashboard} ending={ending} event={event} hasStockedAlcohol={hasStockedAlcohol} incoming={incoming} delivered={delivered} isOwner={event.owner_id === currentUserId} leaving={leaving} nudged={Boolean(incoming && nudgedId === incoming.request_id)} nudging={nudging} onBarTab={() => setTab('stock')} onCancelOrder={() => { if (incoming) confirmCancel(incoming.request_id); }} onEnd={confirmEnd} onGallery={() => setTab('gallery')} onLeave={confirmLeave} onNudge={() => { if (incoming) void nudge(incoming.request_id); }} onOrders={() => setTab('orders')} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onTop={() => setTab('top')} onWrapped={() => navigation.navigate('EventWrapped', { eventId: event.id })} openCount={openCount} people={people} photos={photos} /> : null}
         {tab === 'gallery' ? <InlineEventGallery canUpload={event.status !== 'completed' && event.status !== 'cancelled'} eventId={event.id} title={event.title} initialPhotos={photos} userId={currentUserId} manage={dashboard.can_manage} onCamera={() => navigation.navigate('EventCamera', { eventId: event.id })} /> : null}
         {tab === 'top' ? <TopTab bartenders={bartenderStats} canInvite={dashboard.can_manage && event.status !== 'completed' && event.status !== 'cancelled'} onInvite={() => setInviteRole('bartender')} onProfile={(profileId) => navigation.navigate('Profile', profileId === currentUserId ? undefined : { profileId })} /> : null}
         {tab === 'stock' ? <StockTab eventId={event.id} settings={stockSettings} onSettings={setStockSettings} bar={bar} menu={menu} onCommit={commitBottles} onEdit={openBar} unrestricted={event.guests_can_order_anything} /> : null}
         </Entrance>
       </OrdersTab>
-      {statsOpen ? <EventStatsSheet eventId={event.id} total={dashboard.total_drinks} onClose={() => setStatsOpen(false)} /> : null}
+      <ModalPresence>{statsOpen ? <EventStatsSheet eventId={event.id} total={dashboard.total_drinks} onClose={() => setStatsOpen(false)} /> : null}</ModalPresence>
     </SafeAreaView>
+    </EventExitSurface>
   );
 }
 
@@ -552,6 +674,7 @@ function TabBar({ onChange, tab, tabs }: { onChange: (tab: DashboardTab) => void
 }
 
 type OverviewProps = {
+  onGames?: () => void;
   onPerson: (person: DashboardPerson) => void;
   onKick: (person: DashboardPerson) => void;
   currentUserId: string | null;
@@ -559,13 +682,13 @@ type OverviewProps = {
   /** The bar team, or whoever is the last account left in the room. */
   canEnd: boolean;
   dashboard: EventDashboard;
+  hasStockedAlcohol: boolean;
   delivered: { id: string; drink: string; pickup?: boolean } | null;
   ending: boolean;
   event: DrinkEvent;
   incoming: DrinkRequest | null;
   isOwner: boolean;
   leaving: boolean;
-  menu: BarMenu;
   nudged: boolean;
   nudging: boolean;
   onBarTab: () => void;
@@ -589,10 +712,10 @@ function LandedTick() {
   const ring = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.parallel([
-      Animated.spring(pop, { toValue: 1, damping: 12, stiffness: 170, mass: .7, useNativeDriver: true }),
+      Animated.spring(pop, { toValue: 1, damping: 12, stiffness: 170, mass: .7, useNativeDriver: true, isInteraction: false }),
       Animated.sequence([
         Animated.delay(120),
-        Animated.timing(ring, { toValue: 1, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+        Animated.timing(ring, { toValue: 1, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false }),
       ]),
     ]).start();
   }, [pop, ring]);
@@ -609,53 +732,56 @@ function LandedTick() {
 
 /** A slow breathing dot: the drink is being worked on right now. */
 function PulseDot() {
+  const active = useAmbientMotion();
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
+    if (!active) return;
     const loop = Animated.loop(Animated.sequence([
-      Animated.timing(pulse, { toValue: 1, duration: 900, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-      Animated.timing(pulse, { toValue: 0, duration: 900, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+      Animated.timing(pulse, { toValue: 1, duration: 900, easing: Easing.out(Easing.quad), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(pulse, { toValue: 0, duration: 900, easing: Easing.in(Easing.quad), useNativeDriver: true, isInteraction: false }),
     ]));
     loop.start();
     return () => loop.stop();
-  }, [pulse]);
+  }, [active, pulse]);
   return <Animated.View style={[styles.comingPip, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [.28, 1] }), transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [.8, 1.15] }) }] }]} />;
 }
 
 /** An indeterminate sweep — progress you can feel without pretending to know how long it takes. */
 function SweepBar() {
+  const active = useAmbientMotion();
   const [width, setWidth] = useState(0);
   const sweep = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (!width) return;
-    const loop = Animated.loop(Animated.timing(sweep, { toValue: 1, duration: 1650, easing: Easing.inOut(Easing.quad), useNativeDriver: true }));
+    if (!width || !active) return;
+    const loop = Animated.loop(Animated.timing(sweep, { toValue: 1, duration: 1650, easing: Easing.inOut(Easing.quad), useNativeDriver: true, isInteraction: false }));
     loop.start();
     return () => loop.stop();
-  }, [sweep, width]);
+  }, [active, sweep, width]);
   return <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.sweepTrack}>
     {width ? <Animated.View style={[styles.sweepFill, { width: width * .38, transform: [{ translateX: sweep.interpolate({ inputRange: [0, 1], outputRange: [-width * .38, width] }) }] }]} /> : null}
   </View>;
 }
 
-function OverviewTab({ onPerson, onKick, currentUserId, bartenders, canEnd, dashboard, delivered, ending, event, incoming, isOwner, leaving, menu, nudged, nudging, onBarTab, onCancelOrder, onEnd, onGallery, onLeave, onNudge, onOrders, onRequest, onTop, onWrapped, openCount, people, photos }: OverviewProps) {
+function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, canEnd, dashboard, delivered, ending, event, hasStockedAlcohol, incoming, isOwner, leaving, nudged, nudging, onBarTab, onCancelOrder, onEnd, onGallery, onLeave, onNudge, onOrders, onRequest, onTop, onWrapped, openCount, people, photos }: OverviewProps) {
+  const [announcementOpen, setAnnouncementOpen] = useState(false);
   const [visiblePeople, setVisiblePeople] = useState<Record<EventRole, number>>({ host: 24, bartender: 24, guest: 24 });
   const live = event.status !== 'completed' && event.status !== 'cancelled';
   const ordering = dashboard.viewer_role === 'guest' && live;
+  const needsStock = dashboard.can_manage && !hasStockedAlcohol;
   const leader = bartenders.filter((person) => !person.pending && person.serves > 0).sort((a, b) => b.serves - a.serves)[0];
   const peek = photos.slice(0, 3);
   const groups = ROLES.map((role) => ({ role, members: people.filter((person) => person.role === role).sort((a, b) => a.name.localeCompare(b.name)) })).filter((group) => group.members.length);
   return <>
-    {live && delivered ? <Entrance distance={14} duration={420}>
+    {live && delivered ? <Entrance key={delivered.id} distance={14} duration={420}>
       <View style={styles.landed}>
         <LandedTick />
-        <Text numberOfLines={2} style={styles.landedDrink}>{delivered.drink}</Text>
+        <Text style={styles.landedDrink}>{delivered.drink}</Text>
         <Text style={styles.landedWord}>{delivered.pickup ? 'Ready for collection' : 'Delivered'}</Text>
       </View>
-    </Entrance> : null}
-
-    {live && incoming ? <>
-      <View style={styles.hero}>
+    </Entrance> : live && incoming ? <>
+      <View style={[styles.hero, styles.comingHero]}>
         <View style={styles.comingHead}><PulseDot /><Text style={styles.comingKicker}>BEING MADE NOW</Text></View>
-        <Text numberOfLines={2} style={styles.heroHeadline}>{incoming.drink_name}</Text>
+        <Text style={styles.heroHeadline}>{incoming.drink_name}</Text>
         <Text style={styles.heroBody}>{incoming.assigned_bartender_name === 'Event bar' ? 'Sitting in the bar queue' : `${incoming.assigned_bartender_name} is on it`} · ordered {formatWait(incoming.created_at)} ago</Text>
         <SweepBar />
       </View>
@@ -669,10 +795,10 @@ function OverviewTab({ onPerson, onKick, currentUserId, bartenders, canEnd, dash
       </View>
     </> : live ? <>
       <View style={styles.hero}>
-        <Text style={styles.heroHeadline}>{ordering ? `What are you\ndrinking?` : openCount ? `${openCount} ${openCount === 1 ? 'drink' : 'drinks'}\nwaiting.` : `The bar\nis clear.`}</Text>
+        <Text style={styles.heroHeadline}>{ordering ? `What are you\ndrinking?` : needsStock ? 'Stock the bar' : openCount ? `${openCount} ${openCount === 1 ? 'drink' : 'drinks'}\nwaiting.` : `The bar\nis clear.`}</Text>
       </View>
-      <SpringPressable onPress={ordering ? onRequest : onOrders} style={styles.heroAction}>
-        <Text style={styles.heroActionText}>{ordering ? 'Request a drink' : 'Open the queue'}</Text>
+      <SpringPressable onPress={ordering ? onRequest : needsStock ? onBarTab : onOrders} style={styles.heroAction}>
+        <Text style={styles.heroActionText}>{ordering ? 'Request a drink' : needsStock ? 'Stock the bar' : 'Open the queue'}</Text>
         <WiggleIcon color={colors.inverse} name="arrow-forward" size={19} />
       </SpringPressable>
     </> : event.status === 'cancelled' ? <EmptyState icon="close-circle-outline" title="This event was cancelled" /> : <SpringPressable onPress={onWrapped} style={styles.wrappedCard}>
@@ -682,12 +808,12 @@ function OverviewTab({ onPerson, onKick, currentUserId, bartenders, canEnd, dash
       <View style={styles.wrappedAction}><Text style={styles.wrappedActionText}>Open the recap</Text><WiggleIcon color={colors.ink} name="arrow-forward" size={19} /></View>
     </SpringPressable>}
 
-    {/* Until someone says what alcohol is on site, the guest menu is water and mixers only — so
-        this is the loudest thing on the page for the bar team, and a quiet stat line after. */}
-    {dashboard.can_manage && live ? <SpringPressable containerStyle={styles.barWrap} onPress={onBarTab} style={[styles.barCard, !menu.pours.length && styles.barCardEmpty]}>
-      <View style={[styles.barIcon, !menu.pours.length && styles.barIconEmpty]}><WiggleIcon color={menu.pours.length ? colors.inverse : colors.ink} name="beer-outline" size={17} /></View>
-      <Text numberOfLines={1} style={[styles.promptTitle, styles.promptCopy, !menu.pours.length && styles.onInkTitle]}>{menu.pours.length ? 'The bar' : 'Stock the bar'}</Text>
-      <WiggleIcon color={menu.pours.length ? colors.faint : colors.onInk} name="chevron-forward" size={17} />
+    <EventPosts key={event.id} eventId={event.id} viewerId={currentUserId} composing={announcementOpen} onClose={() => setAnnouncementOpen(false)} />
+
+    {dashboard.can_manage && live && hasStockedAlcohol ? <SpringPressable containerStyle={styles.barWrap} onPress={onBarTab} style={styles.barCard}>
+      <View style={styles.barIcon}><WiggleIcon color={colors.inverse} name="beer-outline" size={17} /></View>
+      <Text style={[styles.promptTitle, styles.promptCopy]}>The bar</Text>
+      <WiggleIcon color={colors.faint} name="chevron-forward" size={17} />
     </SpringPressable> : null}
 
     <View style={styles.blockHead}><Text style={styles.sectionTitle}>Who is here</Text><Text style={styles.sectionCount}>{people.length}</Text></View>
@@ -697,9 +823,9 @@ function OverviewTab({ onPerson, onKick, currentUserId, bartenders, canEnd, dash
         <Text style={styles.crowdGroupCount}>{group.members.length}</Text>
       </View>
       <ScrollView contentContainerStyle={styles.crowdList} horizontal showsHorizontalScrollIndicator={false}>{group.members.slice(0, visiblePeople[group.role]).map((person, index) => <Entrance delay={Math.min(groupIndex * 60 + index * 35, 260)} key={person.id} style={styles.crowdPerson}>
-        <Pressable accessibilityRole="button" accessibilityLabel={person.user_id === currentUserId ? `${person.name}, your profile and event role` : `${person.name}, view profile`} accessibilityHint={dashboard.can_manage && person.user_id !== currentUserId && person.user_id !== event.owner_id ? 'Hold to remove from the event' : undefined} delayLongPress={500} onLongPress={live ? () => onKick(person) : undefined} onPress={() => onPerson(person)} style={{ alignItems: 'center' }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={person.user_id === currentUserId ? `${person.name}, your profile and event role` : `${person.name}, view profile`} accessibilityHint={dashboard.can_manage && person.user_id !== currentUserId && person.user_id !== event.owner_id ? 'Hold to remove from the event' : undefined} delayLongPress={500} onLongPress={live || person.user_id === currentUserId ? () => onKick(person) : undefined} onPress={() => onPerson(person)} style={{ alignItems: 'center' }}>
           <Avatar name={person.name} size={52} uri={person.avatar_url} />
-          <Text numberOfLines={1} style={styles.crowdName}>{person.name}</Text>
+          <Text style={styles.crowdName}>{person.name}</Text>
         </Pressable>
       </Entrance>)}</ScrollView>
       {group.members.length > visiblePeople[group.role] ? <Pressable accessibilityRole="button" onPress={() => setVisiblePeople((current) => ({ ...current, [group.role]: current[group.role] + 24 }))} style={styles.morePeople}>
@@ -716,17 +842,25 @@ function OverviewTab({ onPerson, onKick, currentUserId, bartenders, canEnd, dash
 
     {leader ? <WigglePressable onPress={onTop} style={styles.leaderPeek}>
       <View style={styles.leaderBadge}><WiggleIcon color={colors.inverse} name="trophy" size={14} /></View>
-      <View style={styles.promptCopy}><Text numberOfLines={1} style={styles.promptTitle}>{leader.name} is leading the bar</Text><Text style={styles.promptCaption}>{leader.serves} {leader.serves === 1 ? 'drink' : 'drinks'} poured tonight</Text></View>
+      <View style={styles.promptCopy}><Text style={styles.promptTitle}>{leader.name} is leading the bar</Text><Text style={styles.promptCaption}>{leader.serves} {leader.serves === 1 ? 'drink' : 'drinks'} poured tonight</Text></View>
       <WiggleIcon color={colors.faint} name="chevron-forward" size={17} />
     </WigglePressable> : null}
 
     <View style={styles.servedFooter}>
       <Text style={styles.servedFooterLabel}>TOTAL DRINKS SERVED</Text>
-      <RollingCounter value={dashboard.total_drinks} />
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {currentUserId ? <View style={{ width: 44 }} /> : null}
+        <RollingCounter value={dashboard.total_drinks} />
+        {currentUserId ? <Pressable accessibilityRole="button" accessibilityLabel="Write an announcement" onPress={() => setAnnouncementOpen(true)}
+          style={{ width: 44, height: 44, justifyContent: 'center', alignItems: 'center' }}>
+          <WiggleIcon name="create-outline" size={19} color={colors.muted} />
+        </Pressable> : null}
+      </View>
     </View>
     {/* Everyone can walk out, owner included — an owner's exit hands the bar over rather than
         ending the night for the whole room. */}
     <View style={styles.exits}>
+      {live && onGames ? <SpringPressable accessibilityRole="button" accessibilityLabel="Open party games" containerStyle={styles.exitWrap} onPress={onGames} style={styles.exit}><WiggleIcon color={colors.muted} name="dice-outline" size={14} /><Text style={styles.exitText}>Games</Text></SpringPressable> : null}
       {canEnd && live ? <SpringPressable containerStyle={styles.exitWrap} disabled={ending} onPress={onEnd} style={[styles.exit, ending && styles.exitBusy]}>
         {ending ? <ActivityIndicator color={colors.muted} size="small" /> : <WiggleIcon color={colors.muted} name="stop-circle-outline" size={14} />}
         <Text style={styles.exitText}>End event</Text>
@@ -741,6 +875,8 @@ function OverviewTab({ onPerson, onKick, currentUserId, bartenders, canEnd, dash
 
 function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRefresh, runnerMode, onRunner, dashboard, event, onBar, onCancel, onComplete, onManual, onRequest, onServeEnd, onServeStart, onUndo, onPickup, requests }: { header: ReactNode; children: ReactNode; showOrders: boolean; refreshing: boolean; onRefresh: () => void; runnerMode: boolean; onRunner: () => void; currentUserId: string | null; dashboard: EventDashboard; event: DrinkEvent; onBar: () => void; onCancel: (id: string) => void; onComplete: (id: string) => Promise<boolean>; onManual: () => void; onRequest: () => void; onServeEnd: (id: string) => void; onServeStart: (id: string) => void; onUndo: (id: string) => Promise<boolean>; onPickup: (id: string) => Promise<void>; requests: DrinkRequest[] }) {
   const { view, setView, ready } = useOrderMemory();
+  const [gridLimit, setGridLimit] = useState(ORDER_GRID_BATCH);
+  const [collapsingTickets, setCollapsingTickets] = useState<Set<string>>(() => new Set());
   const held = useRef(new Set<string>());
   const [delivering, setDelivering] = useState(false);
   const reduced = useReducedMotion();
@@ -750,7 +886,7 @@ function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRe
     entry.stopAnimation();
     if (!showOrders) { entry.setValue(0); return; }
     if (reduced || getPreferences().quiet_entrances) { entry.setValue(1); return; }
-    const animation = Animated.timing(entry, { toValue: 1, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    const animation = Animated.timing(entry, { toValue: 1, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false });
     animation.start();
     return () => animation.stop();
   }, [entry, reduced, showOrders]);
@@ -758,26 +894,37 @@ function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRe
   // Mirrors complete_drink_request: whoever picks the ticket up finishes it.
   const canComplete = () => dashboard.can_manage;
   const open = useMemo(() => requests.filter((request) => request.request_status === 'assigned' || (guest && request.request_status === 'completed' && request.fulfilment_mode === 'pickup')), [guest, requests]);
-  // Keep one list and its header mounted when the column count changes. A keyed FlatList
-  // recreated the slider at its destination, so its animation could never be seen.
+  const clearing = open.length > 0 && open.every(({ request_id }) => collapsingTickets.has(request_id));
+  const showAllClear = !open.length || clearing;
+  const clearOpacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!showOrders || !showAllClear) { clearOpacity.setValue(0); return; }
+    if (reduced || getPreferences().quiet_entrances) { clearOpacity.setValue(1); return; }
+    const reveal = Animated.timing(clearOpacity, {
+      toValue: 1, delay: 145, duration: 220,
+      easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false,
+    });
+    reveal.start();
+    return () => reveal.stop();
+  }, [clearOpacity, reduced, showAllClear, showOrders]);
+  // Keep grid tickets under one parent. Re-pairing rows remounts neighbouring tickets mid-undo.
+  // Guests get one clean view: a card per order.
+  const grid = !guest && view === 'grid';
   const rows = useMemo(() => {
-    if (!showOrders) return [];
-    const columns = view === 'grid' ? 2 : 1;
-    const next: DrinkRequest[][] = [];
-    for (let i = 0; i < open.length; i += columns) next.push(open.slice(i, i + columns));
-    return next;
-  }, [open, showOrders, view]);
+    if (!showOrders || !open.length) return [];
+    return grid ? [open.slice(0, gridLimit)] : open.map((request) => [request]);
+  }, [grid, gridLimit, open, showOrders]);
   const header = <>
     <View style={styles.ordersIntro}>
       {/* Siblings, not a Text inside a Text: a nested Text drops width, height and radius. */}
       <View style={styles.ordersIntroCopy}>
         <Text style={styles.sectionTitle}>{guest ? 'Your orders' : 'Live queue'}</Text>
-        {open.length ? <View style={styles.queueCount}><Text style={styles.queueCountText}>{open.length}</Text></View> : null}
+        <View accessibilityElementsHidden={!open.length} importantForAccessibility={open.length ? 'auto' : 'no-hide-descendants'} style={[styles.queueCount, !open.length && styles.queueCountHidden]}><Text style={styles.queueCountText}>{open.length}</Text></View>
       </View>
     </View>
 
     <View style={[styles.orderViewRow, guest && styles.orderViewRowGuest]}>
-      <OrdersViewSlider disabled={!ready || delivering} onChange={(next) => void setView(next).catch(() => Alert.alert('Could not save view', 'Your phone could not save this preference. Try again.'))} view={view} />
+      {guest ? null : <OrdersViewSlider disabled={!ready || delivering} onChange={(next) => void setView(next).catch(() => Alert.alert('Could not save view', 'Your phone could not save this preference. Try again.'))} view={view} />}
       {!guest && event.status !== 'completed' && event.status !== 'cancelled' ? <View style={styles.ordersActions}>
         <SpringPressable accessibilityLabel={runnerMode ? 'Turn runner mode off' : 'Turn runner mode on'} accessibilityRole="switch" accessibilityState={{ checked: runnerMode }} containerStyle={styles.addOrderWrap} onPress={onRunner} scaleTo={.9} style={runnerMode ? styles.addOrder : styles.editBar}><WiggleIcon color={runnerMode ? colors.inverse : colors.ink} name="walk-outline" size={20} /></SpringPressable>
         <SpringPressable accessibilityLabel="Edit what the bar has" containerStyle={styles.addOrderWrap} onPress={onBar} scaleTo={.9} style={styles.editBar}><WiggleIcon color={colors.ink} name="beer-outline" size={19} /></SpringPressable>
@@ -788,7 +935,9 @@ function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRe
   </>;
   return <FlatList
     data={rows}
-    keyExtractor={(row) => row.map((item) => item.request_id).join(':')}
+    keyExtractor={(row) => grid ? 'order-grid' : row[0].request_id}
+    onEndReached={grid && gridLimit < open.length ? () => setGridLimit((limit) => Math.min(open.length, limit + ORDER_GRID_BATCH)) : undefined}
+    onEndReachedThreshold={1}
     style={styles.eventScroll}
     contentContainerStyle={styles.eventScrollContent}
     initialNumToRender={10}
@@ -798,19 +947,34 @@ function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRe
     showsVerticalScrollIndicator={false}
     refreshControl={<RefreshControl onRefresh={onRefresh} refreshing={refreshing} tintColor={colors.ink} />}
     ListHeaderComponent={<View>{eventHeader}<View style={[styles.content, !showOrders && styles.overviewContent]}>{showOrders ? <Animated.View style={entryMotion}>{header}</Animated.View> : children}</View></View>}
-    ListEmptyComponent={showOrders ? <Animated.View style={[styles.orderEmpty, entryMotion]}><EmptyState icon="checkmark-circle-outline" title="All clear" /></Animated.View> : null}
-    renderItem={({ item: row, index: rowIndex }) => <Animated.View style={[styles.orderRow, entryMotion]}>{row.map((request, column) => <View key={request.request_id} style={styles.orderCell}><OrderCard
+    renderItem={({ item: row, index: rowIndex }) => <Animated.View style={[grid ? styles.orderGridWrap : styles.orderRow, !grid && guest && styles.guestRowGap, entryMotion]}>{row.map((request, column) => <View key={request.request_id} style={grid ? [styles.orderGridCell, guest && styles.guestGridGap] : styles.orderCell}><OrderCard
       canComplete={!guest && canComplete() && event.status !== 'completed' && event.status !== 'cancelled'}
-      compact={view === 'grid'} guest={guest} index={rowIndex * (view === 'grid' ? 2 : 1) + column}
+      compact={grid} guest={guest} index={grid ? column : rowIndex}
       onCancel={() => onCancel(request.request_id)} onComplete={() => onComplete(request.request_id)}
       onServeStart={() => { held.current.add(request.request_id); setDelivering(true); onServeStart(request.request_id); }}
-      onServeEnd={() => { held.current.delete(request.request_id); setDelivering(held.current.size > 0); onServeEnd(request.request_id); }}
+      onCollapseStart={() => setCollapsingTickets((current) => new Set(current).add(request.request_id))}
+      onServeEnd={() => {
+        held.current.delete(request.request_id);
+        setDelivering(held.current.size > 0);
+        setCollapsingTickets((current) => {
+          if (!current.has(request.request_id)) return current;
+          const next = new Set(current);
+          next.delete(request.request_id);
+          return next;
+        });
+        onServeEnd(request.request_id);
+      }}
       onPickup={() => onPickup(request.request_id)} onUndo={() => onUndo(request.request_id)} request={request}
-    /></View>)}{view === 'grid' && row.length === 1 ? <View style={styles.orderCell} /> : null}</Animated.View>}
-    ListFooterComponent={showOrders && guest && event.status !== 'completed' && event.status !== 'cancelled' ? <View style={styles.orderFooter}><SpringPressable containerStyle={styles.orderAgainWrap} onPress={onRequest} style={styles.orderAgain}>
-      <Text style={styles.orderAgainText}>{open.length ? 'Order another drink' : 'Request a drink'}</Text>
-      <WiggleIcon color={colors.ink} name="add" size={19} />
-    </SpringPressable></View> : null}
+    /></View>)}</Animated.View>}
+    ListFooterComponent={showOrders ? <>
+      <AnimatedDisclosure open={showAllClear} timing={ORDER_EMPTY_TIMING}>
+        <Animated.View style={[styles.orderEmpty, { opacity: clearOpacity }]}><EmptyState icon="checkmark-circle-outline" title="All clear" /></Animated.View>
+      </AnimatedDisclosure>
+      {guest && event.status !== 'completed' && event.status !== 'cancelled' ? <View style={styles.orderFooter}><SpringPressable containerStyle={styles.orderAgainWrap} onPress={onRequest} style={styles.orderAgain}>
+        <Text style={styles.orderAgainText}>{open.length ? 'Order another drink' : 'Request a drink'}</Text>
+        <WiggleIcon color={colors.ink} name="add" size={19} />
+      </SpringPressable></View> : null}
+    </> : undefined}
   />;
 }
 
@@ -822,18 +986,16 @@ type OrderCardProps = {
   onCancel: () => void;
   onComplete: () => Promise<boolean>;
   onServeEnd: () => void;
+  onCollapseStart: () => void;
   onServeStart: () => void;
   onUndo: () => Promise<boolean>;
   onPickup: () => Promise<void>;
   request: DrinkRequest;
 };
 
-/**
- * Delivering a drink is the whole job, so it gets the whole moment: ink floods up the card, a tick
- * lands on it, then the ticket folds itself away and the queue closes the gap.
- */
-function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, onServeEnd, onServeStart, onUndo, onPickup, request }: OrderCardProps) {
+function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, onCollapseStart, onServeEnd, onServeStart, onUndo, onPickup, request }: OrderCardProps) {
   const [phase, setPhase] = useState<'idle' | 'serving' | 'held' | 'undoing'>('idle');
+  const reduced = useReducedMotion();
   const [collapsing, setCollapsing] = useState(false);
   const [collecting, setCollecting] = useState(false);
   const collectingRef = useRef(false);
@@ -847,62 +1009,53 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
   useEffect(() => { active.current = true; return () => {
     active.current = false;
     if (heldTimer.current) clearTimeout(heldTimer.current);
-    for (const value of [cel.wash, cel.tick, cel.label, cel.fade, cel.collapse, cel.hold]) value.stopAnimation();
+    for (const value of [cel.wash, cel.tick, cel.ring, cel.label, cel.fade, cel.collapse, cel.hold]) value.stopAnimation();
     if (working.current) finish.current();
   }; }, [cel]);
 
   useEffect(() => {
-    if (!collapsing) return;
+    if (!collapsing || NativeOrderCollapse) return;
     Animated.parallel([
       // Height cannot ride the native driver, so it lives on its own view away from the fade.
-      Animated.timing(cel.collapse, { toValue: 0, duration: 430, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }),
-      Animated.timing(cel.fade, { toValue: 0, duration: 330, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+      Animated.timing(cel.collapse, { toValue: 1, duration: reduced ? 0 : ORDER_COLLAPSE_DURATION, easing: Easing.bezier(...ORDER_COLLAPSE_CURVE), useNativeDriver: false, isInteraction: false }),
+      Animated.timing(cel.fade, { toValue: 1, duration: reduced ? 0 : ORDER_COLLAPSE_DURATION, easing: Easing.bezier(...ORDER_COLLAPSE_CURVE), useNativeDriver: true, isInteraction: false }),
     ]).start(({ finished }) => { if (finished) { working.current = false; finish.current(); } });
-  }, [cel, collapsing]);
+  }, [cel, collapsing, reduced]);
 
   const serve = async () => {
     if (phase !== 'idle' || working.current) return;
     working.current = true;
     setPhase('serving');
     onServeStart();
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const landed = setTimeout(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), 260);
-    const reveal = new Promise<void>((resolve) => {
-      Animated.parallel([
-        Animated.timing(cel.wash, { toValue: 1, duration: 440, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.sequence([Animated.delay(170), Animated.spring(cel.tick, { toValue: 1, damping: 11, stiffness: 190, mass: .7, useNativeDriver: true })]),
-        Animated.sequence([Animated.delay(340), Animated.timing(cel.label, { toValue: 1, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true })]),
-      ]).start(() => resolve());
-    });
-
-    const [confirmed] = await Promise.all([onComplete(), reveal]);
-    clearTimeout(landed);
+    const confirmed = await onComplete();
     if (!active.current) return;
     if (!confirmed) {
       setPhase('idle');
       working.current = false;
       onServeEnd();
-      Animated.parallel([
-        Animated.timing(cel.wash, { toValue: 0, duration: 240, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(cel.tick, { toValue: .4, duration: 200, useNativeDriver: true }),
-        Animated.timing(cel.label, { toValue: 0, duration: 180, useNativeDriver: true }),
-      ]).start();
       return;
     }
-    // The card holds itself open on the delivered state so the way back is right where the thumb
-    // already is. The draining line is the countdown; when it runs out the ticket folds away.
     setPhase('held');
-    Animated.timing(cel.hold, { toValue: 1, duration: 500, easing: Easing.linear, useNativeDriver: true }).start();
-    // A real deadline is independent of native animation callbacks and survives busy frames.
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    const timing = (value: Animated.Value, delay: number, duration: number, easing = Easing.bezier(.22, 1, .36, 1)) => Animated.timing(value, {
+      toValue: 1, delay: reduced ? 0 : delay, duration: reduced ? 0 : duration,
+      easing, useNativeDriver: true, isInteraction: false,
+    });
+    Animated.parallel([
+      timing(cel.wash, 0, 360),
+      reduced ? timing(cel.tick, 0, 0) : Animated.spring(cel.tick, { toValue: 1, delay: 120, damping: 10, stiffness: 210, mass: .6, useNativeDriver: true, isInteraction: false }),
+      timing(cel.label, 220, 380),
+      Animated.timing(cel.hold, { toValue: 1, duration: ORDER_UNDO_DURATION, easing: Easing.linear, useNativeDriver: true, isInteraction: false }),
+    ]).start();
     heldTimer.current = setTimeout(() => {
-        if (!active.current) return;
-        cel.collapse.setValue(height.current || 240);
-        setCollapsing(true);
-      }, 500);
+      if (!active.current) return;
+      onCollapseStart();
+      setCollapsing(true);
+    }, ORDER_UNDO_DURATION);
   };
 
   const takeBack = async () => {
-    if (phase !== 'held') return;
+    if (phase !== 'held' || collapsing) return;
     setPhase('undoing');
     if (heldTimer.current) clearTimeout(heldTimer.current);
     cel.hold.stopAnimation();
@@ -910,16 +1063,17 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
     const reverted = await onUndo();
     if (!active.current) return;
     if (!reverted) {
-      cel.collapse.setValue(height.current || 240);
+      onCollapseStart();
       setCollapsing(true);
       return;
     }
     Animated.parallel([
-      Animated.timing(cel.wash, { toValue: 0, duration: 320, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(cel.tick, { toValue: .4, duration: 240, easing: Easing.in(Easing.quad), useNativeDriver: true }),
-      Animated.timing(cel.label, { toValue: 0, duration: 200, useNativeDriver: true }),
-      Animated.timing(cel.hold, { toValue: 0, duration: 200, useNativeDriver: true }),
+      Animated.timing(cel.wash, { toValue: 0, duration: reduced ? 0 : 240, easing: Easing.in(Easing.cubic), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(cel.tick, { toValue: .4, duration: reduced ? 0 : 180, easing: Easing.in(Easing.quad), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(cel.label, { toValue: 0, duration: reduced ? 0 : 160, useNativeDriver: true, isInteraction: false }),
+      Animated.timing(cel.hold, { toValue: 0, duration: reduced ? 0 : 160, useNativeDriver: true, isInteraction: false }),
     ]).start(() => {
+      cel.ring.setValue(0);
       setPhase('idle');
       working.current = false;
       onServeEnd();
@@ -933,52 +1087,41 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
   const pickupPill = pickup ? <View style={styles.pickupPill}><Text style={styles.pickupPillText}>PICK UP</Text></View> : null;
 
   // A guest is watching one drink arrive; the bar is working a queue. Same data, different shape.
-  if (guest) return <Entrance delay={Math.min(index * 60, 240)}>
-    <View style={[styles.guestCard, compact && styles.guestCardCompact]}>
-      <View style={styles.guestStatus}>
-        <View style={styles.guestStatusLeft}>{request.request_status === 'completed' ? <WiggleIcon name="checkmark-circle" color={colors.ink} size={13} /> : <PulseDot />}<Text style={styles.guestStatusText}>{request.request_status === 'completed' ? (pickup ? 'READY TO COLLECT' : 'DELIVERED') : 'BEING MADE'}</Text></View>
-        <Text style={styles.guestWait}>{formatWait(request.created_at)}</Text>
-      </View>
-
-      <Text numberOfLines={2} style={[styles.guestDrink, compact && styles.guestDrinkCompact]}>{request.drink_name}</Text>
-      {spec ? <Text numberOfLines={1} style={styles.guestSpec}>{spec}</Text> : null}
-      {service ? <ServiceSpec serve={service} /> : null}
-      {pickupPill}
-      {pickup && request.request_status === 'completed' ? <Pressable accessibilityRole="button" disabled={collecting} onPress={() => { if (collectingRef.current) return; collectingRef.current = true; setCollecting(true); void onPickup().finally(() => { collectingRef.current = false; if (active.current) setCollecting(false); }); }} style={styles.doneOrder}><Text style={styles.doneOrderText}>{collecting ? 'Confirming…' : 'I’ve picked it up'}</Text></Pressable> : null}
-    </View>
-    {request.request_status === 'assigned' ? <WigglePressable onPress={onCancel} style={styles.cancelOrder}><Text style={styles.cancelOrderText}>Cancel this order</Text></WigglePressable> : null}
-  </Entrance>;
+  if (guest) return <GuestOrderCard request={request} index={index} onCancel={onCancel} onPickup={onPickup} />;
 
   return <Entrance delay={Math.min(index * 60, 240)}>
-    <Animated.View style={collapsing ? { height: cel.collapse, overflow: 'hidden' } : undefined}>
-      <Animated.View style={cel.fadeStyle}>
+    <OrderCollapse collapsing={collapsing} radius={compact ? 19 : 28} progress={cel.collapse} height={height.current} onCollapsed={() => { working.current = false; finish.current(); }}>
+      <Animated.View style={NativeOrderCollapse || reduced ? undefined : cel.fadeStyle}>
         <View onLayout={(event) => { height.current = event.nativeEvent.layout.height; }} style={[styles.orderCard, compact && styles.orderCardCompact]}>
           <View style={styles.orderHeader}>
             <View style={styles.orderWho}>
               {!compact ? <Avatar name={orderFor(request)} size={44} /> : null}
               <View style={compact ? styles.orderWhoCopyCompact : styles.orderWhoCopy}>
                 {!compact ? <Text style={styles.orderForLabel}>{isWalkUp(request) ? 'WALK-UP' : 'ORDER FOR'}</Text> : null}
-                <Text numberOfLines={1} style={[styles.orderForName, compact && styles.orderForNameCompact]}>{orderFor(request)}</Text>
+                <Text style={[styles.orderForName, compact && styles.orderForNameCompact]}>{orderFor(request)}</Text>
               </View>
             </View>
             <View style={styles.orderTiming}>{!compact ? <Text style={styles.orderSequence}>#{String(index + 1).padStart(2, '0')}</Text> : null}<Text style={styles.orderWait}>{formatWait(request.created_at)}</Text></View>
           </View>
 
-          <Text numberOfLines={2} style={[styles.orderName, compact && styles.orderNameCompact]}>{request.drink_name}</Text>
-          {spec ? <Text numberOfLines={1} style={styles.orderMeta}>{spec}</Text> : null}
+          <Text style={[styles.orderName, compact && styles.orderNameCompact]}>{request.drink_name}</Text>
+          {spec ? <Text style={styles.orderMeta}>{spec}</Text> : null}
           {service ? <ServiceSpec serve={service} /> : null}
           {pickupPill}
 
-          {canComplete ? <SpringPressable disabled={phase !== 'idle'} onPress={() => void serve()} style={[styles.doneOrder, compact && styles.doneOrderCompact]}>
-            <Text style={[styles.doneOrderText, compact && styles.doneOrderTextCompact]}>{pickup ? 'Mark as ready' : compact ? 'Delivered' : 'Mark as delivered'}</Text><WiggleIcon color={colors.inverse} name="checkmark" size={compact ? 14 : 18} />
+          {canComplete ? <SpringPressable disabled={phase !== 'idle'} accessibilityState={{ busy: phase === 'serving' }} onPress={() => void serve()} style={[styles.doneOrder, compact && styles.doneOrderCompact]}>
+            <Text style={[styles.doneOrderText, compact && styles.doneOrderTextCompact]}>{phase === 'serving' ? 'Confirming' : pickup ? 'Mark as ready' : compact ? 'Delivered' : 'Mark as delivered'}</Text>
+            {phase === 'serving' ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="checkmark" size={compact ? 14 : 18} />}
           </SpringPressable> : null}
 
           <Animated.View pointerEvents="none" style={[styles.orderWash, cel.washStyle]} />
-          <Animated.View pointerEvents={phase === 'held' ? 'auto' : 'none'} style={[styles.orderServed, cel.servedStyle]}>
-            <Animated.View style={[styles.orderServedTick, cel.tickStyle]}><Ionicons color={colors.ink} name="checkmark" size={26} /></Animated.View>
-            <Animated.View style={cel.labelStyle}><Text style={styles.orderServedText}>{pickup ? 'Ready' : 'Delivered'}</Text></Animated.View>
+          <Animated.View pointerEvents={phase === 'held' && !collapsing ? 'auto' : 'none'} accessibilityElementsHidden={phase === 'idle' || phase === 'serving'} importantForAccessibility={phase === 'idle' || phase === 'serving' ? 'no-hide-descendants' : 'auto'} style={[styles.orderServed, cel.servedStyle]}>
+            <View style={styles.orderServedMark}>
+              <Animated.View style={[styles.orderServedTick, cel.tickStyle]}><Ionicons color={colors.ink} name="checkmark" size={23} /></Animated.View>
+            </View>
+            <Animated.View style={cel.labelStyle}><Text accessibilityLiveRegion="polite" style={styles.orderServedText}>{pickup ? 'Ready' : 'Delivered'}</Text></Animated.View>
             <Animated.View style={[styles.undoWrap, cel.labelStyle]}>
-              <Pressable disabled={phase !== 'held'} hitSlop={16} onPress={() => void takeBack()}>
+              <Pressable accessibilityRole="button" disabled={phase !== 'held' || collapsing} hitSlop={10} onPress={() => void takeBack()}>
                 <Text style={styles.undoInline}>{phase === 'undoing' ? 'Undoing' : 'Undo'}</Text>
               </Pressable>
               <View style={styles.undoTrack}><Animated.View style={[styles.undoDrain, cel.holdStyle]} /></View>
@@ -986,33 +1129,39 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
           </Animated.View>
         </View>
       </Animated.View>
-    </Animated.View>
+    </OrderCollapse>
   </Entrance>;
 }
 
 function ServiceSpec({ serve }: { serve: NonNullable<ReturnType<typeof manualServeDetails>> }) {
   const ice = serve.ice === 'none' ? 'No ice' : `${serve.ice} ice`;
-  const glass = serve.glass === 'auto' ? 'House glass' : serve.glass;
+  const glass = serve.glass === 'auto' ? 'House glass' : serve.glass === 'highball' ? 'Tall glass' : serve.glass === 'rocks' ? 'Short glass' : serve.glass;
   return <View style={styles.serveSpec}>
-    <View style={styles.ratioBadge}><Text style={styles.ratioBadgeText}>{serve.ratio}</Text></View>
-    <Text numberOfLines={1} style={styles.serveSpecText}>{ice}  ·  {glass}</Text>
+    {serve.strengthAdjusted && !['1:0', '0:1'].includes(serve.ratio) ? <View style={styles.ratioBadge}><Text style={styles.ratioBadgeText}>{servingStrengthLabel(serve.ratio)}</Text></View> : null}
+    <Text style={styles.serveSpecText}>{ice}  ·  {glass}</Text>
   </View>;
 }
 
 function createCelebration() {
   const wash = new Animated.Value(0);
   const tick = new Animated.Value(.4);
+  const ring = new Animated.Value(0);
   const label = new Animated.Value(0);
-  const fade = new Animated.Value(1);
+  const fade = new Animated.Value(0);
   const collapse = new Animated.Value(0);
   const hold = new Animated.Value(0);
   return {
-    wash, tick, label, fade, collapse, hold,
-    washStyle: { opacity: wash, transform: [{ scaleY: wash }] },
+    wash, tick, ring, label, fade, collapse, hold,
+    // Uniform fade and scale: squashing vertically distorted the card's rounded corners.
+    washStyle: { opacity: wash, transform: [{ scale: wash.interpolate({ inputRange: [0, 1], outputRange: [.97, 1] }) }] },
     servedStyle: { opacity: wash },
-    tickStyle: { transform: [{ scale: tick }] },
+    tickStyle: { opacity: tick.interpolate({ inputRange: [.4, .7, 1], outputRange: [0, 1, 1] }), transform: [{ scale: tick }, { rotate: tick.interpolate({ inputRange: [.4, 1], outputRange: ['-14deg', '0deg'] }) }] },
+    ringStyle: { opacity: ring.interpolate({ inputRange: [0, .25, 1], outputRange: [0, .65, 0] }), transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [.86, 1.48] }) }] },
     labelStyle: { opacity: label, transform: [{ translateY: label.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] },
-    fadeStyle: { opacity: fade },
+    fadeStyle: {
+      opacity: fade.interpolate({ inputRange: ORDER_DETAIL_FADE_STOPS, outputRange: ORDER_DETAIL_FADE_VALUES }),
+      transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [0, -12] }) }],
+    },
     holdStyle: { transform: [{ scaleX: hold.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }] },
   };
 }
@@ -1025,11 +1174,11 @@ function TopTab({ bartenders, canInvite, onInvite, onProfile }: { bartenders: Ba
   const podium = ranked.slice(0, 3);
   const rest = ranked.slice(3);
   const leadServes = ranked[0]?.serves ?? 0;
-  const podiumOrder = [1, 0, 2].flatMap((tier) => podium[tier] ? [{ person: podium[tier], tier }] : []);
+  const podiumOrder = [1, 0, 2].map((tier) => ({ person: podium[tier] ?? null, tier }));
   return <>
     <View style={styles.topHead}><Text style={styles.sectionTitle}>Top bartenders</Text></View>
 
-    {podium.length ? <View style={styles.podium}>{podiumOrder.map((item) => <PodiumColumn key={item.person.id} person={item.person} tier={item.tier} onProfile={onProfile} />)}</View> : null}
+    {podium.length ? <View style={styles.podium}>{podiumOrder.map((item) => item.person ? <PodiumColumn key={item.person.id} person={item.person} tier={item.tier} onProfile={onProfile} /> : <View key={`empty-${item.tier}`} pointerEvents="none" style={styles.podiumColumn} />)}</View> : null}
 
     {rest.length ? <View style={styles.rankTable}>
       <View style={styles.rankHead}><Text style={styles.rankHeadPlace}>#</Text><Text style={styles.rankHeadName}>BARTENDER</Text><Text style={styles.rankHeadServes}>POURED</Text></View>
@@ -1037,7 +1186,7 @@ function TopTab({ bartenders, canInvite, onInvite, onProfile }: { bartenders: Ba
         <Text style={styles.rankPlace}>{person.place}</Text>
         <Avatar name={person.name} size={40} uri={person.avatarUrl} />
         <View style={styles.rankIdentity}>
-          <Text numberOfLines={1} style={styles.rankName}>{person.name}</Text>
+          <Text style={styles.rankName}>{person.name}</Text>
           <View style={styles.rankBarTrack}><View style={[styles.rankBarFill, { width: `${leadServes ? Math.max(4, Math.round((person.serves / leadServes) * 100)) : 4}%` }]} /></View>
         </View>
         <View style={styles.serveCopy}><Text style={styles.serveNumber}>{person.serves}</Text><Text style={styles.serveLabel}>served</Text></View>
@@ -1048,7 +1197,7 @@ function TopTab({ bartenders, canInvite, onInvite, onProfile }: { bartenders: Ba
       <Text style={styles.waitingLabel}>NOT POURING YET</Text>
       {waiting.map((person) => <View key={person.id} style={styles.waitingRow}>
         <Avatar name={person.name} size={38} uri={person.avatarUrl} />
-        <View style={styles.rankIdentity}><Text numberOfLines={1} style={styles.rankName}>{person.name}</Text><Text style={styles.rankPending}>Invite pending</Text></View>
+        <View style={styles.rankIdentity}><Text style={styles.rankName}>{person.name}</Text><Text style={styles.rankPending}>Invite pending</Text></View>
         <View style={styles.pendingDot} />
       </View>)}
     </> : null}
@@ -1079,8 +1228,7 @@ function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings
     .sort((a, b) => {
       const aPriority = TOP_POUR_KEYS.indexOf(a.item_key as typeof TOP_POUR_KEYS[number]);
       const bPriority = TOP_POUR_KEYS.indexOf(b.item_key as typeof TOP_POUR_KEYS[number]);
-      return Number(inStock(b)) - Number(inStock(a))
-        || Number(bPriority >= 0) - Number(aPriority >= 0)
+      return Number(bPriority >= 0) - Number(aPriority >= 0)
         || (aPriority >= 0 && bPriority >= 0 ? aPriority - bPriority : a.name.localeCompare(b.name));
     });
 
@@ -1134,25 +1282,25 @@ function StockRow({ item, onCommit, disabled }: { item: BarItem; disabled: boole
    * when the thumb lifts.
    */
   const [draft, setDraft] = useState<{ base: number; value: number } | null>(null);
-  const stored = item.quantity !== null ? Math.min(PIPS, item.quantity) : PIPS;
+  const stored = item.quantity ?? 1;
   useEffect(() => { setDraft(null); }, [disabled, stored]);
   const value = !disabled && draft?.base === stored ? draft.value : stored;
   const live = value > 0;
 
   return <View style={[styles.stockRow, !live && styles.stockRowOut]}>
     {item.item_key === ICE
-      ? <IceBag level={value / PIPS} />
+      ? <IceBag level={Math.min(1, value / PIPS)} />
       : item.item_key === 'v-energy' || item.item_key === 'v-blue' ? <VEnergyCan blue={item.item_key === 'v-blue'} height={70} />
-      : <Bottle level={value / PIPS} tint={tintFor(item.item_key)} />}
+      : <Bottle level={Math.min(1, value / PIPS)} tint={tintFor(item.item_key)} />}
     <View style={styles.stockCopy}>
       <View style={styles.stockNameRow}>
-        <Text numberOfLines={1} style={styles.stockName}>{item.name}</Text>
+        <Text style={styles.stockName}>{item.name}</Text>
         {!live ? <View style={styles.outPill}><Text style={styles.outPillText}>OUT</Text></View>
           : value <= 2 ? <View style={styles.lowPill}><Text style={styles.pillText}>LOW</Text></View>
           : null}
       </View>
-      <BottleMeter disabled={disabled} onChange={(next) => setDraft({ base: stored, value: next })} onSettle={(next) => onCommit(item, next)} value={value} />
-      <Text style={{ fontFamily: fonts.regular, fontSize: 9, color: colors.muted, marginTop: 4 }}>{Number(value.toFixed(2))} {unitFor(item)}{value === 1 ? '' : 's'}{disabled ? ' · auto' : ''}</Text>
+      <BottleMeter disabled={disabled} onChange={(next) => setDraft({ base: stored, value: next })} onSettle={(next) => onCommit(item, next)} value={Math.min(PIPS, value)} />
+      <Text style={{ fontFamily: fonts.regular, fontSize: 9, color: colors.muted, marginTop: 4 }}>{Number(value.toFixed(4))} {unitFor(item)}{value === 1 ? '' : 's'}{disabled ? ' · auto' : ''}</Text>
     </View>
   </View>;
 }
@@ -1194,7 +1342,7 @@ export function BottleMeter({ onChange, onSettle, value, disabled = false }: { o
 
   return <View accessible accessibilityRole={disabled ? 'progressbar' : 'adjustable'} accessibilityState={{ disabled }} accessibilityLabel={disabled ? 'Automatically tracked stock' : 'Bottles in stock'} accessibilityValue={{ min: 0, max: PIPS, now: value }} accessibilityActions={disabled ? [] : [{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={({ nativeEvent }) => { if (live.current.disabled) return; settle(live.current.value + (nativeEvent.actionName === 'increment' ? 1 : -1)); live.current.onSettle(live.current.value); }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.meter} {...pan.panHandlers}>
     {Array.from({ length: PIPS }, (_, at) => (
-      <View key={at} style={[styles.pip, at < value && styles.pipOn, at === value - 1 && styles.pipEdge]} />
+      <View key={at} style={[styles.pip, at < Math.ceil(value) && styles.pipOn, at === Math.ceil(value) - 1 && styles.pipEdge]} />
     ))}
   </View>;
 }
@@ -1209,18 +1357,31 @@ function BarStat({ label, last = false, value }: { label: string; last?: boolean
 function PodiumColumn({ person, tier, onProfile }: { person: RankedBartender; tier: number; onProfile: (profileId: string) => void }) {
   const top = tier === 0;
   const height = tier === 0 ? 108 : tier === 1 ? 82 : 62;
-  return <Entrance delay={60 + tier * 70} distance={22} duration={520} style={styles.podiumColumn}>
+  const rise = useRef(new Animated.Value(0)).current;
+  const reduced = useReducedMotion();
+  useEffect(() => {
+    if (reduced || getPreferences().quiet_entrances) { rise.setValue(1); return; }
+    rise.setValue(0);
+    const animation = Animated.timing(rise, { toValue: 1, duration: 650, delay: tier * 45, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false });
+    animation.start(); return () => animation.stop();
+  }, [rise, reduced, tier]);
+  return <View style={styles.podiumColumn}>
+    <Animated.View style={{opacity:rise,transform:[{translateY:rise.interpolate({inputRange:[0,1],outputRange:[12,0]})}]}}>
     <Pressable accessibilityRole="button" accessibilityLabel={`View ${person.name}'s profile`} accessibilityState={{ disabled: !person.profileId }} disabled={!person.profileId} onPress={() => { if (person.profileId) onProfile(person.profileId); }} style={styles.podiumTop}>
       {top && person.serves > 0 ? <View style={styles.crown}><Ionicons color={colors.inverse} name="trophy" size={12} /></View> : null}
       <View style={[styles.podiumRing, top && styles.podiumRingFirst]}><Avatar name={person.name} size={top ? 62 : 48} uri={person.avatarUrl} /></View>
-      <Text numberOfLines={1} style={[styles.podiumName, top && styles.podiumNameFirst]}>{person.name}</Text>
+      <Text style={[styles.podiumName, top && styles.podiumNameFirst]}>{person.name}</Text>
       <Text style={[styles.podiumServeNumber, top && styles.podiumServeNumberFirst]}>{person.serves}</Text>
       <Text style={styles.podiumServeLabel}>served</Text>
     </Pressable>
+    </Animated.View>
+    <View style={{height,width:'100%',overflow:'hidden'}}>
+    <Animated.View style={{height,width:'100%',transform:[{translateY:rise.interpolate({inputRange:[0,1],outputRange:[height,0]})}]}}>
     {top
       ? <LinearGradient colors={['#2F2F2A', '#11110F']} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={[styles.pedestal, { height }]}><Text style={styles.pedestalNumberFirst}>{person.place}</Text></LinearGradient>
       : <View style={[styles.pedestal, styles.pedestalRest, { height }]}><Text style={styles.pedestalNumber}>{person.place}</Text></View>}
-  </Entrance>;
+    </Animated.View></View>
+  </View>;
 }
 
 function rankBartenders(list: BartenderStat[]): RankedBartender[] {
@@ -1258,7 +1419,7 @@ function InviteSheet({ canManage, event, invite, onClose, onPoster, onRole, role
     void Haptics.selectionAsync();
     onRole(nextRole);
   };
-  return <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><View style={[styles.inviteSheet, { maxHeight: '94%', minHeight: 0 }]}><ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+  return <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><MotionSurface style={[styles.inviteSheet, { maxHeight: '94%', minHeight: 0 }]}><ScrollView bounces={false} showsVerticalScrollIndicator={false}>
     <View style={styles.sheetHead}><Text style={styles.sheetTitle}>Scan to join.</Text><IconButton accessibilityLabel="Close" color={colors.ink} name="close" onPress={onClose} size={19} style={styles.sheetClose} /></View>
     {/* Only the bar team hands out host and bartender roles; a guest can still bring friends in. */}
     {canManage ? <View style={{ marginTop: 26 }}><LiquidSegmentedControl accessibilityLabel="Invite role" options={ROLES.map((item) => ({ value: item, label: ROLE_LABELS[item].singular }))} value={role} onChange={selectRole} height={44} fontSize={10} /></View> : null}
@@ -1281,7 +1442,7 @@ function InviteSheet({ canManage, event, invite, onClose, onPoster, onRole, role
       <Text style={styles.qrFallbackText}>This event&apos;s scan code is not available to you. Share the event code instead — anyone can join with it.</Text>
       <EventCode code={event.join_code} />
     </View>}
-  </ScrollView></View></View></Modal>;
+  </ScrollView></MotionSurface></View></Modal>;
 }
 
 function EmptyState({ icon, text, title }: { icon: keyof typeof Ionicons.glyphMap; text?: string; title: string }) {
@@ -1312,49 +1473,53 @@ const styles = StyleSheet.create({
   eventTop: { backgroundColor: colors.surface },
   eventBody: { paddingTop: 15, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.canvas, overflow: 'hidden' },
   eventScroll: { flex: 1, backgroundColor: colors.canvas }, eventScrollContent: { paddingBottom: 4 }, overviewContent: { paddingBottom: 0 },
-  orderRow: { flexDirection: 'row', gap: 10, marginHorizontal: 23, marginBottom: 10 }, orderCell: { flex: 1, minWidth: 0 }, orderFooter: { paddingHorizontal: 23, paddingBottom: 16 },
+  orderRow: { flexDirection: 'row', gap: 10, marginHorizontal: 23 }, guestRowGap: { marginBottom: ORDER_TICKET_GAP }, orderCell: { flex: 1, minWidth: 0 }, orderFooter: { paddingHorizontal: 23, paddingBottom: 16 },
+  orderGridWrap: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: 18 },
+  orderGridCell: { width: '50%', paddingHorizontal: 5 },
+  guestGridGap: { paddingBottom: ORDER_TICKET_GAP },
   orderEmpty: { marginHorizontal: 23, marginBottom: 16 },
-  header: { height: 58, paddingHorizontal: 17, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { minHeight: 58, paddingHorizontal: 17, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   headerButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
   // Absolutely centred so the wordmark stays put whether the header carries one action or two.
-  wordmark: { position: 'absolute', left: 0, right: 0, color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.8, textAlign: 'center' },
+  wordmark: { position: 'absolute', left: 0, right: 0, color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 9, letterSpacing: 1.8, textAlign: 'center' },
   eventHead: { paddingHorizontal: 23, paddingTop: 15, paddingBottom: 19 },
   eventMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   eventMetaText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 8, letterSpacing: .5 },
-  title: { color: colors.ink, fontFamily: fonts.medium, fontSize: 28, lineHeight: 34, letterSpacing: -1.2, marginTop: 8 },
+  title: { color: colors.ink, fontFamily: fonts.medium, flexShrink: 1, fontSize: 28, lineHeight: 39, letterSpacing: -1.2, marginTop: 8 },
   content: { paddingHorizontal: 23, paddingTop: 24, paddingBottom: 12 },
   landed: { alignItems: 'center', paddingTop: 18, paddingBottom: 30 },
   landedStage: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center' },
   landedRing: { position: 'absolute', width: 72, height: 72, borderRadius: 36, borderWidth: 1, borderColor: colors.ink },
   landedTick: { width: 72, height: 72, borderRadius: 36, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  landedDrink: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 37, letterSpacing: -1.4, textAlign: 'center', marginTop: 22 },
+  landedDrink: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 42, letterSpacing: -1.4, textAlign: 'center', marginTop: 22 },
   landedWord: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 1.4, marginTop: 10, textTransform: 'uppercase' },
   hero: { paddingTop: 4, paddingBottom: 26 },
-  heroHeadline: { color: colors.ink, fontFamily: fonts.regular, fontSize: 33, lineHeight: 41, letterSpacing: -1.6 },
+  heroHeadline: { color: colors.ink, fontFamily: fonts.regular, fontSize: 33, lineHeight: 46, letterSpacing: -1.6 },
   heroBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, maxWidth: 268, marginTop: 13 },
-  heroAction: { height: 60, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  heroActionText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
+  heroAction: { minHeight: 60, paddingVertical: 12, gap: 12, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  heroActionText: { flex: 1, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
   heroSecondary: { height: 48, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   heroSecondaryText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11 },
-  comingHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
+  comingHero: { paddingTop: 12, paddingBottom: 32 },
+  comingHead: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 22 },
   comingPip: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.ink },
   comingKicker: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.6 },
-  sweepTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 22, overflow: 'hidden' },
+  sweepTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 28, overflow: 'hidden' },
   sweepFill: { height: 2, borderRadius: 1, backgroundColor: colors.ink },
-  comingActions: { flexDirection: 'row', gap: 9 },
+  comingActions: { flexDirection: 'row', gap: 14, marginBottom: 24 },
   comingActionWrap: { flex: 1 },
-  nudge: { height: 58, borderRadius: 19, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  nudge: { minHeight: 58, borderRadius: 19, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   nudgeDone: { opacity: .5 },
-  nudgeText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
-  cancelOrderButton: { height: 58, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  cancelOrderButtonText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 12 },
+  nudgeText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 12 },
+  cancelOrderButton: { minHeight: 58, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  cancelOrderButtonText: { color: colors.muted, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 12 },
   wrappedCard: { borderRadius: 25, backgroundColor: colors.ink, paddingHorizontal: 19, paddingVertical: 17 },
   wrappedKicker: { color: colors.onInk, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.5 },
-  wrappedTitle: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 25, lineHeight: 30, letterSpacing: -1.1, marginTop: 7 },
+  wrappedTitle: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 25, lineHeight: 35, letterSpacing: -1.1, marginTop: 7 },
   wrappedBody: { color: colors.onInk, fontFamily: fonts.regular, fontSize: 10, lineHeight: 15, marginTop: 5, maxWidth: 290 },
-  wrappedAction: { height: 46, borderRadius: 15, backgroundColor: colors.inverse, paddingHorizontal: 15, marginTop: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  wrappedActionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
+  wrappedAction: { minHeight: 46, borderRadius: 15, backgroundColor: colors.inverse, paddingHorizontal: 15, marginTop: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  wrappedActionText: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 13 },
   blockHead: { marginTop: 34, marginBottom: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6 },
   linkText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: .6 },
@@ -1383,8 +1548,8 @@ const styles = StyleSheet.create({
   stockCopy: { flex: 1, marginLeft: 18 },
   stockNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stockName: { flexShrink: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 17, letterSpacing: -.6 },
-  lowPill: { height: 20, paddingHorizontal: 8, borderRadius: 7, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  outPill: { height: 20, paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  lowPill: { minHeight: 20, paddingHorizontal: 8, borderRadius: 7, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  outPill: { minHeight: 20, paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   pillText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: .9 },
   outPillText: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: .9 },
   meter: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 44, marginTop: 10 },
@@ -1394,8 +1559,8 @@ const styles = StyleSheet.create({
   pipEdge: { height: 32, borderRadius: 7 },
   barEmpty: { borderRadius: 26, backgroundColor: colors.surface, paddingHorizontal: 28, paddingVertical: 34, alignItems: 'center', marginTop: 14 },
   barEmptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, marginTop: 14 },
-  barEdit: { height: 60, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, marginTop: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  barEditText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
+  barEdit: { minHeight: 60, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, marginTop: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  barEditText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 13 },
   barSummary: { flexDirection: 'row', marginTop: 26, paddingVertical: 4 },
   barStat: { flex: 1, alignItems: 'center' },
   barStatDivided: { borderRightWidth: 1, borderRightColor: colors.line },
@@ -1403,10 +1568,7 @@ const styles = StyleSheet.create({
   barStatLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.1, marginTop: 5 },
   barWrap: { marginTop: 26 },
   barCard: { minHeight: 72, borderRadius: 22, backgroundColor: colors.surface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
-  barCardEmpty: { backgroundColor: colors.ink },
   barIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  barIconEmpty: { backgroundColor: colors.inverse },
-  onInkTitle: { color: colors.inverse },
   leaderPeek: { minHeight: 72, borderRadius: 22, backgroundColor: colors.surface, paddingHorizontal: 14, marginTop: 12, flexDirection: 'row', alignItems: 'center' },
   leaderBadge: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   avatar: { width: 45, height: 45, borderRadius: 17, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
@@ -1414,32 +1576,33 @@ const styles = StyleSheet.create({
   avatarInitial: { color: colors.ink, fontFamily: fonts.bold, fontSize: 12 },
   exits: { flexDirection: 'row', marginTop: 10, paddingTop: 2, borderTopWidth: 1, borderTopColor: colors.line },
   exitWrap: { flex: 1 },
-  exit: { height: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  exit: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   exitBusy: { opacity: .5 },
-  exitText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10.5 },
+  exitText: { color: colors.muted, fontFamily: fonts.medium, flexShrink: 1, fontSize: 10.5 },
   ordersIntro: { marginBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   ordersIntroCopy: { flex: 1, marginRight: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  queueCount: { minWidth: 30, height: 30, borderRadius: 11, paddingHorizontal: 8, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  queueCount: { minWidth: 30, minHeight: 30, borderRadius: 11, paddingHorizontal: 8, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  queueCountHidden: { opacity: 0 },
   queueCountText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13, letterSpacing: -.2 },
   addOrderWrap: { alignSelf: 'auto' },
   addOrder: { width: 48, height: 48, borderRadius: 17, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   ordersActions: { flexDirection: 'row', alignItems: 'center', gap: 10, marginLeft: 10 },
   editBar: { width: 48, height: 48, borderRadius: 17, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   orderViewRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
-  orderViewRowGuest: { justifyContent: 'flex-end' },
+  orderViewRowGuest: { justifyContent: 'flex-end', marginBottom: 4 },
   orderViewToggle: { flexDirection: 'row', padding: 3, gap: 2, borderRadius: 12, backgroundColor: colors.surface },
   orderViewOption: { width: 32, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   orderViewSelected: { backgroundColor: colors.ink },
   sectionHead: { minHeight: 55, marginBottom: 16, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
-  sectionTitle: { color: colors.ink, fontFamily: fonts.medium, fontSize: 20, letterSpacing: -.7 },
+  sectionTitle: { color: colors.ink, fontFamily: fonts.medium, flexShrink: 1, fontSize: 20, letterSpacing: -.7 },
   sectionSubtitle: { color: colors.muted, fontFamily: fonts.regular, fontSize: 8, marginTop: 5 },
-  sectionCount: { minWidth: 28, height: 28, borderRadius: 10, backgroundColor: colors.surface, color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, textAlign: 'center', textAlignVertical: 'center', paddingTop: 8 },
+  sectionCount: { minWidth: 28, minHeight: 28, flexShrink: 0, borderRadius: 10, backgroundColor: colors.surface, color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, textAlign: 'center', textAlignVertical: 'center', paddingTop: 8 },
   orderList: { gap: 12 },
   orderGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
   moreOrders: { minHeight: 48, marginTop: 14, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   moreOrdersText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
-  orderCard: { borderRadius: 28, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 18, overflow: 'hidden' },
-  orderCardCompact: { borderRadius: 19, paddingHorizontal: 12, paddingTop: 13, paddingBottom: 12, minHeight: 173 },
+  orderCard: { borderRadius: 28, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 15, paddingTop: 13, paddingBottom: 13, overflow: 'hidden' },
+  orderCardCompact: { borderRadius: 19, paddingHorizontal: 10, paddingTop: 10, paddingBottom: 10, minHeight: 146 },
   orderHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   orderWho: { flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 12 },
   orderWhoCopy: { flex: 1, marginLeft: 11 },
@@ -1448,46 +1611,48 @@ const styles = StyleSheet.create({
   orderForName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 17, letterSpacing: -.5, marginTop: 3 },
   orderForNameCompact: { fontSize: 11, marginTop: 0 },
   orderLogged: { color: colors.faint, fontFamily: fonts.regular, fontSize: 9, marginTop: 4 },
-  undoWrap: { alignItems: 'center', marginTop: 16 },
+  undoWrap: { alignItems: 'center', marginTop: 3 },
   undoInline: { color: colors.onInk, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: .4, textDecorationLine: 'underline' },
   undoTrack: { width: 74, height: 2, borderRadius: 1, backgroundColor: colors.onInkLine, marginTop: 10, overflow: 'hidden' },
   undoDrain: { width: '100%', height: 2, borderRadius: 1, backgroundColor: colors.inverse, transformOrigin: 'left' },
-  orderTiming: { alignItems: 'flex-end', gap: 4 },
+  orderTiming: { flexShrink: 1, alignItems: 'flex-end', gap: 4 },
   orderSequence: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 11, letterSpacing: -.2 },
   orderWait: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: .8, textTransform: 'uppercase' },
-  orderName: { color: colors.ink, fontFamily: fonts.regular, fontSize: 26, lineHeight: 31, letterSpacing: -1.15, marginTop: 20 },
-  orderNameCompact: { fontSize: 17, lineHeight: 21, letterSpacing: -.6, marginTop: 13, minHeight: 42 },
+  orderName: { color: colors.ink, fontFamily: fonts.regular, fontSize: 26, lineHeight: 36, letterSpacing: -1.15, marginTop: 13 },
+  orderNameCompact: { fontSize: 17, lineHeight: 24, letterSpacing: -.6, marginTop: 9, minHeight: 34 },
   orderMeta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 16, textTransform: 'capitalize', marginTop: 7 },
   serveSpec: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 11 },
-  ratioBadge: { minWidth: 43, height: 28, borderRadius: 10, backgroundColor: colors.ink, paddingHorizontal: 9, alignItems: 'center', justifyContent: 'center' },
+  ratioBadge: { minWidth: 43, minHeight: 28, borderRadius: 10, backgroundColor: colors.ink, paddingHorizontal: 9, alignItems: 'center', justifyContent: 'center' },
   ratioBadgeText: { color: colors.inverse, fontFamily: fonts.extraBold, fontSize: 11, letterSpacing: -.2 },
   serveSpecText: { flex: 1, color: colors.muted, fontFamily: fonts.semibold, fontSize: 8.5, textTransform: 'capitalize' },
   orderNote: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 10 },
   orderNoteText: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 9 },
-  guestCard: { borderRadius: 26, backgroundColor: colors.surface, paddingHorizontal: 22, paddingTop: 20, paddingBottom: 8 },
-  guestCardCompact: { borderRadius: 19, paddingHorizontal: 12, paddingTop: 13 },
+  guestCard: { borderRadius: 26, backgroundColor: colors.surface, paddingHorizontal: 17, paddingTop: 15, paddingBottom: 8 },
+  guestCardCompact: { borderRadius: 19, paddingHorizontal: 10, paddingTop: 10 },
   guestStatus: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  guestStatusLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  guestStatusText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.5 },
+  guestStatusLeft: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  guestStatusText: { flexShrink: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.5 },
   guestWait: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 9 },
-  guestDrink: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 33, letterSpacing: -1.2, marginTop: 22 },
-  guestDrinkCompact: { fontSize: 17, lineHeight: 21, letterSpacing: -.6, marginTop: 13 },
+  guestDrink: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 38, letterSpacing: -1.2, marginTop: 15 },
+  guestDrinkCompact: { fontSize: 17, lineHeight: 24, letterSpacing: -.6, marginTop: 9 },
   guestSpec: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 17, textTransform: 'capitalize', marginTop: 7 },
   guestFoot: { minHeight: 62, marginTop: 18, borderTopWidth: 1, borderTopColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 11 },
   guestBartender: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 11 },
-  cancelOrder: { height: 48, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  cancelOrder: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   cancelOrderText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10 },
   orderAgainWrap: { marginTop: 20 },
-  orderAgain: { height: 58, borderRadius: 19, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  orderAgainText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
-  doneOrder: { height: 54, borderRadius: 18, backgroundColor: colors.ink, paddingHorizontal: 18, marginTop: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  doneOrderCompact: { height: 40, borderRadius: 12, paddingHorizontal: 11, marginTop: 12 },
-  doneOrderText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
+  orderAgain: { minHeight: 58, borderRadius: 19, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  orderAgainText: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 13 },
+  doneOrder: { minHeight: 54, paddingVertical: 8, gap: 6, borderRadius: 18, backgroundColor: colors.ink, paddingHorizontal: 14, marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  doneOrderCompact: { minHeight: 44, borderRadius: 12, paddingHorizontal: 10, marginTop: 9 },
+  doneOrderText: { flexShrink: 1, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
   doneOrderTextCompact: { fontSize: 10 },
-  orderWash: { ...StyleSheet.absoluteFill, borderRadius: 26, backgroundColor: colors.ink, transformOrigin: 'bottom' },
-  orderServed: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 14 },
-  orderServedTick: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' },
-  orderServedText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12, letterSpacing: 1.4 },
+  orderWash: { ...StyleSheet.absoluteFill, borderRadius: 26, backgroundColor: colors.ink },
+  orderServed: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 8 },
+  orderServedMark: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  orderServedRing: { ...StyleSheet.absoluteFill, borderWidth: 1, borderColor: colors.inverse, borderRadius: 24 },
+  orderServedTick: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' },
+  orderServedText: { textAlign: 'center', color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12, letterSpacing: 1.4 },
   recentLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.3, marginTop: 36, marginBottom: 6 },
   recentRow: { minHeight: 66, borderBottomWidth: 1, borderBottomColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   recentCopy: { flex: 1, marginRight: 14 },
@@ -1505,7 +1670,7 @@ const styles = StyleSheet.create({
   photoWrap: { width: '49.2%', aspectRatio: .88 },
   photo: { width: '100%', height: '100%', borderRadius: 16, backgroundColor: colors.surface },
   topHead: { marginBottom: 18, paddingBottom: 18, borderBottomWidth: 1, borderBottomColor: colors.line },
-  podium: { marginTop: 16, flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  podium: { justifyContent: 'center', marginTop: 16, flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   podiumColumn: { flex: 1, alignItems: 'center' },
   podiumTop: { alignItems: 'center', paddingBottom: 13 },
   crown: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginBottom: 9 },
@@ -1518,8 +1683,8 @@ const styles = StyleSheet.create({
   podiumServeLabel: { color: colors.muted, fontFamily: fonts.regular, fontSize: 7, marginTop: 1 },
   pedestal: { width: '100%', borderTopLeftRadius: 18, borderTopRightRadius: 18, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, alignItems: 'center', paddingTop: 13, overflow: 'hidden' },
   pedestalRest: { backgroundColor: colors.surface },
-  pedestalNumber: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 27, lineHeight: 33, letterSpacing: -1.1 },
-  pedestalNumberFirst: { color: colors.inverse, fontFamily: fonts.extraBold, fontSize: 35, lineHeight: 43, letterSpacing: -1.5 },
+  pedestalNumber: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 27, lineHeight: 38, letterSpacing: -1.1 },
+  pedestalNumberFirst: { color: colors.inverse, fontFamily: fonts.extraBold, fontSize: 35, lineHeight: 49, letterSpacing: -1.5 },
   rankTable: { marginTop: 30 },
   rankHead: { paddingBottom: 9, borderBottomWidth: 1, borderBottomColor: colors.line, flexDirection: 'row', alignItems: 'center' },
   rankHeadPlace: { width: 30, color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.2 },
@@ -1546,7 +1711,7 @@ const styles = StyleSheet.create({
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'transparent' },
   inviteSheet: { minHeight: 550, borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, padding: 22 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 35, letterSpacing: -1.2 },
+  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 41, letterSpacing: -1.2 },
   sheetClose: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   roleSwitch: { height: 46, borderRadius: 16, padding: 4, backgroundColor: colors.surface, flexDirection: 'row', marginTop: 21 },
   roleSwitchThumb: { position: 'absolute', left: 4, top: 4, bottom: 4, borderRadius: 12, backgroundColor: colors.ink },
@@ -1558,13 +1723,13 @@ const styles = StyleSheet.create({
   qrFallback: { alignItems: 'center', paddingTop: 46, paddingHorizontal: 6 },
   qrFallbackTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, marginTop: 14 },
   qrFallbackText: { display: 'none' },
-  qrFallbackCode: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 30, lineHeight: 37, letterSpacing: 7, marginTop: 26, marginBottom: 26 },
+  qrFallbackCode: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 30, lineHeight: 42, letterSpacing: 7, marginTop: 26, marginBottom: 26 },
   inviteActions: { flexDirection: 'row', gap: 9, marginTop: 22 },
   inviteActionWrap: { flex: 1 },
-  copyLink: { height: 54, borderRadius: 18, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  copyLinkText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
+  copyLink: { minHeight: 54, borderRadius: 18, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  copyLinkText: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 11 },
   posterAction: { minHeight: 66, borderRadius: 18, backgroundColor: colors.surface, paddingHorizontal: 17, marginTop: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   posterTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  share: { height: 54, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  shareText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },
+  share: { minHeight: 54, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  shareText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 11 },
 });

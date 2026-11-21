@@ -14,8 +14,7 @@ function sourceModule(path, dependencies = {}, globals = {}) {
   vm.runInNewContext(output + expose, {
     exports, require: (id) => {
       // Native surfaces are tested separately; utility-only screen imports do not load SDKs.
-      if (!(id in dependencies) && id.endsWith('/outingLocation')) return { stopOutingSharing: async () => {} };
-      if (!(id in dependencies) && id.endsWith('/EventDivisionGate')) return { EventDivisionGate: ({ drinks }) => drinks };
+      if (!(id in dependencies) && id.endsWith('/motionActivity')) return { useAmbientMotion: () => true, setMotionModalPresented() {} };
       if (!(id in dependencies) && id.endsWith('/OutingScreen')) return { OutingScreen: 'OutingScreen' };
       if (!(id in dependencies) && id.endsWith('/OutingRecapScreen')) return { OutingRecapScreen: 'OutingRecapScreen' };
       if (!(id in dependencies) && id.endsWith('/AutoStockControl')) return { AutoStockControl: 'AutoStockControl' };
@@ -37,6 +36,9 @@ function sourceModule(path, dependencies = {}, globals = {}) {
   return exports;
 }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const settleManualSheet = async (tree) => act(async () => {
+  tree.root.findAll((node) => node.type?.name === 'SmoothModal')[0].props.onEntered();
+});
 let passed = 0;
 async function test(name, run) { await run(); passed++; console.log(`PASS ${name}`); }
 
@@ -100,6 +102,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       'react-native': { AppState: { currentState: 'active' }, Platform: { OS: 'android' } },
       '@react-native-async-storage/async-storage': { setItem: async () => {} },
       'expo-constants': { appOwnership: 'standalone', expoConfig: { extra: { firebaseConfigured: false, eas: { projectId: 'test-project' } } } },
+      'expo': { isRunningInExpoGo: () => false },
       'expo-device': { isDevice: true },
       'expo-notifications': {
         AndroidImportance: { HIGH: 4 }, setNotificationChannelAsync: async () => {},
@@ -119,14 +122,15 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.equal(registered, 1);
   });
   await test('Expo Go never imports the native notification SDK, while installed builds retain push', async () => {
-    for (const [constants, expected] of [
-      [{ appOwnership: 'expo' }, 0], [{ appOwnership: null, executionEnvironment: 'storeClient' }, 0],
-      [{ appOwnership: 'standalone' }, 1], [{ appOwnership: null, executionEnvironment: 'bare' }, 1],
+    for (const [constants, expected, expoGo] of [
+      [{ appOwnership: 'expo' }, 0, true], [{ appOwnership: null }, 0, true],
+      [{ appOwnership: 'standalone' }, 1, false], [{ appOwnership: null, executionEnvironment: 'bare' }, 1, false],
+      [{ appOwnership: null, executionEnvironment: 'storeClient' }, 1, false],
     ]) {
       let subscriptions = 0; let removals = 0; let sdkImports = 0; let sounds = 0;
       const notifications = sourceModule('src/lib/notifications.ts', {
         'react-native': { Platform: { OS: 'android' }, AppState: { currentState: 'active' } },
-        '@react-native-async-storage/async-storage': {}, 'expo-device': {}, 'expo-constants': constants,
+        '@react-native-async-storage/async-storage': {}, 'expo-device': {}, 'expo-constants': constants, 'expo': { isRunningInExpoGo: () => expoGo },
         get 'expo-notifications'() { sdkImports++; assert.equal(expected, 1, 'The SDK import itself must never execute in Expo Go'); return { addPushTokenListener: () => { subscriptions++; return { remove: () => removals++ }; } }; },
         './supabase': {}, './preferences': { notificationEnabled: () => true, getPreferences: () => ({ notification_sound: true }) }, './network': {}, './sounds': { playSound: () => sounds++ },
       });
@@ -151,9 +155,11 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       const module = { exports: {} };
       const mockedFs = { existsSync: () => exists, readFileSync: () => JSON.stringify(firebase) };
       vm.runInNewContext(source, { module, process: { env }, require: (id) => id === 'node:fs' ? mockedFs : id === './app.json' ? require('../app.json') : require(id) });
-      return module.exports();
+      return module.exports({ config: require('../app.json').expo });
     };
     assert.equal(configure(false, {}).extra.firebaseConfigured, false);
+    assert.equal(configure(false, {}).runtimeVersion.policy, 'fingerprint', 'release runtime matching remains native-specific');
+    assert.equal(configure(false, {}, { NODE_ENV: 'development' }).runtimeVersion, 'sdk58-development', 'Metro does not fingerprint changing native build outputs');
     assert.throws(() => configure(false, {}, { GOOGLE_SERVICES_JSON: 'missing.json' }), /existing/);
     assert.throws(() => configure(true, { client: [{ client_info: { android_client_info: { package_name: 'another.app' } } }] }), /com.drink2.mobile/);
     const valid = configure(true, { client: [{ client_info: { android_client_info: { package_name: 'com.drink2.mobile' } } }] });
@@ -270,7 +276,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const statuses = [];
     const events = sourceModule('src/lib/events.ts', { './supabase': { supabase: { from: () => ({
       select: () => {
-        const query = { eq: (_column, status) => { statuses.push(status); return query; }, gte: () => query, lt: () => query, order: () => query,
+        const query = { neq: () => query, eq: (_column, status) => { statuses.push(status); return query; }, gte: () => query, lt: () => query, order: () => query,
           limit: async () => ({ data: statuses.at(-1) === 'live' ? [{ id: 'live' }] : [{ id: 'soon' }], error: null }) };
         return query;
       },
@@ -295,7 +301,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const events = sourceModule('src/lib/events.ts', { './supabase': {
       getSessionUser: async () => ({ data: { user: { id: 'viewer' } } }),
       supabase: { from: (table) => ({ select: () => table === 'events'
-        ? { eq: () => ({ single: async () => ({ data: { id: 'event' }, error: null }) }) }
+        ? { neq: () => ({ eq: () => ({ single: async () => ({ data: { id: 'event' }, error: null }) }) }) }
         : rosterQuery }) },
     } });
     assert.equal((await events.getEvent('event')).people.length, 805);
@@ -407,6 +413,27 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   await test('an empty stocked menu does not invent available alcohol', async () => {
     assert.equal(bar.buildBarMenu([], false).pours.length, 0);
   });
+  await test('depleted ingredients and recipes stay listed for guests and return to orderable after restock', () => {
+    const recipe = bar.COCKTAIL_CATALOG.find((item) => item.key === 'gin-tonic');
+    const bottles = recipe.needs.map((key) => {
+      for (const kind of ['alcohol', 'mixer', 'water']) {
+        const entry = bar.CATALOGS[kind].find((item) => item.key === key);
+        if (entry) return { kind, item_key: key, name: entry.name, available: true, quantity: key === 'gin' ? 0 : 1 };
+      }
+      throw new Error(`Missing ingredient ${key}`);
+    });
+    const order = { drink_name: recipe.name, alcohol: recipe.spirit, mixer: recipe.mix };
+    for (const fullMenu of [false, true]) {
+      const empty = bar.buildBarMenu(bottles, fullMenu, true);
+      assert.equal(empty.pours.find((item) => item.item_key === 'gin').quantity, 0);
+      assert.equal(empty.stocked.has('gin'), false);
+      assert.equal(empty.cocktails.find((item) => item.key === recipe.key).outOfStock, true);
+      assert.equal(bar.isReorderable(order, empty), false);
+      assert.equal(bar.buildBarMenu(bottles, fullMenu).pours.some((item) => item.item_key === 'gin'), false);
+      const restocked = bar.buildBarMenu(bottles.map((item) => ({ ...item, quantity: 1 })), fullMenu, true);
+      assert.equal(bar.isReorderable(order, restocked), true);
+    }
+  });
   await test('rank fallback handles every boundary and assigned Elite status', async () => {
     const { divisionFromServes } = sourceModule('src/lib/rank.ts');
     for (const [pours, rank] of [[0, 'Rookie'], [9, 'Rookie'], [10, 'Shaker'], [24, 'Shaker'], [25, 'Mixer'], [49, 'Mixer'], [50, 'Pour Pro'], [99, 'Pour Pro'], [100, 'Headliner'], [249, 'Headliner'], [250, 'Elite']]) {
@@ -427,7 +454,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const guest = fs.readFileSync('src/screens/DrinkRequestScreen.tsx', 'utf8');
     assert.ok(event.includes('onManual={() => setManualOpen(true)}'));
     assert.equal(event.includes("runnerMode ? navigation.navigate('DrinkRequest'"), false);
-    assert.ok(manual.includes('runnerMode ? readyForNext : onClose'));
+    assert.ok(manual.includes('runnerMode ? readyForNext : dismissSheet'));
     assert.ok(guest.includes('getCachedEventBar(eventId)'));
     assert.ok(guest.includes("getGuestFullMenu(eventId)"));
   });
@@ -488,11 +515,11 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
 
   const native = {
     AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) }, BackHandler: { addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() {}, addListener: () => ({ remove() {} }) },
-    StyleSheet: { create: (value) => value, absoluteFill: {} }, Platform: { OS: 'android' },
+    StyleSheet: { create: (value) => value, flatten: (style) => Array.isArray(style) ? Object.assign({}, ...style) : style, absoluteFill: {} }, Platform: { OS: 'android' },
     ActivityIndicator: 'ActivityIndicator', View: 'View', Text: 'Text', ScrollView: 'ScrollView', FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent, ListEmptyComponent, ...props }) => React.createElement('FlatList', { ...props, data }, typeof ListHeaderComponent === 'function' ? React.createElement(ListHeaderComponent) : ListHeaderComponent, data.length ? data.map((item, index) => React.createElement(React.Fragment, { key: props.keyExtractor?.(item, index) ?? index }, renderItem({ item, index }))) : (typeof ListEmptyComponent === 'function' ? React.createElement(ListEmptyComponent) : ListEmptyComponent), typeof ListFooterComponent === 'function' ? React.createElement(ListFooterComponent) : ListFooterComponent), Image: 'Image', Pressable: 'Pressable', RefreshControl: 'RefreshControl', KeyboardAvoidingView: 'KeyboardAvoidingView', TextInput: 'TextInput', Modal: ({ visible, children, ...props }) => React.createElement('Modal', { visible, ...props }, visible ? children : null), Alert: { alert() {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
-    Animated: { Value: class { interpolate() { return this; } setValue() {} stopAnimation() {} }, View: 'AnimatedView', Text: 'AnimatedText', timing: () => ({ start() {}, stop() {} }), spring: () => ({ start() {}, stop() {} }), sequence: () => ({ start() {}, stop() {} }), parallel: () => ({ start() {}, stop() {} }), loop: () => ({ start() {}, stop() {} }), delay: () => ({ start() {}, stop() {} }) },
-    Easing: { out: (v) => v, in: (v) => v, inOut: (v) => v, cubic: 0, quad: 0, linear: 0 }, PanResponder: { create: () => ({ panHandlers: {} }) },
+    Animated: { createAnimatedComponent: (component) => component, Value: class { interpolate() { return this; } setValue() {} stopAnimation() {} }, View: 'AnimatedView', Text: 'AnimatedText', timing: () => ({ start() {}, stop() {} }), spring: () => ({ start() {}, stop() {} }), sequence: () => ({ start() {}, stop() {} }), parallel: () => ({ start() {}, stop() {} }), loop: () => ({ start() {}, stop() {} }), delay: () => ({ start() {}, stop() {} }) },
+    Easing: { bezier: () => 0, out: (v) => v, in: (v) => v, inOut: (v) => v, cubic: 0, quad: 0, linear: 0 }, PanResponder: { create: () => ({ panHandlers: {} }) },
     AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
   };
   const theme = { colors: new Proxy({}, { get: () => '#000000' }), fonts: new Proxy({}, { get: () => 'sans' }) };
@@ -522,6 +549,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     '../lib/orderMemory': { ...sourceModule('src/lib/orderMemory.ts', { '@react-native-async-storage/async-storage': {}, './supabase': {} }), useOrderMemory: () => ({ view: 'grid', pins: [], ready: true, setView: async () => {}, togglePin: async () => {} }) },
     '../components/OrdersViewSlider': { OrdersViewSlider: 'OrdersViewSlider' },
     '../components/RecentOrders': { RecentOrders: () => null },
+    '../components/EventPosts': { EventPosts: () => null },
     './RecentOrders': { RecentOrders: () => null, recentOrderKey: (order) => JSON.stringify(order) },
   };
   const profile = { id: 'profile1', display_name: 'Drew', handle: 'drew', is_elite: true };
@@ -530,7 +558,12 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const person=(name)=>({profile_id:name.toLowerCase(),display_name:name,handle:name.toLowerCase(),avatar_url:null,friendship_id:null,friendship_status:null,requested_by:null});
     const { FriendsScreen }=sourceModule('src/screens/FriendsScreen.tsx',{...common,
       '../lib/supabase':{supabase:null,getSessionUser:async()=>({data:{user:{id:'viewer'}}})},
-      '../lib/profile':{},'../lib/friends':{getFriends:async()=>[],getPendingFriendRequests:async()=>[],searchPotentialFriends:(term)=>{
+      '../components/VerifiedBadge': { VerifiedBadge: 'VerifiedBadge' },
+      '../lib/profile':{},'../lib/friends':{
+        getFriends:async()=>[person('James'),person('Alex')],
+        getPendingFriendRequests:async()=>[],
+        getVerifiedProfileIds:async(people)=>new Set(people.map(p=>p.profile_id).filter(id=>['james','olivia'].includes(id))),
+        searchPotentialFriends:(term)=>{
         searchCalls.push(term);
         if(!term)return Promise.resolve([person('Sam'),person('Olivia')]);
         if(term==='retry')return fail?Promise.reject(new Error('offline')):Promise.resolve([]);
@@ -539,6 +572,8 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     },fastClock);
     let tree;
     await act(async()=>{tree=create(React.createElement(FriendsScreen,{navigation:{},route:{params:{}}}));});
+    assert.ok(tree.root.findAllByProps({ accessibilityLabel: 'James, verified' }).length);
+    assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Alex, verified' }).length,0);
     await act(async()=>tree.root.findByProps({accessibilityLabel:'Add friends'}).props.onPress());
     await act(async()=>pause(8));
     assert.equal(searchCalls.length,0);
@@ -549,6 +584,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     await act(async()=>pending.sam([person('Sam')]));
     const text=()=>tree.root.findAllByType('Text').flatMap((node)=>node.children).filter((value)=>typeof value==='string');
     assert.ok(text().includes('Olivia'));assert.equal(text().includes('Sam'),false);
+    assert.ok(tree.root.findAllByProps({ accessibilityLabel: 'Olivia, verified' }).length);
     assert.equal(tree.root.findByType('TextInput'),input);
     const beforeClear=searchCalls.length;
     await act(async()=>input.props.onChangeText('  '));await act(async()=>pause(8));
@@ -673,14 +709,23 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     let tree;
     await act(async()=>{tree=create(React.createElement(OrdersTab,props));});
     const list=()=>tree.root.findByType('FlatList');
-    assert.equal(list().props.data.length,2); assert.equal(list().props.data[1].length,1);
+    assert.equal(list().props.data.length,1); assert.equal(list().props.data[0].length,3);
     await act(async()=>tree.root.findByType('Slider').props.onChange('list'));
     assert.equal(list().props.data.length,3); assert.equal(mounts,1); assert.equal(unmounts,0);
     await act(async()=>tree.root.findByType('Slider').props.onChange('grid'));
     assert.equal(list().props.data.flat().map((request)=>request.request_id).join(','),'0,1,2');
     assert.equal(mounts,1); assert.equal(list().props.windowSize,5); assert.equal(list().props.maxToRenderPerBatch,8);
     assert.ok(entrances.some((config)=>config.toValue===1&&config.duration===380&&config.useNativeDriver));
+    const busyQueue = Array.from({ length: 43 }, (_, index) => ({ ...requests[0], request_id: String(index) }));
+    await act(async () => tree.update(React.createElement(OrdersTab, { ...props, requests: busyQueue })));
+    assert.equal(list().props.data[0].length, 20);
+    const clearState = () => tree.root.findAll(node => node.type?.name === 'AnimatedDisclosure')[0].props.open;
+    assert.equal(clearState(), false);
+    await act(async () => list().props.onEndReached());
+    await act(async () => list().props.onEndReached());
+    assert.equal(list().props.data[0].at(-1).request_id, '42');
     await act(async()=>tree.update(React.createElement(OrdersTab,{...props,requests:[]})));
+    assert.equal(clearState(), true);
     const empty=tree.root.findAllByType('AnimatedView').find((node)=>[].concat(node.props.style).some((style)=>style?.marginHorizontal===23)&&node.findAllByType('Text').some((text)=>text.children.includes('All clear')));
     assert.ok(empty);assert.equal(mounts,1);
     await act(async()=>tree.unmount()); assert.equal(unmounts,1);
@@ -772,6 +817,33 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     error = new Error('offline');
     await assert.rejects(stats.getEventFunStats('event'), /offline/);
   });
+  await test('stock rows keep their order and show zero lit bars when a bottle runs out', async () => {
+    const barRows = [
+      { id: 'bourbon', kind: 'alcohol', item_key: 'bourbon', name: 'Bourbon', available: true, quantity: 1 },
+      { id: 'vodka', kind: 'alcohol', item_key: 'vodka', name: 'Vodka', available: true, quantity: 1 },
+    ];
+    const { StockTab } = sourceModule('src/screens/EventDetailsScreen.tsx', {
+      ...common,
+      'react-native-qrcode-svg': 'QRCode',
+      '../lib/bar': bar, '../lib/supabase': { supabase: null }, '../lib/gallery': {}, '../lib/drinks': {}, '../lib/events': {}, '../lib/invites': {},
+      '../components/Bottle': { Bottle: 'Bottle' }, '../components/IceBag': {}, '../components/InvitePoster': {}, '../components/ManualOrderSheet': {},
+    }, { __testExports: ['StockTab'] });
+    const props = { eventId: 'e', menu: { mixers: [], waters: [], cocktails: [] }, settings: { auto_quantity: false }, onCommit() {} };
+    let tree;
+    await act(async () => { tree = create(React.createElement(StockTab, { ...props, bar: barRows })); });
+    const meters = () => tree.root.findAllByType('View').filter(node => node.props.accessibilityLabel === 'Bottles in stock');
+    const order = () => tree.root.findAllByType('Text').flatMap(node => node.children).filter(text => text === 'Bourbon' || text === 'Vodka').join(',');
+    const initialOrder = order();
+    const depleted = initialOrder.split(',')[0];
+    await act(async () => tree.update(React.createElement(StockTab, {
+      ...props, bar: barRows.map(row => row.name === depleted ? { ...row, quantity: 0 } : row),
+    })));
+    assert.equal(order(), initialOrder);
+    assert.equal(meters().length, 2);
+    assert.equal(meters()[0].props.accessibilityValue.now, 0);
+    assert.equal(meters()[0].findAllByType('View').filter(node => Array.isArray(node.props.style) && node.props.style[1] === false).length, 10);
+    await act(async () => tree.unmount());
+  });
   await test('New Year opens at server midnight, closes, and stays dismissed across remounts', async () => {
     const storage = new Map(); const visibility = []; const midnight = Date.parse('2027-01-01T05:00:00Z');
     const clockLib = sourceModule('src/lib/eventClock.ts', { './supabase': {} });
@@ -788,7 +860,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.ok(visibility.includes(true));
     const close = tree.root.findByProps({ accessibilityLabel: 'Close New Year celebration' });
     await act(async () => { close.props.onPress(); });
-    assert.equal(tree.root.findAllByType('Pressable').length, 0);
+    assert.equal(tree.root.findAll(node => node.type?.name === 'SmoothModal')[0].props.visible, false);
     assert.equal(storage.size, 1);
     await act(async () => { tree.unmount(); tree = create(React.createElement(NewYearCelebration, props)); });
     await act(async () => { await pause(45); });
@@ -852,6 +924,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     });
     let tree;
     await act(async () => { tree = create(React.createElement(ManualOrderSheet, { eventId: 'event', initialStock: stock, requests: [], unrestricted: false, visible: true, onClose() {}, onCreated() {} })); });
+    await settleManualSheet(tree);
     await act(async () => tree.root.findAll((node) => node.props.label === 'Beer' && typeof node.props.onPress === 'function')[0].props.onPress());
     await act(async () => tree.root.findAllByType('TextInput').find((node) => node.props.placeholder === 'Name or @handle').props.onChangeText('Guest'));
     const queue = tree.root.findAllByType('SpringPressable').find((node) => node.findAllByType('Text').some((text) => text.children.join('') === 'Add order for Guest'));
@@ -991,16 +1064,30 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     await act(async () => tree.unmount());
   });
   await test('profile renders real event, drink, pour and friend totals', async () => {
+    let events = 27, friends = 3;
+    const opened = [];
     const { ProfileScreen } = sourceModule('src/screens/ProfileScreen.tsx', { ...common,
+      'react-native': { ...native, Linking: { openURL: async (url) => { opened.push(url); } } },
       '../lib/supabase': { supabase: {} },
-      '../lib/profile': { getMyProfile: async () => ({ profile }), isGuestAccount: async () => false, getProfileStats: async () => ({ events: 27, completed: 26, drinks: 12, pours: 7, friends: 3 }), getProfileEvents: async () => [] },
+      '../lib/profile': { getMyProfile: async () => ({ profile }), isGuestAccount: async () => false, getProfileStats: async () => ({ events, completed: Math.min(events, 26), drinks: 12, pours: 7, friends }), getProfileEvents: async () => [] },
       '../lib/drinks': { getProfileDivision: async () => ({ profile_id: 'profile1', serves: 7, division_name: 'Rookie', next_division: 'Shaker', next_at: 10 }) },
     }, fastClock);
     let tree;
     await act(async () => { tree = create(React.createElement(ProfileScreen, { navigation: {}, route: {} })); await pause(5); });
     const values = tree.root.findAllByType('Text').flatMap((node) => node.children).map(String);
     for (const value of ['27', '12', '07', '03']) assert.ok(values.includes(value));
+    const hasBadge = () => tree.root.findAllByType('Text').some(node => node.props.accessibilityLabel?.endsWith(', verified'));
+    assert.equal(hasBadge(), true);
+    const featureRequest = tree.root.findAllByType('SpringPressable').find(node => node.props.accessibilityHint === 'Opens your email app');
+    await act(async () => featureRequest.props.onPress());
+    assert.deepEqual(opened, ['mailto:support.drink2@gmail.com']);
     await act(async () => tree.unmount());
+    for (const [eventTotal, friendTotal, expected] of [[6, 1, true], [5, 1, false], [6, 0, false]]) {
+      events = eventTotal; friends = friendTotal;
+      await act(async () => { tree = create(React.createElement(ProfileScreen, { navigation: {}, route: {} })); await pause(5); });
+      assert.equal(hasBadge(), expected);
+      await act(async () => tree.unmount());
+    }
   });
   await test('long profile activity opens in a bounded scrolling sheet and fetches the next page', async () => {
     const rows = Array.from({ length: 85 }, (_, index) => ({
@@ -1061,31 +1148,131 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.equal(tree.root.findAllByType('RetryScreen').length, 1);
     await act(async () => tree.unmount());
   });
-  await test('a linked event root returns home safely and leaves exit actions last in the overview', async () => {
+  await test('event Back keeps the event mounted until its downward slide finishes', async () => {
     const resets = [];
+    const pops = [];
+    let finishSlide;
     const eventsLib = sourceModule('src/lib/events.ts', { './supabase': {} });
     const { EventDetailsScreen } = sourceModule('src/screens/EventDetailsScreen.tsx', { ...common,
+      'react-native': { ...native, Animated: { ...native.Animated, timing: (_value, config) => ({
+        start: (done) => { if (config.toValue === 844) finishSlide = done; },
+        stop() {},
+      }) } },
       '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-image': { Image: 'Image' }, 'react-native-qrcode-svg': 'QRCode',
       '../components/Bottle': { Bottle: 'Bottle' }, '../components/IceBag': { IceBag: 'IceBag' }, '../components/InvitePoster': { InvitePoster: 'InvitePoster' }, '../components/ManualOrderSheet': { ManualOrderSheet: 'ManualOrderSheet' },
       '../lib/supabase': { supabase: null }, '../lib/bar': { ...bar, getEventBar: async () => [] },
       '../lib/drinks': { getEventDrinkRequests: async () => [] }, '../lib/gallery': { getEventPhotos: async () => [] }, '../lib/invites': { getEventInvites: async () => [] },
       '../lib/events': { ...eventsLib,
-        getEvent: async () => ({ event: {id:'event',title:'Night',owner_id:'host',status:'live',starts_at:new Date().toISOString(),join_code:'ABC123'}, people:[{id:'person',user_id:'host',name:'Host',role:'host'}], currentUserId:'host' }),
+        getEvent: async () => ({ event: {id:'event',title:'Friday’s very long birthday gathering with the whole group',owner_id:'host',status:'live',starts_at:new Date().toISOString(),join_code:'ABC123'}, people:[{id:'person',user_id:'host',name:'Host',role:'host'}], currentUserId:'host' }),
         getEventDashboard: async () => ({viewer_role:'host',can_manage:true,total_drinks:328}),
       },
     });
-    const navigation = { canGoBack: () => false, getState: () => ({ index:0,routeNames:['Home','EventDetails'],routes:[{name:'EventDetails'}] }), reset: (value) => resets.push(value) };
+    const routeNames = ['Home', 'JoinEvent', 'EventDetails'];
+    const eventRoute = { name: 'EventDetails', key: 'linked' };
+    let routes = [{ name: 'Home', key: 'home' }, { name: 'JoinEvent', key: 'join' }, eventRoute];
+    const navigation = {
+      getState: () => ({ index: routes.length - 1, routeNames, routes }),
+      reset: (value) => { resets.push(value); routes = value.routes; },
+      popTo: (name) => pops.push(name),
+      setOptions() {},
+    };
     let tree;
     await act(async () => { tree=create(React.createElement(EventDetailsScreen,{navigation,route:{key:'linked',params:{eventId:'event'}}})); });
     const text=tree.root.findAllByType('Text').flatMap((n)=>n.children).filter((v)=>typeof v==='string');
     assert.deepEqual(text.slice(-2),['End event','Leave event']);
+    assert.ok(text.includes('Stock the bar'));
+    assert.ok(!text.includes('Open the queue'));
     assert.ok(text.indexOf('TOTAL DRINKS SERVED')<text.lastIndexOf('End event'));
     const eventScroll=tree.root.findByType('FlatList');
     assert.ok(eventScroll.findAllByType('IconButton').some((node)=>node.props.accessibilityLabel==='Go back'));
     assert.equal(eventScroll.props.stickyHeaderIndices,undefined);
     assert.equal(tree.root.findAllByType('IconButton').filter((node)=>node.props.accessibilityLabel==='Event statistics').length,1);
-    await act(async () => tree.root.findAllByType('IconButton').find((n)=>n.props.accessibilityLabel==='Go back').props.onPress());
-    assert.equal(resets[0].routes[0].name,'Home');
+    const title=tree.root.findAllByType('Text').find(node=>node.props.children==='Friday’s very long birthday gathering with the whole group');
+    assert.ok(title);assert.equal(title.props.numberOfLines,undefined,'event titles wrap rather than clip');
+    const games=tree.root.findAllByType('SpringPressable').find(node=>node.props.accessibilityLabel==='Open party games');assert.ok(games);assert.ok(games.findAllByType('Text').some(node=>node.children.includes('Games')),'games is a labelled footer button');assert.ok(games.parent.findAllByType('Text').some(node=>node.children.includes('End event')));
+    const pressBack = () => tree.root.findAllByType('IconButton').find((node) => node.props.accessibilityLabel === 'Go back').props.onPress();
+    await act(async () => pressBack());
+    assert.equal(resets[0].routes.length, 2);
+    assert.equal(resets[0].routes[0].key, 'home');
+    assert.equal(resets[0].routes[1], eventRoute);
+    assert.deepEqual(pops, []);
+    await act(async () => pressBack());
+    await act(async () => finishSlide({ finished: true }));
+    assert.deepEqual(pops, ['Home']);
+    assert.equal(resets.length, 1);
+    await act(async () => tree.unmount());
+  });
+  await test('confirmed deliveries close grid gaps immediately and stale queue reads cannot bring them back', async () => {
+    const requests = Array.from({ length: 3 }, (_, index) => ({
+      request_id: `order${index}`, request_status: 'assigned', drink_name: 'Coke', requester_name: 'Guest',
+    }));
+    let reads = 0, releaseRead;
+    const { EventDetailsScreen } = sourceModule('src/screens/EventDetailsScreen.tsx', { ...common,
+      '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-image': { Image: 'Image' }, 'react-native-qrcode-svg': 'QRCode',
+      '../components/Bottle': { Bottle: 'Bottle' }, '../components/IceBag': { IceBag: 'IceBag' }, '../components/InvitePoster': { InvitePoster: 'InvitePoster' }, '../components/ManualOrderSheet': { ManualOrderSheet: 'ManualOrderSheet' },
+      '../lib/supabase': { supabase: null }, '../lib/bar': { ...bar, getEventBar: async () => [] },
+      '../lib/orderMemory': { useOrderMemory: () => ({ view: 'grid', ready: true }) },
+      '../lib/drinks': {
+        getEventDrinkRequests: async () => ++reads === 1 ? requests : new Promise(resolve => { releaseRead = resolve; }),
+        completeDrinkRequest: async () => {}, reopenDrinkRequest: async () => {}, manualServeDetails: () => null,
+      },
+      '../lib/gallery': { getEventPhotos: async () => [] }, '../lib/invites': { getEventInvites: async () => [] },
+      '../lib/events': {
+        ...sourceModule('src/lib/events.ts', { './supabase': {} }),
+        getEvent: async () => ({ event: { id: 'event', title: 'Night', owner_id: 'host', status: 'live', starts_at: new Date().toISOString() }, people: [], currentUserId: 'host' }),
+        getEventDashboard: async () => ({ viewer_role: 'host', can_manage: true, total_drinks: 0 }),
+      },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(EventDetailsScreen, { navigation: {}, route: { key: 'queue', params: { eventId: 'event', openTab: 'orders' } } })); });
+    const list = () => tree.root.findByType('FlatList');
+    const ticket = id => tree.root.findAll(node => node.type?.name === 'OrderCard').find(node => node.props.request.request_id === id);
+    const ids = () => list().props.data.flat().map(row => row.request_id).join(',');
+    assert.equal(ids(), 'order0,order1,order2');
+    await act(async () => list().props.refreshControl.props.onRefresh());
+    assert.equal(typeof releaseRead, 'function');
+
+    const neighbour = ticket('order1');
+    await act(async () => {
+      ticket('order0').props.onServeStart();
+      neighbour.props.onServeStart();
+      await ticket('order0').props.onComplete();
+      await neighbour.props.onComplete();
+      ticket('order0').props.onServeEnd();
+    });
+    assert.equal(ids(), 'order1,order2');
+    assert.equal(ticket('order1'), neighbour, 'a neighbouring ticket keeps its local undo state after grid reflow');
+    await act(async () => releaseRead(requests));
+    assert.equal(ids(), 'order1,order2', 'a read made before delivery cannot resurrect a removed ticket');
+
+    await act(async () => {
+      await neighbour.props.onUndo();
+      neighbour.props.onServeEnd();
+    });
+    assert.equal(ids(), 'order1,order2', 'successful undo keeps the ticket in the live queue');
+
+    const empty = () => tree.root.findAll(node => node.type?.name === 'AnimatedDisclosure')[0];
+    await act(async () => {
+      neighbour.props.onServeStart();
+      await neighbour.props.onComplete();
+      neighbour.props.onCollapseStart();
+      neighbour.props.onServeEnd();
+    });
+    assert.equal(ids(), 'order2');
+    const last = ticket('order2');
+    await act(async () => {
+      last.props.onServeStart();
+      await last.props.onComplete();
+    });
+    assert.equal(empty().props.open, false, 'the undo window still belongs to the ticket');
+    await act(async () => last.props.onCollapseStart());
+    assert.equal(ids(), 'order2');
+    assert.equal(empty().props.open, true, 'All clear grows while the last ticket shrinks');
+    const handoff = empty();
+    await act(async () => last.props.onServeEnd());
+    assert.equal(ids(), '');
+    assert.equal(empty(), handoff);
+    assert.equal(empty().props.open, true);
     await act(async () => tree.unmount());
   });
   await test('event dashboard connection failure exits its spinner with retry', async () => {
@@ -1309,6 +1496,43 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.equal(sent[1].name,'Bourbon, neat');assert.equal(sent[1].serve.ice,'none');assert.equal(sent[1].mixer,null);
     await act(async()=>tree.unmount());
   });
+  await test('a guest sees a selected bottle go out of stock without losing the tile or submitting it', async () => {
+    let refreshStock, created = 0;
+    let quantity = 1;
+    const stock = () => [{ kind: 'alcohol', item_key: 'bourbon', name: 'Bourbon', available: true, quantity }];
+    const channel = {
+      on(_kind, filter, callback) { if (filter.table === 'event_bar_items') refreshStock = callback; return this; },
+      subscribe() { return this; },
+    };
+    const { DrinkRequestScreen } = sourceModule('src/screens/DrinkRequestScreen.tsx', {
+      ...common,
+      '../lib/supabase': { supabase: { channel: () => channel, removeChannel: async () => {} } },
+      '../lib/events': { getGuestFullMenu: async () => false },
+      '../lib/bar': { ...bar, getCachedEventBar: stock, getEventBar: async () => stock() },
+      '../lib/drinks': { getSavedDrinks: async () => [], getMyRecentDrinks: async () => [], newOrderKey: () => 'order-key',
+        createDrinkRequest: async () => { created++; return { request_id: 'r' }; } },
+      '../lib/sounds': { playSound() {} },
+      'expo-haptics': { selectionAsync: async () => {} },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(DrinkRequestScreen, {
+      navigation: { popTo() {} }, route: { params: { eventId: 'e', eventTitle: 'Night' } },
+    })); });
+    const press = label => tree.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === label);
+    await act(async () => press('Bourbon').props.onPress());
+    quantity = 0;
+    await act(async () => refreshStock());
+    assert.equal(press('Bourbon, out of stock').props.disabled, true);
+    assert.equal(press('Send order').props.disabled, true);
+    assert.ok(press('Send order').findAllByType('Text').some(node => node.children.includes('Out of stock')));
+    await act(async () => press('Send order').props.onPress());
+    assert.equal(created, 0);
+    quantity = 1;
+    await act(async () => refreshStock());
+    assert.equal(press('Bourbon').props.accessibilityState.selected, true);
+    assert.equal(press('Send order').props.disabled, false);
+    await act(async () => tree.unmount());
+  });
   await test('cocktail customisation preserves selection and submits strength, delivery and notes', async () => {
     const recipe={key:'gin-tonic',name:'Gin & tonic',alcohol:'Gin',mixer:'Tonic water, lime',strength:'standard',tint:'#DDDFCC'};
     let sent;
@@ -1327,7 +1551,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     await act(async()=>tree.root.findAllByType('TextInput').find(n=>n.props.accessibilityLabel==='Order note').props.onChangeText('Less sweet'));
     await act(async()=>tree.root.findAllByType('Pressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes('Done'))).props.onPress());
     await act(async()=>press('Send order').props.onPress());
-    assert.equal(sent.strength,'strong');assert.equal(sent.fulfilmentMode,'delivery');assert.equal(sent.notes,'Less sweet');assert.equal(sent.mixer,recipe.mixer);assert.equal(sent.serve.glass,'auto');
+    assert.equal(sent.strength,'strong');assert.equal(sent.serve.ratio,'80:20');assert.equal(sent.fulfilmentMode,'delivery');assert.equal(sent.notes,'Less sweet');assert.equal(sent.mixer,recipe.mixer);assert.equal(sent.serve.glass,'auto');
     await act(async()=>tree.unmount());
   });
   await test('staff on-the-rocks selection queues only the spirit with regular ice', async () => {
@@ -1338,12 +1562,31 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       'expo-haptics':{impactAsync:async()=>{},ImpactFeedbackStyle:{Light:1,Medium:2}},
     });
     let tree;await act(async()=>{tree=create(React.createElement(ManualOrderSheet,{eventId:'e',requests:[],visible:true,unrestricted:false,onClose(){},onCreated(){}}));});
+    await settleManualSheet(tree);
     const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
     await act(async()=>press('Bourbon').props.onPress());await act(async()=>press('On the rocks').props.onPress());
     await act(async()=>tree.root.findAllByType('TextInput').find(n=>n.props.placeholder==='Name or @handle').props.onChangeText('Guest'));
     await act(async()=>tree.root.findAllByType('SpringPressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes('Add order for Guest'))).props.onPress());
     assert.equal(sent.name,'Bourbon, on the rocks');assert.equal(sent.mixer,null);assert.equal(sent.serve.ratio,'1:0');assert.equal(sent.serve.ice,'regular');assert.equal(sent.serve.glass,'rocks');
     await act(async()=>tree.unmount());
+  });
+  await test('staff cached menu is ready during entry and revalidation waits until motion settles', async () => {
+    const stock = [{kind:'alcohol',item_key:'bourbon',name:'Bourbon',available:true,quantity:2}];
+    let reads = 0;
+    const { ManualOrderSheet } = sourceModule('src/components/ManualOrderSheet.tsx', { ...common,
+      './useKeyboardInset': { useKeyboardInset: () => 0 }, '../lib/supabase': { supabase: null },
+      '../lib/bar': { ...bar, getEventBar: async () => { reads++; return stock; } },
+      '../lib/drinks': { getMyRecentDrinks: async () => [] },
+    });
+    const props = { eventId: 'e', initialStock: stock, requests: [], visible: true, unrestricted: false, onClose() {}, onCreated() {} };
+    let tree; await act(async () => { tree = create(React.createElement(ManualOrderSheet, props)); });
+    assert.equal(reads, 0);
+    assert.ok(tree.root.findAllByType('Pressable').some(node => node.props.accessibilityLabel === 'Bourbon'));
+    const entered = tree.root.findAll(node => node.type?.name === 'SmoothModal')[0].props.onEntered;
+    await settleManualSheet(tree); assert.equal(reads, 1);
+    await act(async () => tree.update(React.createElement(ManualOrderSheet, { ...props, visible: false })));
+    await act(async () => entered()); assert.equal(reads, 1, 'a late entry callback cannot refresh a closed form');
+    await act(async () => tree.unmount());
   });
   await test('rapid confirmation taps show one prompt and stale prompts cannot order after leaving', async () => {
     const stock=[{kind:'alcohol',item_key:'beer',name:'Beer',available:true,quantity:2}];const prompts=[];let sent=0;
@@ -1370,6 +1613,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     });
     const props={eventId:'e',requests:[],visible:true,unrestricted:false,onClose(){},onCreated(){refreshed++;if(refreshed===2)throw new Error('refresh failed after commit');}};
     let tree;await act(async()=>{tree=create(React.createElement(ManualOrderSheet,props));});
+    await settleManualSheet(tree);
     const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
     const person=()=>tree.root.findAllByType('TextInput').find(n=>n.props.placeholder==='Name or @handle');
     const queue=()=>tree.root.findAllByType('SpringPressable').find(n=>n.findAllByType('Text').some(t=>String(t.children).startsWith('Add order for')));
@@ -1391,6 +1635,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       '../lib/sounds':{playSound(){}},'expo-haptics':{impactAsync:async()=>{},notificationAsync:async()=>{},ImpactFeedbackStyle:{Light:1,Medium:2},NotificationFeedbackType:{Success:1}},
     });
     let tree;await act(async()=>{tree=create(React.createElement(ManualOrderSheet,{eventId:'e',requests:[],visible:true,unrestricted:false,onClose(){},onCreated(){}}));});
+    await settleManualSheet(tree);
     const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
     assert.ok(press('Bourbon'));assert.ok(press('Coke'));assert.equal(press('Coke').props.disabled,true);
     assert.equal(tree.root.findAllByType('TextInput').some(n=>n.props.accessibilityLabel==='Search bar menu'),false);
@@ -1445,8 +1690,46 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     await act(async()=>press('Event photo 20').props.onPress());assert.equal(tree.root.findByType('Modal').props.visible,true);
     const large=tree.root.findAll(n=>n.props.contain===true&&n.props.photo?.id==='20');assert.ok(large.length>0);
     assert.equal(tree.root.findAllByType('IconButton').some(n=>n.props.accessibilityLabel==='Delete photo'),false);
-    await act(async()=>{textButton('Save photo').props.onPress();await pause(15);});assert.deepEqual(exported,[['20']]);
-    assert.equal(tree.root.findByType('Modal').props.visible,false);await act(async()=>tree.unmount());
+    await act(async()=>textButton('Save photo').props.onPress());
+    assert.deepEqual(exported, [], 'saving waits for native modal dismissal');
+    await act(async()=>{tree.root.findByType('Modal').props.onDismiss();await pause(15);});assert.deepEqual(exported,[['20']]);
+    assert.equal(tree.root.findAll(n=>n.type?.name==='SmoothModal')[0].props.visible,false);await act(async()=>tree.unmount());
+  });
+  await test('gallery camera taps open the camera and long presses upload a picked image once', async () => {
+    const uploads = [];
+    let cameraOpens = 0, pickerOpens = 0, resolvePicker;
+    const uploaded = { id: 'new', uploader_id: 'g', signed_url: 'url', storage_path: 'e/new.jpg' };
+    const { InlineEventGallery } = sourceModule('src/components/InlineEventGallery.tsx', {
+      ...common,
+      'expo-haptics': { selectionAsync: async () => {} },
+      'expo-image-picker': { launchImageLibraryAsync: async (options) => {
+        pickerOpens++;
+        assert.equal(options.mediaTypes.join(','), 'images');
+        return new Promise(resolve => { resolvePicker = resolve; });
+      } },
+      '../lib/gallery': {
+        getEventPhotos: async () => uploads.length ? [uploaded] : [],
+        uploadEventPhoto: async (...args) => { uploads.push(args); },
+      },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(InlineEventGallery, {
+      eventId: 'e', title: 'Night', initialPhotos: [], userId: 'g', manage: false,
+      canUpload: true, onCamera: () => cameraOpens++,
+    })); });
+    const shutter = () => tree.root.findAllByType('SpringPressable').find(node => node.props.accessibilityLabel === 'Take photo');
+    await act(async () => shutter().props.onPress());
+    assert.equal(cameraOpens, 1);
+    await act(async () => { shutter().props.onLongPress(); shutter().props.onLongPress(); });
+    assert.equal(pickerOpens, 1);
+    await act(async () => resolvePicker({ canceled: true }));
+    assert.deepEqual(uploads, []);
+    await act(async () => shutter().props.onAccessibilityAction({ nativeEvent: { actionName: 'pickPhoto' } }));
+    await act(async () => resolvePicker({ canceled: false, assets: [{ uri: 'file:///photo.jpg' }] }));
+    assert.deepEqual(uploads, [['e', 'file:///photo.jpg']]);
+    assert.equal(cameraOpens, 1);
+    assert.ok(tree.root.findAllByType('Pressable').some(node => node.props.accessibilityLabel === 'Event photo 1'));
+    await act(async () => tree.unmount());
   });
   await test('gallery haptic failure keeps inline selection usable', async () => {
     let haptics=0;const photo={id:'p',uploader_id:'g',signed_url:'url',storage_path:'e/p.jpg'};
@@ -1458,7 +1741,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   await test('an empty Home priority slot has no caught-up message or reserved height', async () => {
     const {HomePriorityAlerts}=sourceModule('src/components/HomePriorityAlerts.tsx',{...common,'./ProfileAvatar':{ProfileAvatar:'ProfileAvatar'},'../lib/supabase':{supabase:null,getSessionUser:async()=>({data:{user:{id:'viewer'}}})},'../lib/friends':{getPendingFriendRequests:async()=>[]},'../lib/activity':{getPriorityActivity:async()=>[]}});
     let tree;await act(async()=>{tree=create(React.createElement(HomePriorityAlerts,{availableHeight:500,invitations:[],responding:new Set(),onInvite(){},onOpen(){},onProfile(){}}));});
-    assert.equal(tree.root.findAllByType('Text').length,0);const slot=tree.root.findAllByType('View').find(n=>n.props.testID==='home-priority-slot');assert.equal(slot.props.style[1].height,0);await act(async()=>tree.unmount());
+    assert.equal(tree.root.findAllByType('Text').length,0);const slot=tree.root.findAllByType('View').find(n=>n.props.testID==='home-priority-slot');assert.equal(slot.props.style[1].marginVertical,0);await act(async()=>tree.unmount());
   });
   await test('gallery image refreshes a failed URL once and offers an explicit retry afterward', async () => {
     let calls=0;
@@ -1494,6 +1777,8 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const {AppDialogHost}=sourceModule('src/components/AppDialogHost.tsx',{...common,'../lib/dialogs':dialogs},fastClock);
     let tree;await act(async()=>{tree=create(React.createElement(AppDialogHost));dialogs.AppAlert.alert('Delete?','Confirm',[{text:'Keep',style:'cancel',onPress:()=>cancelled++},{text:'Delete',style:'destructive',onPress:()=>deleted++}]);});
     await act(async()=>{tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Close notice').props.onPress();await pause(4);});
+    assert.equal(cancelled,0, 'cancel waits for the exit animation');
+    await act(async()=>tree.root.findByType('Modal').props.onDismiss());
     assert.equal(cancelled,1);assert.equal(deleted,0);assert.equal(dialogs.getDialog(),null);
     await act(async()=>tree.unmount());
   });
@@ -1527,7 +1812,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     await activity.getPriorityActivity();
     assert.ok(calls.some(c=>c[0]==='eq'&&c[1]==='recipient'&&c[2]==='viewer'));
     assert.ok(calls.some(c=>c[0]==='is'&&c[1]==='read_at'&&c[2]===null));
-    assert.equal(calls.find(c=>c[0]==='in')[2].join(','),'event-invite,event-access,outing-plan,outing-late,outing-chat');
+    assert.equal(calls.find(c=>c[0]==='in')[2].join(','),'event-invite,event-access');
     assert.ok(calls.findIndex(c=>c[0]==='in')<calls.findIndex(c=>c[0]==='limit'));assert.equal(calls.find(c=>c[0]==='limit')[1],5);
   });
   await test('Home renders one bounded priority list and friend responses cannot double-submit', async () => {
@@ -1547,7 +1832,431 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   await require('./stock-feature-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
   await require('./event-resume-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
   await require('./rounds-ui-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
-  await require('./outings-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
-  await require('./outings-ui-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
+  await require('./party-ui-regressions.cjs')({ test, sourceModule, React, create, act, common, native, fastClock, pause });
+  await test('stock usage slider previews without writes, ignores vertical scroll, and commits once on release',async()=>{
+    let gestures;const writes=[];
+    const {StockUsageSlider}=sourceModule('src/components/AutoStockControl.tsx',{...common,'../lib/supabase':{supabase:null},'react-native':{...native,PanResponder:{create:handlers=>{gestures=handlers;return{panHandlers:{}};}}},'../lib/stockAutomation':{},'expo-haptics':{selectionAsync:async()=>{}}});
+    let tree;await act(async()=>{tree=create(React.createElement(StockUsageSlider,{value:1,disabled:false,onCommit:async value=>{writes.push(value);return true;}}));});
+    const slider=()=>tree.root.findAll(n=>n.props.accessibilityLabel==='Stock usage rate'&&n.type==='View')[0];
+    await act(async()=>slider().props.onLayout({nativeEvent:{layout:{width:297}}}));
+    assert.equal(gestures.onMoveShouldSetPanResponder(null,{dx:2,dy:30}),false);
+    assert.equal(gestures.onMoveShouldSetPanResponder(null,{dx:40,dy:1}),true);
+    assert.equal(gestures.onMoveShouldSetPanResponderCapture(null,{dx:40,dy:1}),true,'horizontal drags preempt the nested pressable');assert.equal(gestures.onMoveShouldSetPanResponderCapture(null,{dx:1,dy:40}),false,'vertical scroll is not captured');assert.equal(slider().type,'View','native drag owner must not be a Pressable, which overwrites responder handlers');
+    await act(async()=>{gestures.onPanResponderGrant({nativeEvent:{locationX:86}},{dx:0});gestures.onPanResponderMove(null,{dx:100,dy:0});});
+    assert.equal(writes.length,0,'drag previews never call the server');assert.equal(slider().props.accessibilityValue.now,5.25);
+    await act(async()=>{gestures.onPanResponderRelease(null,{dx:100,dy:0});gestures.onPanResponderRelease(null,{dx:100,dy:0});});
+    assert.deepEqual(writes,[5.25],'duplicate release saves once');await act(async()=>tree.unmount());
+  });
+  await test('stock usage slider cancels safely, clamps taps, and restores the saved rate on failure',async()=>{
+    let gestures;const writes=[];
+    const {StockUsageSlider}=sourceModule('src/components/AutoStockControl.tsx',{...common,'../lib/supabase':{supabase:null},'react-native':{...native,PanResponder:{create:handlers=>{gestures=handlers;return{panHandlers:{}};}}},'../lib/stockAutomation':{},'expo-haptics':{selectionAsync:async()=>{}}});
+    let tree;await act(async()=>{tree=create(React.createElement(StockUsageSlider,{value:1,disabled:false,onCommit:async value=>{writes.push(value);return false;}}));});
+    const slider=()=>tree.root.findAll(n=>n.props.accessibilityLabel==='Stock usage rate'&&n.type==='View')[0];await act(async()=>slider().props.onLayout({nativeEvent:{layout:{width:297}}}));
+    await act(async()=>{gestures.onPanResponderGrant({nativeEvent:{locationX:86}},{dx:0});gestures.onPanResponderMove(null,{dx:90});gestures.onPanResponderTerminate();});
+    assert.equal(writes.length,0);assert.equal(slider().props.accessibilityValue.now,1);
+    await act(async()=>slider().findByType('Pressable').props.onPress({nativeEvent:{locationX:10000}}));assert.equal(writes[0],12);assert.equal(slider().props.accessibilityValue.now,1,'failed save restores committed rate');
+    await act(async()=>slider().props.onAccessibilityAction({nativeEvent:{actionName:'decrement'}}));assert.equal(writes[1],.95,'accessible adjustment uses the same save path');await act(async()=>tree.unmount());
+  });
+  await test('pour percentages preserve exact serving proportions and display older ratios as percentages', () => {
+    const strength = sourceModule('src/lib/drinkStrength.ts');
+    for (let percent = strength.MIN_STRENGTH_PERCENT; percent <= strength.MAX_STRENGTH_PERCENT; percent++) {
+      const ratio = strength.ratioForPercent(percent);
+      const [base, mixer] = ratio.split(':').map(Number);
+      assert.equal(base + mixer, 100);
+      assert.equal(base, percent);
+      assert.equal(strength.servingStrengthLabel(ratio), `${percent}% base`);
+      assert.match(ratio, /^[0-9]{1,3}(\.[0-9]{1,4})?:[0-9]{1,3}(\.[0-9]{1,4})?$/);
+    }
+    assert.equal(strength.servingStrengthLabel('1:4'), '20% base');
+    assert.equal(strength.servingStrengthLabel('1:0'), 'Neat');
+    assert.equal(strength.servingStrengthLabel('0:1'), 'Alcohol free');
+    assert.equal(strength.servingStrengthLabel('0:0'), '0:0');
+    assert.equal(strength.clampStrengthPercent(NaN), strength.HOUSE_STRENGTH_PERCENT);
+    assert.equal(strength.percentForStrength('strong'), 80);
+    for (const category of ['light', 'standard', 'strong']) assert.equal(strength.strengthForPercent(strength.percentForStrength(category)), category);
+  });
+  await test('pour slider uses stable displacement, previews locally, and commits once after horizontal dragging', async () => {
+    let gestures; const writes = [];
+    const { StrengthSlider } = sourceModule('src/components/StrengthSlider.tsx', { ...common,
+      'react-native': { ...native, PanResponder: { create: handlers => { gestures = handlers; return { panHandlers: {} }; } } },
+      'expo-haptics': { selectionAsync: async () => {} },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(StrengthSlider, { value: 33, onChange: value => writes.push(value) })); });
+    const slider = () => tree.root.findAll(n => n.type === 'View' && n.props.accessibilityRole === 'adjustable')[0];
+    await act(async () => slider().props.onLayout({ nativeEvent: { layout: { width: 328 } } }));
+    assert.equal(gestures.onStartShouldSetPanResponder(), false, 'a vertical swipe can start on the slider');
+    assert.equal(gestures.onMoveShouldSetPanResponder(null, { dx: 2, dy: 30, numberActiveTouches: 1 }), false);
+    assert.equal(gestures.onMoveShouldSetPanResponderCapture(null, { dx: 30, dy: 2, numberActiveTouches: 1 }), true);
+    assert.equal(gestures.onMoveShouldSetPanResponder(null, { dx: 30, dy: 0, numberActiveTouches: 2 }), false);
+    await act(async () => {
+      gestures.onPanResponderGrant({ nativeEvent: { locationX: 4 } });
+      gestures.onPanResponderMove({ nativeEvent: { locationX: 8000 } }, { dx: 48, numberActiveTouches: 1 });
+    });
+    assert.equal(slider().props.accessibilityValue.now, 45, '48px equals 12 percentage points on a 300px travel');
+    assert.equal(writes.length, 0, 'preview does not rerender the whole order form');
+    await act(async () => { gestures.onPanResponderRelease(null, { dx: 48 }); gestures.onPanResponderRelease(null, { dx: 48 }); });
+    assert.deepEqual(writes, [45]);
+    await act(async () => {
+      gestures.onPanResponderGrant();
+      gestures.onPanResponderMove(null, { dx: 5000, numberActiveTouches: 1 });
+    });
+    assert.equal(slider().props.accessibilityValue.now, 86);
+    await act(async () => gestures.onPanResponderTerminate());
+    assert.equal(slider().props.accessibilityValue.now, 33, 'interrupted gestures return to the prop value');
+    assert.deepEqual(writes, [45]);
+    await act(async () => {
+      gestures.onPanResponderGrant();
+      gestures.onPanResponderMove(null, { dx: 25, numberActiveTouches: 2 });
+      gestures.onPanResponderRelease(null, { dx: 200 });
+    });
+    assert.equal(slider().props.accessibilityValue.now, 33, 'a second finger cancels the preview');
+    assert.deepEqual(writes, [45]);
+    await act(async () => tree.unmount());
+  });
+  await test('pour slider supports exact taps, presets, 1 percent steps, disabled state, and changed callbacks', async () => {
+    const writes = [], nextWrites = [];
+    const { StrengthSlider } = sourceModule('src/components/StrengthSlider.tsx', { ...common, 'expo-haptics': { selectionAsync: async () => {} } });
+    let tree;
+    await act(async () => { tree = create(React.createElement(StrengthSlider, { value: 33, onChange: value => writes.push(value) })); });
+    const slider = () => tree.root.findAll(n => n.type === 'View' && n.props.accessibilityRole === 'adjustable')[0];
+    const press = label => tree.root.findAllByType('Pressable').find(n => n.props.accessibilityLabel === label);
+    await act(async () => slider().props.onLayout({ nativeEvent: { layout: { width: 328 } } }));
+    await act(async () => press('Increase strength by 1 percent').props.onPress());
+    await act(async () => press('Increase strength by 1 percent').props.onPress());
+    assert.deepEqual(writes, [34, 35]);
+    await act(async () => slider().props.onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } }));
+    assert.equal(writes.at(-1), 34);
+    await act(async () => press('Light strength, 18 percent').props.onPress());
+    assert.equal(writes.at(-1), 18);
+    await act(async () => press('Strong strength, 80 percent').props.onPress());
+    assert.equal(writes.at(-1), 80);
+    await act(async () => slider().props.onTouchStart());
+    await act(async () => slider().findByType('Pressable').props.onPress({ nativeEvent: { locationX: -1000 } }));
+    assert.equal(writes.at(-1), 11);
+    assert.equal(press('Decrease strength by 1 percent').props.disabled, true);
+    await act(async () => tree.update(React.createElement(StrengthSlider, { value: 50, onChange: value => nextWrites.push(value) })));
+    await act(async () => press('Increase strength by 1 percent').props.onPress());
+    assert.deepEqual(nextWrites, [51]);
+    await act(async () => tree.update(React.createElement(StrengthSlider, { value: 50, disabled: true, onChange: value => nextWrites.push(value) })));
+    await act(async () => slider().props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
+    assert.deepEqual(nextWrites, [51]);
+    await act(async () => tree.unmount());
+  });
+  await test('staff percentage selection reaches serving metadata and stays hidden for unmixed spirits', async () => {
+    const stock = [{kind:'alcohol',item_key:'bourbon',name:'Bourbon',available:true,quantity:2}, {kind:'mixer',item_key:'coke',name:'Coke',available:true,quantity:2}];
+    let sent;
+    const { ManualOrderSheet } = sourceModule('src/components/ManualOrderSheet.tsx', { ...common,
+      './useKeyboardInset': { useKeyboardInset: () => 0 }, '../lib/supabase': { supabase: null }, '../lib/bar': { ...bar, getEventBar: async () => stock },
+      '../lib/drinks': { getMyRecentDrinks: async () => [], newOrderKey: () => 'percent-key', createDrinkRequest: async (_e, order) => { sent = order; throw new Error('capture only'); } },
+      'expo-haptics': { selectionAsync: async () => {}, impactAsync: async () => {}, ImpactFeedbackStyle: { Light: 1, Medium: 2 } },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(ManualOrderSheet, { eventId: 'e', requests: [], visible: true, unrestricted: false, onClose() {}, onCreated() {} })); });
+    await settleManualSheet(tree);
+    const press = label => tree.root.findAllByType('Pressable').find(n => n.props.accessibilityLabel === label);
+    const settings = () => press('Serving details');
+    await act(async () => press('Bourbon').props.onPress());
+    await act(async () => press('Coke').props.onPress());
+    await act(async () => settings().props.onPress());
+    await act(async () => press('Increase strength by 1 percent').props.onPress());
+    assert.ok(settings().findAllByType('Text').some(t => t.children.join('').includes('34% base')));
+    await act(async () => tree.root.findAllByType('SpringPressable').find(n => n.findAllByType('Text').some(t => t.children.includes('Add to bar'))).props.onPress());
+    assert.equal(sent.serve.ratio, '34:66');
+    assert.equal(sent.strength, 'standard');
+    await act(async () => press('Strong strength, 80 percent').props.onPress());
+    await act(async () => tree.root.findAllByType('SpringPressable').find(n => n.findAllByType('Text').some(t => t.children.includes('Add to bar'))).props.onPress());
+    assert.equal(sent.serve.ratio, '80:20');
+    assert.equal(sent.strength, 'strong');
+    await act(async () => tree.root.findByProps({ accessibilityLabel: 'Back' }).props.onPress());
+    await act(async () => press('On the rocks').props.onPress());
+    assert.equal(press('Increase strength by 1 percent'), undefined);
+    await act(async () => tree.unmount());
+  });
+  await test('guest success, being-made, and request prompts are mutually exclusive and recover after celebration', async () => {
+    const { OverviewTab } = sourceModule('src/screens/EventDetailsScreen.tsx', { ...common,
+      '../lib/supabase': { supabase: null }, '../lib/bar': bar, '../lib/drinks': {}, '../lib/events': {}, '../lib/gallery': {}, '../lib/invites': {},
+      '../components/Bottle': { Bottle: 'Bottle' }, '../components/IceBag': { IceBag: 'IceBag' }, '../components/InvitePoster': { InvitePoster: 'InvitePoster' }, '../components/ManualOrderSheet': { ManualOrderSheet: 'ManualOrderSheet' },
+      'react-native-qrcode-svg': 'QRCode',
+    }, { __testExports: ['OverviewTab'] });
+    let nudges = 0, cancels = 0;
+    const props = { bartenders: [], dashboard: { viewer_role: 'guest', can_manage: false, total_drinks: 4 }, event: { status: 'active' }, menu: { pours: [] }, people: [], photos: [], openCount: 0, onNudge: () => nudges++, onCancelOrder: () => cancels++ };
+    const incoming = { request_id: 'next', drink_name: 'Gin & tonic', assigned_bartender_name: 'Drew', created_at: new Date().toISOString() };
+    const delivered = { id: 'done', drink: 'Bourbon & coke' };
+    let tree;
+    const text = () => tree.root.findAllByType('Text').map(n => n.children.join('')).join('\n');
+    await act(async () => { tree = create(React.createElement(OverviewTab, { ...props, incoming: null, delivered })); });
+    assert.match(text(), /Delivered/);
+    assert.doesNotMatch(text(), /What are you|Request a drink|BEING MADE NOW/);
+    await act(async () => tree.update(React.createElement(OverviewTab, { ...props, incoming, delivered })));
+    assert.doesNotMatch(text(), /What are you|Request a drink|BEING MADE NOW/);
+    await act(async () => tree.update(React.createElement(OverviewTab, { ...props, incoming, delivered: null })));
+    assert.match(text(), /BEING MADE NOW/);
+    assert.doesNotMatch(text(), /What are you|Request a drink|Delivered/);
+    const button = label => tree.root.findAllByType('SpringPressable').find(n => n.findAllByType('Text').some(t => t.children.includes(label)));
+    await act(async () => { button('Hurry them up').props.onPress(); button('Cancel order').props.onPress(); });
+    assert.equal(nudges, 1); assert.equal(cancels, 1);
+    await act(async () => tree.update(React.createElement(OverviewTab, { ...props, incoming: null, delivered: null })));
+    assert.match(text(), /What are you/); assert.match(text(), /Request a drink/);
+    await act(async () => tree.unmount());
+  });
+
+  await test('house strength stays quiet while explicit adjustments survive order serialization', async () => {
+    const writes = [];
+    const drinks = sourceModule('src/lib/drinks.ts', { './supabase': { supabase: { rpc: async (_name, args) => { writes.push(args); return { data: { request_id: 'created' } }; } } } });
+    const order = { name: 'Bourbon & coke', alcohol: 'Bourbon', mixer: 'Coke', strength: 'standard', serve: { ice: 'regular', glass: 'highball', ratio: '33:67', strengthAdjusted: false } };
+    await drinks.createDrinkRequest('event', order);
+    assert.equal(writes[0].requested_ratio, '33:67');
+    assert.equal(drinks.manualServeDetails(writes[0].requested_notes).strengthAdjusted, false);
+    await drinks.createDrinkRequest('event', { ...order, serve: { ...order.serve, ratio: '34:66', strengthAdjusted: true } });
+    const details = drinks.manualServeDetails(writes[1].requested_notes);
+    assert.equal(details.ratio, '34:66'); assert.equal(details.glass, 'highball'); assert.equal(details.strengthAdjusted, true);
+    assert.equal(drinks.manualServeDetails('Serve: regular ice | rocks glass | 1:2').strengthAdjusted, false);
+    assert.equal(drinks.manualServeDetails('Serve: regular ice | rocks glass | 80:20').strengthAdjusted, true);
+    assert.equal(drinks.manualServeDetails('Serve: regular ice | wine glass | 80:20\nStrength: house').strengthAdjusted, false, 'a recipe default is not a manual adjustment');
+  });
+  await test('sheet exit retains its surface and backdrop until completion, then dismisses exactly once', async () => {
+    const transitions = []; let dismissals = 0;
+    const animation = { ...native.Animated, parallel: (items) => { const run = { items, start(done) { this.complete = done; }, stop() { this.stopped = true; } }; transitions.push(run); return run; }, timing: (value, config) => ({ config }) };
+    const { SmoothModal } = sourceModule('src/components/SmoothModal.tsx', { ...common, 'react-native': { ...native, Animated: animation }, '../lib/motionPreferences': { useReducedMotion: () => false } });
+    const props = { visible: true, onDismiss: () => dismissals++, children: React.createElement('View', { style: { flex: 1, backgroundColor: '#11111144' } }, React.createElement('Sheet')) };
+    let tree; await act(async () => { tree = create(React.createElement(SmoothModal, props)); });
+    await act(async () => tree.root.findByType('Modal').props.onShow());
+    assert.ok(transitions.at(-1).items.every(item => item.config.useNativeDriver));
+    assert.equal(transitions.at(-1).items[0].config.duration, 380);
+    assert.equal(transitions.at(-1).items[0].config.delay, 24);
+    await act(async () => tree.update(React.createElement(SmoothModal, { ...props, visible: false, children: null })));
+    assert.equal(tree.root.findByType('Modal').props.visible, true); assert.equal(tree.root.findAllByType('Sheet').length, 1);
+    assert.equal(dismissals, 0);
+    await act(async () => { transitions.at(-1).complete({ finished: true }); await pause(4); });
+    assert.equal(tree.root.findByType('Modal').props.visible, false); assert.equal(dismissals, 1);
+    await act(async () => tree.root.findByType('Modal').props.onDismiss()); assert.equal(dismissals, 1);
+    await act(async () => tree.unmount());
+  });
+  await test('film export waits for both the graded photo and bundled grain, and ignores stale photo callbacks', async () => {
+    let ready = 0;
+    const { MomentFilmPhoto } = sourceModule('src/components/MomentFilmPhoto.tsx', { ...common,
+      'react-native': { ...native, Image: 'Texture' }, 'expo-image': { Image: 'ImageLoader' },
+      'react-native-svg': { __esModule: true, default: 'Svg', Defs: 'Defs', FeColorMatrix: 'Matrix', Filter: 'Filter', Image: 'SvgImage', RadialGradient: 'RadialGradient', Rect: 'Rect', Stop: 'Stop' },
+    });
+    const props = { uri: 'portrait', film: true, onReady: () => ready++, onError() {} };
+    let tree; await act(async () => { tree = create(React.createElement(MomentFilmPhoto, props)); });
+    const old = tree.root.findByType('SvgImage').props.onLoad;
+    await act(async () => old()); assert.equal(ready, 0);
+    await act(async () => tree.root.findAllByType('Texture').find(node => node.props.resizeMode === 'repeat').props.onLoad()); assert.equal(ready, 1);
+    await act(async () => tree.update(React.createElement(MomentFilmPhoto, { ...props, uri: 'next' })));
+    await act(async () => old()); assert.equal(ready, 1);
+    await act(async () => tree.root.findAllByType('Texture').find(node => node.props.resizeMode === 'repeat').props.onLoad()); assert.equal(ready, 1);
+    await act(async () => tree.root.findByType('SvgImage').props.onLoad()); assert.equal(ready, 2);
+    await act(async () => tree.unmount());
+  });
+  await test('native popup motion eases in and out and rejects an already-queued completion from an interrupted close', async () => {
+    const timings = [], queued = [], delays = []; let exits = 0;
+    const { ModalMotionNative } = sourceModule('src/components/ModalMotionNative.tsx', { react: React, 'react-native': native,
+      'react-native-reanimated': { __esModule: true, default: { View: 'UIFrame' },
+        useSharedValue: (initial) => React.useRef({ value: initial }).current, useAnimatedStyle: (style) => style(), cancelAnimation() {},
+        Easing: { bezier: (...points) => points, cubic: 'cubic', out: value => value, inOut: value => value, quad: 'quad' },
+        withDelay: (delay, target) => { delays.push(delay); return target; },
+        withTiming: (target, config, done) => { timings.push({ target, config, done }); return target; },
+      }, 'react-native-worklets': { scheduleOnRN: (callback) => queued.push(callback) },
+    });
+    const props = { visible: true, showToken: 0, reduced: false, distance: 10, popup: true, openDuration: 260, closeDuration: 220, background: '#0008', onExited: () => exits++ };
+    let tree; await act(async () => { tree = create(React.createElement(ModalMotionNative, props)); });
+    assert.equal(timings.length, 0, 'entrance waits for the native window to be shown');
+    await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1 })));
+    assert.deepEqual(timings.slice(-2).map(item => item.config.duration), [260, 250]);
+    await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1, visible: false })));
+    assert.deepEqual(timings.slice(-2).map(item => item.config.duration), [220, 220]);
+    timings.at(-1).done(true);
+    await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1 })));
+    await act(async () => queued.shift()()); assert.equal(exits, 0);
+    await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1, visible: false })));
+    timings.at(-1).done(true); await act(async () => queued.shift()()); assert.equal(exits, 1);
+    await act(async () => tree.unmount());
+
+    await act(async () => { tree = create(React.createElement(ModalMotionNative, { ...props, popup: false, distance: 844 })); });
+    const initial = tree.root.findAllByType('UIFrame').at(-1).props.style[1];
+    assert.equal(initial.opacity, 1, 'a closed sheet is fully opaque and offscreen');
+    assert.equal(initial.transform[0].translateY, 844);
+    assert.equal(initial.transform[1].scale, 1);
+    const sheetProps = { ...props, popup: false, distance: 844, showToken: 1, openDuration: 380, closeDuration: 360 };
+    await act(async () => tree.update(React.createElement(ModalMotionNative, sheetProps)));
+    assert.deepEqual(delays, [24, 24]);
+    assert.equal(timings.at(-2).config.duration, 380);
+    await act(async () => tree.update(React.createElement(ModalMotionNative, { ...sheetProps, visible: false })));
+    await act(async () => tree.update(React.createElement(ModalMotionNative, sheetProps)));
+    assert.deepEqual(delays, [24, 24], 'a sheet reversing direction resumes without a second delay');
+    await act(async () => tree.unmount());
+  });
+  await test('native sheets use a hardware-accelerated refresh-rate driver and ignore a stale exit after reopening', async () => {
+    let dismissals = 0, entries = 0;
+    const { SmoothModal } = sourceModule('src/components/SmoothModal.tsx', { ...common, '../lib/nativeMotion': { nativeMotionAvailable: true }, './ModalMotionNative': { ModalMotionNative: 'NativeMotion' } });
+    const props = { visible: true, onEntered: () => entries++, onDismiss: () => dismissals++, children: React.createElement('Sheet') };
+    let tree; await act(async () => { tree = create(React.createElement(SmoothModal, props)); });
+    assert.equal(tree.root.findByType('Modal').props.hardwareAccelerated, true);
+    assert.equal(tree.root.findByType('NativeMotion').props.showToken, 0);
+    await act(async () => tree.root.findByType('Modal').props.onShow());
+    assert.equal(tree.root.findByType('NativeMotion').props.showToken, 1);
+    await act(async () => tree.root.findByType('NativeMotion').props.onEntered());
+    assert.equal(entries, 1);
+    await act(async () => tree.update(React.createElement(SmoothModal, { ...props, visible: false, children: null })));
+    assert.equal(tree.root.findByType('Modal').props.visible, true);
+    assert.equal(tree.root.findAllByType('Sheet').length, 1);
+    const complete = tree.root.findByType('NativeMotion').props.onExited;
+    await act(async () => tree.update(React.createElement(SmoothModal, props)));
+    await act(async () => complete());
+    assert.equal(dismissals, 0); assert.equal(tree.root.findByType('Modal').props.visible, true);
+    await act(async () => tree.update(React.createElement(SmoothModal, { ...props, visible: false })));
+    await act(async () => { complete(); await pause(4); });
+    assert.equal(tree.root.findByType('Modal').props.visible, false); assert.equal(dismissals, 1);
+    await act(async () => tree.unmount());
+  });
+  await test('reopening a closing sheet cancels its old dismissal without hiding the new surface', async () => {
+    const transitions = []; let dismissals = 0;
+    const animation = { ...native.Animated, parallel: () => { const run = { start(done) { this.complete = done; }, stop() { this.stopped = true; } }; transitions.push(run); return run; } };
+    const { SmoothModal } = sourceModule('src/components/SmoothModal.tsx', { ...common, 'react-native': { ...native, Animated: animation }, '../lib/motionPreferences': { useReducedMotion: () => false } });
+    const props = { visible: true, onDismiss: () => dismissals++, children: React.createElement('View') };
+    let tree; await act(async () => { tree = create(React.createElement(SmoothModal, props)); });
+    await act(async () => tree.root.findByType('Modal').props.onShow());
+    await act(async () => tree.update(React.createElement(SmoothModal, { ...props, visible: false })));
+    const exit = transitions.at(-1);
+    await act(async () => tree.update(React.createElement(SmoothModal, props)));
+    assert.equal(exit.stopped, true);
+    await act(async () => exit.complete({ finished: true }));
+    assert.equal(dismissals, 0); assert.equal(tree.root.findByType('Modal').props.visible, true);
+    await act(async () => tree.unmount());
+  });
+
+
+  await test('the louder bell respects notification sound independently of interface sound effects', async () => {
+    let now = 1000, played = 0;
+    let preferences = { notification_sound: true, sound_effects: false };
+    const created = [];
+    const sounds = sourceModule('src/lib/sounds.ts', {
+      'react-native': { AppState: { currentState: 'active' } },
+      'expo-audio': { setAudioModeAsync: async () => {}, createAudioPlayer: source => { const player = { source, volume: 0, seekTo: async () => {}, play() { played++; }, remove() {} }; created.push(player); return player; } },
+      './preferences': { getPreferences: () => preferences },
+      ...Object.fromEntries(['tap','transition','order_delivered','bell','bird'].map(name => [`../../assets/sounds/${name}.wav`, name])),
+    }, { Date: class extends Date { static now() { return now; } } });
+    sounds.playSound('bell'); await pause(1);
+    assert.equal(played, 1); assert.equal(created[0].volume, 1);
+    now += 100; preferences = { notification_sound: false, sound_effects: true };
+    sounds.playSound('bell'); await pause(1); assert.equal(played, 1);
+    now += 100; sounds.playSound('tap'); await pause(1);
+    assert.equal(played, 2); assert.equal(created[1].volume, .16);
+    sounds.releaseSounds();
+  });
+
+
+  await test('ambient motion shares one foreground listener and stays paused until every covering modal closes', async () => {
+    let appListener, listenerCount = 0, removals = 0;
+    const activity = sourceModule('src/lib/motionActivity.ts', { react: React, '@react-navigation/native': { NavigationContext: React.createContext(null) }, './motionPreferences': { useReducedMotion: () => false }, 'react-native': { AppState: { currentState: 'active', addEventListener: (_event, listener) => { appListener = listener; listenerCount++; return { remove() { removals++; } }; } } } });
+    const Probe = () => React.createElement('Motion', { enabled: activity.useAmbientMotion() });
+    let tree; await act(async () => { tree = create(React.createElement(React.Fragment, null, React.createElement(Probe), React.createElement(Probe))); });
+    const enabled = () => tree.root.findAllByType('Motion').map(node => node.props.enabled);
+    assert.equal(listenerCount, 1); assert.deepEqual(enabled(), [true, true]);
+    const first = {}, second = {};
+    await act(async () => { activity.setMotionModalPresented(first, true); activity.setMotionModalPresented(second, true); }); assert.deepEqual(enabled(), [false, false]);
+    await act(async () => activity.setMotionModalPresented(first, false)); assert.deepEqual(enabled(), [false, false]);
+    await act(async () => activity.setMotionModalPresented(second, false)); assert.deepEqual(enabled(), [true, true]);
+    await act(async () => appListener('background')); assert.deepEqual(enabled(), [false, false]);
+    await act(async () => appListener('active')); assert.deepEqual(enabled(), [true, true]);
+    await act(async () => tree.unmount()); assert.equal(removals, 1);
+  });
+  await test('native disclosure submits measured target heights to the UI transition without a JS frame animation', async () => {
+    let jsAnimations = 0; const targets=[];
+    const { AutoHeightNative } = sourceModule('src/components/AutoHeightNative.tsx', { react: React, 'react-native': { ...native, Animated: { ...native.Animated, timing() { jsAnimations++; } } }, './MotionSurfaceNative': { SURFACE_LAYOUT: 'native-size-transition' }, '../lib/motionPreferences': {useReducedMotion:()=>false}, 'react-native-reanimated': { __esModule: true, default: { View: 'NativeHeight' }, Easing:{bezier:()=> 'ease'}, useSharedValue:value=>React.useRef({value}).current, useAnimatedStyle:callback=>({get height(){return callback().height;}}), withTiming:(target,options)=>{targets.push({target,...options});return target;},cancelAnimation(){} } });
+    let tree; await act(async () => { tree = create(React.createElement(AutoHeightNative, { open: false }, React.createElement('Content'))); });
+    const panel = () => tree.root.findByType('NativeHeight');
+    const measure = height => tree.root.findByType('View').props.onLayout({ nativeEvent: { layout: { height } } });
+    await act(async () => measure(140)); assert.equal(panel().props.style.height, 0);
+    await act(async () => tree.update(React.createElement(AutoHeightNative, { open: true }, React.createElement('Content')))); assert.equal(panel().props.style.height, 140);
+    await act(async () => measure(230)); assert.equal(panel().props.style.height, 230); assert.equal(targets.at(-1).target,230); assert.equal(targets.at(-1).duration,300);
+    await act(async () => tree.update(React.createElement(AutoHeightNative, { open: false }, React.createElement('Content')))); assert.equal(panel().props.style.height, 0);
+    assert.equal(jsAnimations, 0); await act(async () => tree.unmount());
+  });
+  await test('quick orders place other base and mixer in their columns and keep rounds in the footer', async () => {
+    const { ManualOrderSheet } = sourceModule('src/components/ManualOrderSheet.tsx', { ...common, './useKeyboardInset': { useKeyboardInset: () => 0 }, '../lib/supabase': { supabase: null }, '../lib/bar': { ...bar, getEventBar: async () => [{ kind: 'alcohol', item_key: 'bourbon', name: 'Bourbon', available: true, quantity: 2 }] }, '../lib/drinks': { getMyRecentDrinks: async () => [] } });
+    let tree; await act(async () => { tree = create(React.createElement(ManualOrderSheet, { eventId: 'e', requests: [], visible: true, unrestricted: false, onClose() {}, onCreated() {} })); });
+    await settleManualSheet(tree);
+    const buttons = tree.root.findAllByType('SpringPressable').filter(node => ['Other drink', 'New bartender round'].includes(node.props.accessibilityLabel));
+    assert.equal(buttons.length, 1); assert.equal(buttons[0].props.accessibilityLabel, 'New bartender round');
+    assert.ok(tree.root.findAllByType('Pressable').some(node => node.props.accessibilityLabel === 'Other base'));
+    assert.ok(tree.root.findAllByType('Pressable').some(node => node.props.accessibilityLabel === 'Other mixer'));
+    assert.equal(buttons[0].parent.props.style.flexDirection, 'row');
+    for (const button of buttons) { assert.equal(button.props.containerStyle.flex, 1); assert.ok(button.props.style.minHeight >= 48); }
+    await act(async () => tree.unmount());
+  });
+
+  await test('the native event exit translates the whole screen without fading before navigation', async () => {
+    let ended = 0, finish;
+    const { EventExitSurfaceNative } = sourceModule('src/components/EventExitSurfaceNative.tsx', {
+      react: React, 'react-native': native,
+      'react-native-worklets': { scheduleOnRN: fn => fn() },
+      'react-native-reanimated': { __esModule: true, default: { View: 'ExitSurface' }, Easing: native.Easing,
+        useSharedValue: initial => React.useRef({ value: initial }).current,
+        useAnimatedStyle: fn => ({ read: fn }), cancelAnimation() {},
+        withTiming: (_target, _config, done) => { finish = done; return .5; } },
+    });
+    const props = { height: 800, duration: 390, curve: [.32, 0, .28, 1], onExited: () => ended++ };
+    let tree;
+    await act(async () => { tree = create(React.createElement(EventExitSurfaceNative, { ...props, exiting: true })); });
+    const motion = tree.root.findByType('ExitSurface').props.style[1].read();
+    assert.equal(motion.transform[0].translateY, 400);
+    assert.equal(motion.opacity, undefined);
+    assert.equal(ended, 0);
+    finish(true);
+    assert.equal(ended, 1);
+    await act(async () => tree.unmount());
+  });
+
+  await test('native delivered collapse preserves rounded clipping and ignores a completion queued before unmount', async () => {
+    let ended = 0; const runs = [], queued = [];
+    const { OrderCollapseNative } = sourceModule('src/components/OrderCollapseNative.tsx', {
+      react: React, 'react-native': native, '../lib/motionPreferences': { useReducedMotion: () => false },
+      'react-native-worklets': { scheduleOnRN: fn => queued.push(fn) },
+      'react-native-reanimated': { __esModule: true, default: { View: 'Collapse' },
+        useSharedValue: initial => React.useRef({ value: initial }).current,
+        useAnimatedStyle: fn => fn(), cancelAnimation() {}, Easing: native.Easing,
+        interpolate: (progress, _stops, values) => progress === 0 ? values[0] : values.at(-1),
+        withTiming: (value, config, done) => { runs.push({ value, config, done }); return .5; } },
+    });
+    const props = { collapsing: false, radius: 28, onCollapsed: () => ended++, children: React.createElement('Card') };
+    let tree; await act(async () => { tree = create(React.createElement(OrderCollapseNative, props)); });
+    await act(async () => tree.root.findByType('View').props.onLayout({ nativeEvent: { layout: { height: 180 } } }));
+    await act(async () => tree.update(React.createElement(OrderCollapseNative, { ...props, collapsing: true })));
+    await act(async () => tree.update(React.createElement(OrderCollapseNative, { ...props, collapsing: true })));
+    const [space, shell] = tree.root.findAllByType('Collapse');
+    assert.equal(space.props.style.height, 95);
+    assert.equal(shell.props.style[0].borderRadius, 28);
+    assert.equal(shell.props.style[0].overflow, 'hidden');
+    assert.equal(shell.props.style[1].height, 90);
+    assert.equal(shell.props.style[1].opacity, undefined, 'the rounded card stays opaque as it shrinks');
+    assert.equal(tree.root.findByType('View').props.onLayout, undefined, 'no JS layout callbacks are dispatched each shrinking frame');
+    assert.equal(runs.at(-1).config.duration, 380);
+    assert.equal(runs.at(-1).value, 1);
+    runs.at(-1).done(true); await act(async () => tree.unmount()); queued.shift()(); assert.equal(ended, 0);
+  });
+  await test('custom base and mixer names reach a manual order and blank custom ingredients cannot proceed', async () => {
+    let sent;
+    const { ManualOrderSheet } = sourceModule('src/components/ManualOrderSheet.tsx', { ...common,
+      './useKeyboardInset': { useKeyboardInset: () => 0 }, '../lib/supabase': { supabase: null },
+      '../lib/bar': { ...bar, getEventBar: async () => [] },
+      '../lib/drinks': { getMyRecentDrinks: async () => [], newOrderKey: () => 'custom-order', createDrinkRequest: async (_event, order) => { sent = order; return { request_id: 'custom' }; } },
+      '../lib/sounds': { playSound() {} }, 'expo-haptics': { impactAsync: async () => {}, notificationAsync: async () => {}, ImpactFeedbackStyle: { Light: 1, Medium: 2 }, NotificationFeedbackType: { Success: 1 } },
+    });
+    let tree; await act(async () => { tree = create(React.createElement(ManualOrderSheet, { eventId: 'e', visible: true, unrestricted: false, requests: [], onClose() {}, onCreated() {} })); });
+    await settleManualSheet(tree);
+    const press = label => tree.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === label);
+    const input = label => tree.root.findAllByType('TextInput').find(node => node.props.accessibilityLabel === label);
+    await act(async () => press('Other base').props.onPress()); assert.equal(press('On the rocks').props.disabled, true);
+    await act(async () => input('Other base name').props.onChangeText('Rye'));
+    await act(async () => press('Other mixer').props.onPress()); assert.equal(press('Use other mixer').props.disabled, true);
+    await act(async () => input('Other mixer name').props.onChangeText('Ginger ale'));
+    await act(async () => press('Use other mixer').props.onPress());
+    await act(async () => tree.root.findAllByType('SpringPressable').find(node => node.findAllByType('Text').some(text => text.children.includes('Add to bar'))).props.onPress());
+    assert.equal(sent.alcohol, 'Rye'); assert.equal(sent.mixer, 'Ginger ale'); assert.equal(sent.unassigned, true);
+    await act(async () => tree.unmount());
+  });
   console.log(`PRODUCTION_REGRESSIONS_OK ${passed} passed`);
 })().catch((error) => { console.error(error); process.exit(1); });

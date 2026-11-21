@@ -1,7 +1,15 @@
+import { MotionSurface } from '../components/MotionSurface';
+import { SmoothModal as Modal } from '../components/SmoothModal';
+import { isVerifiedMember, VERIFIED_BADGE_SIZE } from '../components/VerifiedBadge';
+import { VerifiedCelebration } from '../components/VerifiedCelebration';
+import { FlagImage, ProfileFlag } from '../components/ProfileFlag';
+import { LiquidSwitch } from '../components/CoffeeMenu';
+import { COUNTRIES, deviceCountry, rememberMyFlag, seedProfileFlag } from '../lib/flags';
+import { SmoothReveal, useProgressFill, VerifiedBadgeReveal } from '../components/ProfileReveal';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { ProfileFriendButton } from '../components/ProfileFriendButton';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { goBackSafely } from '../navigation/actions';
+import { goBackSafely, goHomeSafely } from '../navigation/actions';
 import { useCallback, useRef, useState } from 'react';
 import { CountUp } from '../components/CountUp';
 import { AVATAR_TEMPLATES, avatarTemplateUri } from '../lib/avatarTemplates';
@@ -10,12 +18,13 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
+import Reanimated from 'react-native-reanimated';
 import {
   ActivityIndicator,
   FlatList,
   Image,
   KeyboardAvoidingView,
-  Modal,
+  Linking,
   Platform,
   Pressable,
   RefreshControl,
@@ -35,7 +44,6 @@ import { getProfileDivision, type ProfileDivision } from '../lib/drinks';
 import { divisionFromServes } from '../lib/rank';
 import { errorSays, errorText } from '../lib/errors';
 import { unregisterPushNotifications } from '../lib/notifications';
-import { stopOutingSharing } from '../lib/outingLocation';
 import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -65,6 +73,8 @@ export function ProfileScreen({ navigation, route }: Props) {
   const [handle, setHandle] = useState('');
   const [bio, setBio] = useState('');
   const [location, setLocation] = useState('');
+  const [showFlag, setShowFlag] = useState(false);
+  const [country, setCountry] = useState(deviceCountry());
   const [activeStat, setActiveStat] = useState<ProfileActivityKind | null>(null);
   const [activity, setActivity] = useState<PublicProfileActivity[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
@@ -101,6 +111,10 @@ export function ProfileScreen({ navigation, route }: Props) {
       setHandle(nextProfile?.handle ?? '');
       setBio(nextProfile?.bio ?? '');
       setLocation(nextProfile.location ?? '');
+      const flagged = nextProfile as Profile & { show_flag?: boolean; country_code?: string | null };
+      setShowFlag(flagged.show_flag === true);
+      setCountry(flagged.country_code ?? deviceCountry());
+      if (typeof flagged.show_flag === 'boolean') seedProfileFlag(nextProfile.id, flagged.show_flag, flagged.country_code);
       // Identity is the page. Decorative counts must never keep it behind a spinner.
       setLoading(false);
       setRefreshing(false);
@@ -157,12 +171,13 @@ export function ProfileScreen({ navigation, route }: Props) {
       }
       const { data, error } = await supabase
         .from('profiles')
-        .update({ display_name: cleanName, handle: cleanHandle, avatar_url: avatarDraft, bio: bio.trim() || null, location: location.trim() || null, updated_at: new Date().toISOString() })
+        .update({ display_name: cleanName, handle: cleanHandle, avatar_url: avatarDraft, bio: bio.trim() || null, location: location.trim() || null, show_flag: showFlag, country_code: country, updated_at: new Date().toISOString() })
         .eq('id', profile.id)
         .select()
         .single();
       if (error) throw error;
       setProfile(data as Profile);
+      rememberMyFlag(profile.id, showFlag, country);
       setEditing(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
@@ -176,7 +191,6 @@ export function ProfileScreen({ navigation, route }: Props) {
 
   const signOut = async () => {
     try {
-      await stopOutingSharing();
       await unregisterPushNotifications();
       const { error } = await withTimeout(supabase?.auth.signOut({ scope: 'local' }) ?? Promise.resolve({ error: null }), 15_000, 'Logout timed out. Please try again.');
       if (error) throw error;
@@ -310,6 +324,8 @@ export function ProfileScreen({ navigation, route }: Props) {
   }
 
   const initial = (profile?.display_name || 'D').charAt(0).toUpperCase();
+  const verified = statsLoaded && isVerifiedMember(eventCount, friendCount);
+  const displayName = profile?.display_name || 'Your profile';
   const visibleDivision = division ?? (statsLoaded ? divisionFromServes(profile.id, pouredCount, profile.is_elite) : null);
   const hasEliteRank = profile.is_elite || visibleDivision?.division_name === 'Elite';
   return (
@@ -322,14 +338,27 @@ export function ProfileScreen({ navigation, route }: Props) {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.header}>
-            <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
+            <View style={styles.headerLeading}>
+              <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerLeadingButton} />
+            </View>
             <Text style={styles.wordmark}>PROFILE</Text>
             {isOwnProfile ? <View style={styles.headerActions}>
               {!editing ? <IconButton accessibilityLabel="Open settings" color={colors.ink} hitSlop={10} name="settings-outline" onPress={() => navigation.navigate('Settings')} size={20} style={styles.headerActionButton} /> : null}
-              <Pressable accessibilityLabel={editing ? 'Cancel editing' : 'Edit profile'} hitSlop={12} onPress={() => setEditing((value) => !value)} style={({ pressed }) => [styles.headerActionButton, pressed && styles.pressed]}>
+              <Pressable accessibilityLabel={editing ? 'Cancel editing' : 'Edit profile'} hitSlop={12} onPress={() => {
+                if (editing && profile) {
+                  // Cancel: put every field back to what's saved.
+                  const saved = profile as Profile & { show_flag?: boolean; country_code?: string | null };
+                  setName(saved.display_name ?? ''); setHandle(saved.handle ?? ''); setBio(saved.bio ?? ''); setLocation(saved.location ?? '');
+                  setAvatarDraft(saved.avatar_url); setShowFlag(saved.show_flag === true); setCountry(saved.country_code ?? deviceCountry());
+                }
+                setEditing((value) => !value);
+              }} style={({ pressed }) => [styles.headerActionButton, pressed && styles.pressed]}>
                 <WiggleIcon color={colors.ink} name={editing ? 'close' : 'create-outline'} size={20} />
               </Pressable>
-            </View> : <View style={styles.headerActions} />}
+            </View> : <View style={[styles.headerActions, styles.headerActionsOther]}>
+              <IconButton accessibilityLabel={`Message ${displayName}`} color={colors.ink} name="chatbubble-outline" onPress={() => navigation.navigate('Chat', { peerId: profile.id })} size={19} style={styles.headerLeadingButton} />
+              <IconButton accessibilityLabel="Go home" color={colors.ink} name="home-outline" onPress={() => goHomeSafely(navigation)} size={20} style={styles.headerLeadingButton} />
+            </View>}
           </View>
 
           <View style={styles.identity}>
@@ -355,6 +384,16 @@ export function ProfileScreen({ navigation, route }: Props) {
                 <View style={styles.handleInputRow}><Text style={styles.at}>@</Text><TextInput autoCapitalize="none" autoCorrect={false} maxLength={20} onChangeText={(value) => setHandle(normalizeHandle(value))} placeholder="handle" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.handleInput} value={handle} /></View>
                 <TextInput maxLength={160} multiline onChangeText={setBio} placeholder="A short bio" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={styles.bioInput} value={bio} />
                 <TextInput accessibilityLabel="Location" maxLength={60} onChangeText={setLocation} placeholder="City / location" placeholderTextColor={colors.faint} style={styles.nameInput} value={location} />
+                <View style={styles.flagSetting}>
+                  <LiquidSwitch label="Show national flag" icon="flag-outline" value={showFlag} onChange={setShowFlag} />
+                  {showFlag ? <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.flagChips}>
+                    {[...(COUNTRIES.some((item) => item.code === deviceCountry()) ? [] : [{ code: deviceCountry(), name: deviceCountry() }]), ...COUNTRIES].map((item) => <Pressable key={item.code} accessibilityRole="radio" accessibilityLabel={item.name} accessibilityState={{ checked: country === item.code }} onPress={() => { setCountry(item.code); void Haptics.selectionAsync(); }}
+                      style={[styles.flagChip, country === item.code && styles.flagChipOn]}>
+                      <FlagImage code={item.code} height={13} />
+                      <Text style={[styles.flagChipText, country === item.code && styles.flagChipTextOn]}>{item.name}</Text>
+                    </Pressable>)}
+                  </ScrollView> : null}
+                </View>
                 <SpringPressable disabled={saving} onPress={save} style={[styles.saveButton, saving && styles.pressed]}>
                   <Text style={styles.saveText}>{saving ? 'Saving' : 'Save profile'}</Text>
                   {saving ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={18} />}
@@ -362,10 +401,15 @@ export function ProfileScreen({ navigation, route }: Props) {
               </View>
             ) : (
               <>
-                <Text accessibilityRole="header" style={styles.name}>{profile?.display_name || 'Your profile'}</Text>
+                <View style={styles.nameRow}>
+                  {verified ? <View style={styles.nameBadgeSpace} /> : null}
+                  <Text accessibilityRole="header" accessibilityLabel={verified ? `${displayName}, verified` : undefined} style={styles.name}>{displayName}</Text>
+                  {verified ? <View style={[styles.nameBadgeSpace, styles.nameBadgeOffset]}><VerifiedBadgeReveal /></View> : null}
+                  <View style={styles.nameBadgeOffset}><ProfileFlag profileId={profile.id} code={(profile as Profile & { show_flag?: boolean; country_code?: string | null }).show_flag ? (profile as Profile & { country_code?: string | null }).country_code ?? null : null} size={17} reveal delay={verified ? 320 : 180} /></View>
+                </View>
                 <Text style={styles.handle}>@{profile?.handle || 'choose_handle'}</Text>
                 {!isOwnProfile ? <ProfileFriendButton profileId={profile.id} onSignIn={() => navigation.navigate('SignIn')} /> : null}
-                {hasEliteRank ? <EliteBadge /> : null}
+                {hasEliteRank ? <SmoothReveal style={styles.eliteReveal}><View style={styles.eliteCenter}><EliteBadge /></View></SmoothReveal> : null}
                 {!!profile?.bio && <Text style={styles.bio}>{profile.bio}</Text>}
                 {!!profile.location && <Text style={styles.bio}>{profile.location}</Text>}
                 <Text style={styles.joined}>MEMBER SINCE {new Date(profile.created_at).toLocaleDateString('en-NZ', { month: 'short', year: 'numeric' }).toUpperCase()}</Text>
@@ -383,17 +427,39 @@ export function ProfileScreen({ navigation, route }: Props) {
           </View>
 
           {loadError ? <SpringPressable onPress={() => void load()}><Text style={styles.errorMessage}>{loadError} Tap to retry.</Text></SpringPressable> : null}
-          {visibleDivision ? <DivisionCard division={visibleDivision} isElite={hasEliteRank} /> : null}
+          {visibleDivision ? <SmoothReveal delay={60} style={styles.division}><DivisionCard division={visibleDivision} isElite={hasEliteRank} /></SmoothReveal> : null}
 
           <View style={styles.menu}>
             {isOwnProfile ? <MenuRow label="Friends" onPress={() => navigation.navigate('Friends')} value={friendCount ? String(friendCount) : undefined} /> : null}
             <MenuRow label="Events" onPress={() => isOwnProfile ? navigation.navigate('EventHistory') : void openStat('events')} value={eventCount ? String(eventCount) : undefined} />
           </View>
 
-          {isOwnProfile ? <WigglePressable onPress={logout} style={styles.logout}>
-            <Text style={styles.logoutText}>Log out</Text>
-          </WigglePressable> : null}
+          {isOwnProfile ? <View style={styles.profileFooter}>
+            <SpringPressable
+              accessibilityRole="button"
+              accessibilityHint="Opens your email app"
+              onPress={() => void Linking.openURL('mailto:support.drink2@gmail.com').catch(() => {
+                Alert.alert('Could not open email', 'You can send your feature request to support.drink2@gmail.com.');
+              })}
+              style={styles.featureRequest}
+            >
+              <WiggleIcon name="bulb-outline" size={20} color={colors.inverse} />
+              <Text style={styles.featureText}>Feature request</Text>
+            </SpringPressable>
+            <View style={styles.accountActions}>
+              <WigglePressable accessibilityRole="button" accessibilityLabel="Log out" onPress={logout} style={styles.accountAction}><Text style={styles.logoutText}>Log out</Text></WigglePressable>
+              <WigglePressable accessibilityRole="button" accessibilityLabel="Donate to DRINK2" onPress={() => {
+                const url = 'https://drink2.co/donate';
+                try {
+                  const destination = new URL(url);
+                  if (destination.protocol !== 'https:' || destination.hostname !== 'drink2.co' || destination.pathname !== '/donate') throw new Error('Invalid donation destination');
+                  void Linking.openURL(destination.toString()).catch(() => Alert.alert('Could not open donations', 'Please try again.'));
+                } catch { Alert.alert('Donations are being set up', 'The donation checkout will be available soon.'); }
+              }} style={styles.accountAction}><WiggleIcon name="cash-outline" size={17} color={colors.faint} /><Text style={styles.logoutText}>Donate</Text></WigglePressable>
+            </View>
+          </View> : null}
         </ScrollView>
+        {isOwnProfile ? <VerifiedCelebration userId={profile.id} events={statsLoaded ? eventCount : null} friends={statsLoaded ? friendCount : null} /> : null}
         <ProfileActivitySheet
           error={activityError}
           kind={activeStat}
@@ -442,8 +508,8 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
       {row.activity_kind === 'friends' ? <View style={styles.activityAvatar}><ProfileAvatar name={row.title} uri={row.avatar_url} size={36} /></View>
         : <View style={styles.activityIcon}><WiggleIcon color={colors.ink} name={row.activity_kind === 'events' ? 'calendar-outline' : row.activity_kind === 'pours' ? 'beer-outline' : 'wine-outline'} size={18} /></View>}
       <View style={styles.activityCopy}>
-        <Text numberOfLines={1} style={styles.activityName}>{row.title}</Text>
-        <Text numberOfLines={1} style={styles.activityMeta}>{[row.activity_kind === 'friends' ? `@${row.handle ?? ''}` : row.subtitle, row.activity_kind !== 'friends' && row.occurred_at ? new Date(row.occurred_at).toLocaleDateString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' }) : null].filter(Boolean).join('  ·  ')}</Text>
+        <Text style={styles.activityName}>{row.title}</Text>
+        <Text style={styles.activityMeta}>{[row.activity_kind === 'friends' ? `@${row.handle ?? ''}` : row.subtitle, row.activity_kind !== 'friends' && row.occurred_at ? new Date(row.occurred_at).toLocaleDateString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' }) : null].filter(Boolean).join('  ·  ')}</Text>
       </View>
       {canOpen ? <WiggleIcon color={colors.faint} name="chevron-forward" size={16} /> : null}
     </Pressable>;
@@ -451,7 +517,7 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
   return <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible={kind !== null}>
     <View style={styles.activityBackdrop}>
       <Pressable accessibilityLabel="Close list" onPress={onClose} style={StyleSheet.absoluteFill} />
-      <View style={[styles.activitySheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
+      <MotionSurface style={[styles.activitySheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
         <View style={styles.activityGrip} />
         <View style={styles.activityHead}>
           <Text accessibilityRole="header" style={styles.activityTitle}>{kind ? ACTIVITY_TITLES[kind] : ''}</Text>
@@ -465,7 +531,7 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
               keyExtractor={(row, index) => `${row.activity_kind}-${row.item_id ?? index}`}
               ListFooterComponent={moreError
                 ? <SpringPressable onPress={onRetryMore} style={styles.activityFooter}><Text style={styles.activityEmpty}>Could not load more. Tap to retry.</Text></SpringPressable>
-                : loadingMore ? <ActivityIndicator color={colors.ink} style={styles.activityFooter} /> : null}
+                : loadingMore ? <ActivityIndicator color={colors.ink} style={styles.activityFooter} /> : undefined}
               nestedScrollEnabled
               onEndReached={onLoadMore}
               onEndReachedThreshold={.35}
@@ -474,7 +540,7 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
               style={styles.activityScroll}
             />
               : <View style={styles.activityState}><Text style={styles.activityEmpty}>Nothing here yet.</Text></View>}
-      </View>
+      </MotionSurface>
     </View>
   </Modal>;
 }
@@ -511,14 +577,17 @@ function DivisionCard({ division, isElite }: { division: ProfileDivision; isElit
   const previousAt = division.division_name === 'Headliner' ? 100 : division.division_name === 'Pour Pro' ? 50 : division.division_name === 'Mixer' ? 25 : division.division_name === 'Shaker' ? 10 : 0;
   const elite = isElite || division.division_name === 'Elite';
   const progress = elite ? 1 : Math.max(0, Math.min(1, (division.serves - previousAt) / Math.max(1, division.next_at - previousAt)));
-  return <View style={styles.division}>
+  const fill = useProgressFill(elite ? 1 : Math.max(.03, progress), 300);
+  return <View>
     <View style={styles.divisionHead}>
       <Text style={[styles.divisionName, elite && styles.divisionNameElite]}>{elite ? 'Elite' : division.division_name}</Text>
       <Text style={[styles.divisionCount, elite && styles.divisionCountElite]}>{elite ? 'ELITE STATUS' : `${division.serves} / ${division.next_at}`}</Text>
     </View>
     <View style={[styles.progressTrack, elite && styles.progressTrackElite]}>
-      {elite ? <LinearGradient colors={['#B98A31', '#F7E8B2', '#C4E2E0', '#A77A25']} end={{ x: 1, y: 0 }} start={{ x: 0, y: 0 }} style={[styles.progressFill, { width: '100%' }]} />
-        : <View style={[styles.progressFill, { width: `${Math.max(3, progress * 100)}%` }]} />}
+      <Reanimated.View style={[styles.progressFillFrame, fill]}>
+        {elite ? <LinearGradient colors={['#B98A31', '#F7E8B2', '#C4E2E0', '#A77A25']} end={{ x: 1, y: 0 }} start={{ x: 0, y: 0 }} style={styles.progressFill} />
+          : <View style={styles.progressFill} />}
+      </Reanimated.View>
     </View>
   </View>;
 }
@@ -536,27 +605,36 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
 }
 
 const styles = StyleSheet.create({
+  flagSetting: { borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 14 },
+  flagChips: { gap: 8, paddingBottom: 12 },
+  flagChip: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, height: 36, borderRadius: 999, backgroundColor: colors.canvas },
+  flagChipOn: { backgroundColor: colors.ink },
+  flagChipText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
+  flagChipTextOn: { color: colors.inverse },
   flex: { flex: 1 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
   screen: { flex: 1, backgroundColor: colors.canvas },
   errorHeader: { height: 56, paddingHorizontal: 20, justifyContent: 'center' },
   errorState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34, paddingBottom: 70 },
   errorIcon: { width: 54, height: 54, borderRadius: 19, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  errorTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 38, letterSpacing: -1.2, marginTop: 20 },
+  errorTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 42, letterSpacing: -1.2, marginTop: 20 },
   errorMessage: { maxWidth: 280, color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 8 },
-  retryButton: { height: 52, borderRadius: 18, backgroundColor: colors.ink, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center', marginTop: 24 },
+  retryButton: { minHeight: 52, borderRadius: 18, backgroundColor: colors.ink, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center', marginTop: 24 },
   retryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
   content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 15, paddingBottom: 28 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 58, height: 36, alignItems: 'flex-start', justifyContent: 'center' },
-  headerActions: { width: 76, height: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 10 },
+  headerLeading: { flexDirection: 'row', alignItems: 'center', width: 88 },
+  headerLeadingButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerActions: { width: 88, height: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 10 },
+  headerActionsOther: { gap: 0 },
   headerActionButton: { width: 28, height: 36, alignItems: 'center', justifyContent: 'center' },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 2.3 },
   identity: { alignItems: 'center', paddingTop: 36, paddingBottom: 8 },
   avatar: { width: 92, height: 92, borderRadius: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, marginBottom: 22, overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%' },
   avatarEditOverlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' },
-  avatarInitial: { color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 44 },
+  avatarInitial: { color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 47 },
   division: { marginTop: 34 },
   divisionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   divisionName: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, letterSpacing: -.4 },
@@ -566,8 +644,14 @@ const styles = StyleSheet.create({
   progressTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 12, overflow: 'hidden' },
   progressTrackElite: { height: 4, borderRadius: 2, backgroundColor: '#EFE8D9', shadowColor: '#B98A31', shadowOpacity: .18, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
   progressFill: { height: '100%', backgroundColor: colors.ink },
+  progressFillFrame: { height: '100%', overflow: 'hidden' },
+  eliteReveal: { alignSelf: 'stretch' },
+  eliteCenter: { alignItems: 'center' },
   divisionCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 10 },
-  name: { color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 42, letterSpacing: -1.6, textAlign: 'center' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, maxWidth: '100%', transform: [{ translateX: -1.5 }] },
+  nameBadgeSpace: { width: VERIFIED_BADGE_SIZE },
+  nameBadgeOffset: { transform: [{ translateY: 2 }] },
+  name: { flexShrink: 1, color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 47, letterSpacing: -1.6, textAlign: 'center' },
   handle: { color: colors.faint, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, marginTop: 4 },
   eliteFrame: {
     borderRadius: 14,
@@ -583,7 +667,7 @@ const styles = StyleSheet.create({
   },
   eliteInner: {
     minWidth: 102,
-    height: 27,
+    minHeight: 27,
     borderRadius: 12,
     paddingHorizontal: 9,
     flexDirection: 'row',
@@ -608,18 +692,18 @@ const styles = StyleSheet.create({
   bio: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, textAlign: 'center', maxWidth: 280, marginTop: 14 },
   joined: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, lineHeight: 12, letterSpacing: 1.15, marginTop: 17 },
   editFields: { width: '100%', gap: 9 },
-  nameInput: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, height: 54, borderRadius: 17, paddingHorizontal: 17, backgroundColor: colors.surface },
-  handleInputRow: { height: 54, borderRadius: 17, paddingHorizontal: 17, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface },
+  nameInput: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, minHeight: 54, borderRadius: 17, paddingHorizontal: 17, backgroundColor: colors.surface },
+  handleInputRow: { minHeight: 54, borderRadius: 17, paddingHorizontal: 17, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface },
   at: { color: colors.muted, fontFamily: fonts.medium, fontSize: 15 },
   handleInput: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 15, paddingHorizontal: 2 },
   bioInput: { minHeight: 70, color: colors.ink, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, borderRadius: 17, paddingHorizontal: 17, paddingVertical: 14, textAlignVertical: 'top', backgroundColor: colors.surface },
-  saveButton: { height: 56, borderRadius: 28, paddingHorizontal: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.ink, marginTop: 3 },
+  saveButton: { minHeight: 56, borderRadius: 28, paddingHorizontal: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.ink, marginTop: 3 },
   saveText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
   stats: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', marginTop: 34, paddingVertical: 22, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line },
   stat: { flex: 1, alignItems: 'center' },
   statPressed: { opacity: .5 },
   statRule: { width: 1, height: 28, backgroundColor: colors.line },
-  statValue: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, lineHeight: 34, letterSpacing: -1.3 },
+  statValue: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, lineHeight: 39, letterSpacing: -1.3 },
   statLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.3, marginTop: 7 },
   menu: { marginTop: 12 },
   menuRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center' },
@@ -629,7 +713,7 @@ const styles = StyleSheet.create({
   activityBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
   activitySheet: { height: '78%', borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingBottom: 28 },
   activityGrip: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: colors.line, marginTop: 10 },
-  activityHead: { height: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  activityHead: { minHeight: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   activityTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, letterSpacing: -1.2 },
   activityClose: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   activityList: { paddingBottom: 24 },
@@ -657,7 +741,11 @@ const styles = StyleSheet.create({
   
   
   
-  logout: { height: 56, marginTop: 'auto', paddingTop: 22, alignItems: 'center', justifyContent: 'center' },
+  profileFooter: { marginTop: 'auto', paddingTop: 22, gap: 12 },
+  accountActions: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 28 },
+  featureRequest: { alignSelf: 'center', maxWidth: '100%', minHeight: 56, borderRadius: 999, backgroundColor: colors.ink, paddingVertical: 12, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  featureText: { flexShrink: 1, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
+  accountAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   logoutText: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 11 },
   pressed: { opacity: .55 },
 });

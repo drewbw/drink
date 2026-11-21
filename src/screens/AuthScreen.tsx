@@ -1,3 +1,4 @@
+import type { ScrollViewInstance } from 'react-native';
 import { goBackSafely } from '../navigation/actions';
 import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
@@ -47,7 +48,7 @@ export function SignUpScreen(props: SignUpProps) {
 
 function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
   const isSignUp = mode === 'signUp';
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const submitInFlight = useRef(false);
   const mounted = useRef(true);
   const [name, setName] = useState('');
@@ -515,7 +516,7 @@ const styles = StyleSheet.create({
     color: colors.ink,
     fontFamily: fonts.regular,
     fontSize: 44,
-    lineHeight: 56,
+    lineHeight: 61,
     letterSpacing: -2.2,
   },
   subtitle: {
@@ -585,7 +586,7 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontFamily: fonts.semibold,
     fontSize: 9,
-    lineHeight: 12,
+    lineHeight: 13,
     letterSpacing: 0.75,
     textTransform: 'uppercase',
   },
@@ -594,7 +595,7 @@ const styles = StyleSheet.create({
     color: colors.ink,
     fontFamily: fonts.medium,
     fontSize: 15,
-    lineHeight: 20,
+    lineHeight: 21,
     paddingHorizontal: 0,
     paddingTop: 3,
     paddingBottom: 0,
@@ -625,7 +626,7 @@ const styles = StyleSheet.create({
     color: colors.inverse,
     fontFamily: fonts.semibold,
     fontSize: 15,
-    lineHeight: 20,
+    lineHeight: 21,
     letterSpacing: -0.15,
   },
   submitArrow: {

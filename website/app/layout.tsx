@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://drink2.co"),
   title: "DRINK2 — The night is on!",
   description: "Bring your people in, keep the drinks flowing, and save the best bits of the night with DRINK2.",
-  icons: { icon: "/martini-mark.svg", apple: "/icon.png" },
+  icons: { icon: [{ url: "/drink2-logo.png", type: "image/png", sizes: "512x512" }], shortcut: "/drink2-logo.png", apple: "/drink2-logo.png" },
   openGraph: {
     title: "DRINK2 — The night is on!",
     description: "Your people. Their drinks. All the good bits.",

@@ -7,7 +7,7 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
     const current = { user: { id: 'account', is_anonymous: false, user_metadata: {} } };
     const storage = { getItem: () => null, setItem() {}, removeItem() {} };
     const { InviteJoin } = sourceModule('website/app/InviteJoin.tsx', {
-      react: React, 'react/jsx-runtime': require('react/jsx-runtime'), './Brand': { Brand: 'Brand' },
+      react: React, 'react/jsx-runtime': require('react/jsx-runtime'), './Brand': { Brand: 'Brand' }, './WebEvent': { WebEvent: () => null }, './AppLink': { AppLink: () => null }, './web-guest.css': {},
       './supabase': { supabase: { auth: { getSession: async () => ({ data: { session: current } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) }, rpc: async (name) => {
         const access = { role: membership ? 'guest' : null, removed: false, restriction: null };
         if (name === 'resolve_event_invite') return { data: { event_id: eventId, title: 'Event', invited_role: 'guest', access } };
@@ -113,8 +113,10 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
   });
   await test('V product images distinguish Blue and Original and stop motion in the background', async () => {
     let stateListener, starts = 0, stops = 0;
+    const appState = { currentState: 'active', addEventListener: (_name, callback) => { stateListener = callback; return { remove() {} }; } };
+    const motionActivity = sourceModule('src/lib/motionActivity.ts', { react: React, 'react-native': { AppState: appState }, '@react-navigation/native': { NavigationContext: React.createContext(null) }, './motionPreferences': { useReducedMotion: () => false } });
     const { VEnergyCan } = sourceModule('src/components/VEnergyCan.tsx', {
-      ...common, '../lib/motionPreferences': { useReducedMotion: () => false },
+      ...common, '../lib/motionActivity': motionActivity, '../lib/motionPreferences': { useReducedMotion: () => false },
       '../../assets/drinks/v-green.png': 'green-product-image', '../../assets/drinks/v-blue.png': 'blue-product-image',
       'react-native': { ...native, AppState: { currentState: 'active', addEventListener: (_name, callback) => { stateListener = callback; return { remove() {} }; } }, Animated: { ...native.Animated, loop: () => ({ start() { starts++; }, stop() { stops++; } }) } },
     });

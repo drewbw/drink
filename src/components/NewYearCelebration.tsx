@@ -1,5 +1,7 @@
+import { SmoothModal as Modal } from './SmoothModal';
+import { WiggleIcon } from './Motion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, BackHandler, Easing, Keyboard, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, AppState, BackHandler, Easing, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -73,15 +75,17 @@ export function NewYearCelebration({ userId, eventId, enabled, onVisibleChange }
     return () => { active = false; clearTimeout(timer); foreground.remove(); };
   }, [userId, eventId, enabled]);
   const visible = Boolean(celebration && enabled);
-  useEffect(() => { onVisibleChange(visible); return () => onVisibleChange(false); }, [onVisibleChange, visible]);
+  useEffect(() => { if (visible) onVisibleChange(true); }, [onVisibleChange, visible]);
+  useEffect(() => () => onVisibleChange(false), [onVisibleChange]);
   useEffect(() => {
     if (!visible) return;
     Keyboard.dismiss();
     const back = BackHandler.addEventListener('hardwareBackPress', () => { close(); return true; });
     return () => back.remove();
   }, [close, visible]);
-  if (!visible || !celebration) return null;
-  return <Modal animationType="fade" visible onRequestClose={close}><NewYearScreen year={celebration.year} eventTitle={celebration.event_title} timeZone={celebration.time_zone} onClose={close} /></Modal>;
+  return <Modal motion="screen" visible={visible} onRequestClose={close} onDismiss={() => onVisibleChange(false)}>
+    {celebration ? <NewYearScreen year={celebration.year} eventTitle={celebration.event_title} timeZone={celebration.time_zone} onClose={close} /> : null}
+  </Modal>;
 }
 
 export function NewYearScreen({ year, eventTitle, timeZone, onClose }: { year: number; eventTitle: string; timeZone: string; onClose: () => void }) {
@@ -95,12 +99,12 @@ export function NewYearScreen({ year, eventTitle, timeZone, onClose }: { year: n
       {Array.from({ length: 6 }, (_, index) => <Firework key={`${index}:${width}:${height}`} index={index} width={width} height={height} reduced={reduced} running={foreground} />)}
     </View>
     <SafeAreaView edges={['top','bottom']} style={styles.safe}>
-      <View style={styles.top}><Text style={styles.brand}>drink2</Text><Pressable accessibilityRole="button" accessibilityLabel="Close New Year celebration" hitSlop={14} onPress={onClose} style={styles.close}><Text style={styles.closeText}>×</Text></Pressable></View>
+      <View style={styles.top}><Text style={styles.brand}>drink2</Text><Pressable accessibilityRole="button" accessibilityLabel="Close New Year celebration" hitSlop={14} onPress={onClose} style={styles.close}><WiggleIcon name="close" size={18} color="#FFFFFF" /></Pressable></View>
       <View pointerEvents="none" style={styles.message}>
         <Text style={styles.kicker}>HERE’S TO ANOTHER ONE</Text><Text style={styles.title}>Happy{ '\n' }New Year.</Text><Text style={styles.year}>{year}</Text>
         <View style={styles.rule} /><Text style={styles.caption}>Good people. Great memories.{ '\n' }A fresh beginning.</Text>
       </View>
-      <View style={styles.bottom}><Text numberOfLines={1} style={styles.event}>{eventTitle}</Text><Text style={styles.zone}>{timeZone.replace(/_/g, ' ')}</Text></View>
+      <View style={styles.bottom}><Text style={styles.event}>{eventTitle}</Text><Text style={styles.zone}>{timeZone.replace(/_/g, ' ')}</Text></View>
     </SafeAreaView>
   </View>;
 }
@@ -118,7 +122,7 @@ function Firework({ index, width, height, reduced, running }: { index: number; w
     progress.stopAnimation();
     progress.setValue(reduced ? .6 : 0);
     if (reduced || !running) return;
-    const loop = Animated.loop(Animated.sequence([Animated.delay(index * 260), Animated.timing(progress, { toValue: 1, duration: 1800, easing: Easing.out(Easing.cubic), useNativeDriver: true }), Animated.delay(300)]));
+    const loop = Animated.loop(Animated.sequence([Animated.delay(index * 260), Animated.timing(progress, { toValue: 1, duration: 1800, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false }), Animated.delay(300)]));
     loop.start();
     return () => loop.stop();
   }, [index, progress, reduced, running]);
@@ -129,6 +133,6 @@ function Firework({ index, width, height, reduced, running }: { index: number; w
 }
 const styles = StyleSheet.create({
   screen: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1000, backgroundColor: '#090C18' }, safe: { flex: 1 },
-  top: { height: 68, paddingHorizontal: 27, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, brand: { fontFamily: fonts.bold, fontSize: 23, letterSpacing: -1.5, color: '#F5F1E7' }, close: { width: 31, height: 31, borderRadius: 16, backgroundColor: '#FFFFFF12', alignItems: 'center', justifyContent: 'center' }, closeText: { color: '#E9E8EF', fontSize: 23, lineHeight: 28 },
-  message: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, paddingBottom: 35 }, kicker: { color: '#B9B7C7', fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 2.3, marginBottom: 21 }, title: { color: '#FFF8E9', fontFamily: fonts.medium, textAlign: 'center', fontSize: 52, lineHeight: 57, letterSpacing: -2.8 }, year: { color: '#E9C993', fontFamily: fonts.regular, fontSize: 57, letterSpacing: -3, marginTop: 13, fontVariant: ['tabular-nums'] }, rule: { backgroundColor: '#FFFFFF26', width: 33, height: 1, marginTop: 29, marginBottom: 19 }, caption: { color: '#B9B7C7', fontFamily: fonts.regular, fontSize: 11, lineHeight: 19, textAlign: 'center' }, bottom: { paddingHorizontal: 30, paddingBottom: 23, alignItems: 'center', gap: 5 }, event: { color: '#D9D7E1', fontFamily: fonts.medium, fontSize: 11 }, zone: { color: '#89899B', fontFamily: fonts.regular, fontSize: 9 },
+  top: { minHeight: 68, paddingHorizontal: 27, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, brand: { fontFamily: fonts.bold, fontSize: 23, letterSpacing: -1.5, color: '#F5F1E7' }, close: { width: 31, height: 31, borderRadius: 16, backgroundColor: '#FFFFFF12', alignItems: 'center', justifyContent: 'center' },
+  message: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, paddingBottom: 35 }, kicker: { color: '#B9B7C7', fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 2.3, marginBottom: 21 }, title: { color: '#FFF8E9', fontFamily: fonts.medium, textAlign: 'center', fontSize: 52, lineHeight: 72, letterSpacing: -2.8 }, year: { color: '#E9C993', fontFamily: fonts.regular, fontSize: 57, letterSpacing: -3, marginTop: 13, fontVariant: ['tabular-nums'] }, rule: { backgroundColor: '#FFFFFF26', width: 33, height: 1, marginTop: 29, marginBottom: 19 }, caption: { color: '#B9B7C7', fontFamily: fonts.regular, fontSize: 11, lineHeight: 19, textAlign: 'center' }, bottom: { paddingHorizontal: 30, paddingBottom: 23, alignItems: 'center', gap: 5 }, event: { color: '#D9D7E1', fontFamily: fonts.medium, fontSize: 11 }, zone: { color: '#89899B', fontFamily: fonts.regular, fontSize: 9 },
 });

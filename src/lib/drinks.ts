@@ -8,6 +8,7 @@ export type ManualServeDetails = {
   ice: 'none' | 'light' | 'regular' | 'extra';
   glass: 'auto' | 'rocks' | 'highball' | 'wine';
   ratio: string;
+  strengthAdjusted?: boolean;
 };
 
 export type DrinkOrder = {
@@ -73,7 +74,7 @@ export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
    */
   const walkUp = order.forName?.trim() ? `Walk-up for ${order.forName.trim()}` : 'Walk-up at the bar';
   const serve = order.serve
-    ? `Serve: ${order.serve.ice} ice | ${order.serve.glass} glass | ${order.serve.ratio}`
+    ? `Serve: ${order.serve.ice} ice | ${order.serve.glass} glass | ${order.serve.ratio}\nStrength: ${order.serve.strengthAdjusted ? 'custom' : 'house'}`
     : null;
   const note = [order.unassigned ? walkUp : null, serve, order.notes?.trim()].filter(Boolean).join('\n');
   const core = {
@@ -112,6 +113,8 @@ export function manualServeDetails(notes: string | null) {
     ice: match[1].trim().replace(/ ice$/, ''),
     glass: match[2].trim().replace(/ glass$/, ''),
     ratio: match[3].trim(),
+    strengthAdjusted: /(?:^|\n)Strength: custom(?:\n|$)/.test(notes ?? '') ||
+      (!/(?:^|\n)Strength: house(?:\n|$)/.test(notes ?? '') && !['1:2', '33:67', '1:0', '0:1'].includes(match[3].trim())),
   };
 }
 

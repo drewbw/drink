@@ -1,0 +1,3 @@
+update public.price_products set name=case slug when 'tlp-8734389534972' then 'St Remy XO Extra Old French Brandy 700ml' when 'tlp-8734389469436' then 'St Remy VSOP Brandy 375ml' when 'tlp-8734389403900' then 'St Remy VSOP Brandy 1L' end where slug in ('tlp-8734389534972','tlp-8734389469436','tlp-8734389403900');
+update private.price_sources s set expected_names=case p.slug when 'tlp-8734389534972' then array['St-Rémy XO Extra Old French Brandy 700ml'] when 'tlp-8734389469436' then array['St-Rémy VSOP 375ml'] when 'tlp-8734389403900' then array['St-Rémy VSOP 1l'] end from public.price_offers o join public.price_products p on p.id=o.product_id where s.offer_id=o.id and p.slug in ('tlp-8734389534972','tlp-8734389469436','tlp-8734389403900');
+notify pgrst,'reload schema';

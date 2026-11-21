@@ -1,3 +1,5 @@
+import { MotionSurface } from '../components/MotionSurface';
+import { SmoothModal as Modal } from '../components/SmoothModal';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely } from '../navigation/actions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,7 +10,6 @@ import * as Haptics from 'expo-haptics';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -55,6 +56,7 @@ const SHELVES: Shelf[] = [
   { kind: 'alcohol', label: 'Pours', unit: 'spirits', placeholder: 'Sloe gin' },
   { kind: 'mixer', label: 'Mixers', unit: 'mixers', placeholder: 'Passionfruit' },
   { kind: 'water', label: 'Water', unit: 'waters', placeholder: 'Coconut water' },
+  { kind: 'coffee', label: 'Coffee', unit: 'coffee lines', placeholder: 'Brown sugar' },
   { kind: 'cocktail', label: 'Cocktails', unit: 'cocktails', placeholder: 'House spritz' },
 ];
 const CUSTOM_POSITION = 900;
@@ -118,6 +120,7 @@ export function BarStockScreen({ navigation, route }: Props) {
     mixer: menu.mixers.length,
     water: menu.waters.length,
     cocktail: menu.cocktails.length,
+    coffee: items.filter((item) => item.kind === 'coffee' && item.available).length,
   };
 
   /** Optimistic on purpose: a bottle that waits on the network feels like a broken shelf. */
@@ -394,13 +397,13 @@ export function BarStockScreen({ navigation, route }: Props) {
                         style={styles.slot}
                       >
                         <Bottle level={line.on ? 1 : 0} tint={line.tint} />
-                        <Text numberOfLines={2} style={[styles.slotName, line.on && styles.slotNameOn]}>{line.name}</Text>
+                        <Text style={[styles.slotName, line.on && styles.slotNameOn]}>{line.name}</Text>
                       </Pressable>
                     </Entrance>
                   ) : (
                     <Pressable accessibilityLabel="Add your own" key="add" onPress={() => setAdding(true)} style={[styles.slot, styles.slotWrap]}>
                       <GhostBottle />
-                      <Text numberOfLines={1} style={styles.slotAdd}>+ Add your own</Text>
+                      <Text style={styles.slotAdd}>+ Add your own</Text>
                     </Pressable>
                   ))}
                   {row.length < 3 ? Array.from({ length: 3 - row.length }, (_, gap) => <View key={`gap-${gap}`} style={styles.slotWrap} />) : null}
@@ -413,7 +416,7 @@ export function BarStockScreen({ navigation, route }: Props) {
       <Modal animationType="fade" onRequestClose={() => setAdding(false)} transparent visible={adding}>
         <Pressable onPress={() => setAdding(false)} style={styles.sheetBackdrop}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <Pressable style={styles.sheet}>
+            <MotionSurface pressable style={styles.sheet}>
               <Text style={styles.sheetTitle}>Add your own</Text>
               <Text style={styles.sheetCaption}>Anything the list missed. It goes straight on the menu.</Text>
               <TextInput
@@ -441,7 +444,7 @@ export function BarStockScreen({ navigation, route }: Props) {
                 <Text style={styles.addActionText}>{saving ? 'Adding' : 'Put it on the shelf'}</Text>
                 {saving ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={19} />}
               </SpringPressable>
-            </Pressable>
+            </MotionSurface>
           </KeyboardAvoidingView>
         </Pressable>
       </Modal>
@@ -463,8 +466,8 @@ function CocktailShelf({ groups, onAdd, onDrop, onToggle }: { groups: Array<{ na
             <Pressable onLongPress={() => onDrop(line)} onPress={() => onToggle(line)} style={[styles.recipe, line.on && styles.recipeOn]}>
               <View style={[styles.recipeTint, { backgroundColor: line.tint }, !line.on && styles.recipeTintOff]} />
               <View style={styles.recipeCopy}>
-                <Text numberOfLines={1} style={[styles.recipeName, line.on && styles.recipeNameOn]}>{line.name}</Text>
-                {line.detail ? <Text numberOfLines={1} style={[styles.recipeDetail, line.on && styles.recipeDetailOn]}>{line.detail}</Text> : null}
+                <Text style={[styles.recipeName, line.on && styles.recipeNameOn]}>{line.name}</Text>
+                {line.detail ? <Text style={[styles.recipeDetail, line.on && styles.recipeDetailOn]}>{line.detail}</Text> : null}
               </View>
               <WiggleIcon color={line.on ? colors.inverse : colors.faint} name={line.on ? 'checkmark-circle' : 'ellipse-outline'} size={20} />
             </Pressable>
@@ -490,21 +493,21 @@ function chunk(lines: Line[], size: number, withAddSlot: boolean) {
 const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
   screen: { flex: 1, backgroundColor: colors.canvas },
-  header: { height: 58, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { minHeight: 58, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 1.8 },
+  wordmark: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 10, letterSpacing: 1.8 },
   content: { paddingHorizontal: 24, paddingTop: 14, paddingBottom: 48 },
-  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 36, lineHeight: 44, letterSpacing: -1.7 },
+  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 36, lineHeight: 50, letterSpacing: -1.7 },
   fullMenuRow: { minHeight: 58, borderRadius: 19, backgroundColor: colors.surface, paddingHorizontal: 17, marginTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   fullMenuLabel: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
 
   switchRail: { flexGrow: 0, marginHorizontal: -24, marginTop: 18 },
   switchTrack: { gap: 7, paddingHorizontal: 24 },
-  switchPill: { height: 42, paddingLeft: 16, paddingRight: 9, borderRadius: 14, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  switchPill: { minHeight: 42, paddingLeft: 16, paddingRight: 9, borderRadius: 14, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 9 },
   switchPillOn: { backgroundColor: colors.ink, borderColor: colors.ink },
-  switchText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11.5 },
+  switchText: { color: colors.muted, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 11.5 },
   switchTextOn: { color: colors.inverse },
-  switchCount: { minWidth: 24, height: 22, borderRadius: 8, paddingHorizontal: 6, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  switchCount: { minWidth: 24, minHeight: 22, borderRadius: 8, paddingHorizontal: 6, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   switchCountOn: { backgroundColor: colors.onInkLine },
   switchCountText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10 },
   switchCountTextOn: { color: colors.inverse },
@@ -512,7 +515,7 @@ const styles = StyleSheet.create({
   tally: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 24 },
   tallyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12 },
   tallyNumber: { color: colors.ink, fontFamily: fonts.medium, fontSize: 20, letterSpacing: -.7 },
-  clear: { height: 30, paddingHorizontal: 12, borderRadius: 10, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  clear: { minHeight: 30, paddingHorizontal: 12, borderRadius: 10, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   clearText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: .6 },
 
   group: { marginTop: 26 },
@@ -525,9 +528,9 @@ const styles = StyleSheet.create({
   shelfPlank: { position: 'absolute', left: -6, right: -6, bottom: 34, height: 2, borderRadius: 1, backgroundColor: colors.line },
   slotWrap: { flex: 1 },
   slot: { alignItems: 'center' },
-  slotName: { height: 28, color: colors.faint, fontFamily: fonts.medium, fontSize: 10, lineHeight: 13, textAlign: 'center', marginTop: 8, paddingHorizontal: 2 },
+  slotName: { minHeight: 28, color: colors.faint, fontFamily: fonts.medium, fontSize: 10, lineHeight: 14, textAlign: 'center', marginTop: 8, paddingHorizontal: 2 },
   slotNameOn: { color: colors.ink, fontFamily: fonts.semibold },
-  slotAdd: { height: 28, color: colors.muted, fontFamily: fonts.semibold, fontSize: 9.5, lineHeight: 13, textAlign: 'center', marginTop: 8 },
+  slotAdd: { minHeight: 28, color: colors.muted, fontFamily: fonts.semibold, fontSize: 9.5, lineHeight: 13, textAlign: 'center', marginTop: 8 },
 
   recipeList: { gap: 6, marginTop: 14 },
   recipe: { minHeight: 64, borderRadius: 20, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
@@ -540,16 +543,16 @@ const styles = StyleSheet.create({
   recipeDetail: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 3 },
   recipeDetailOn: { color: colors.onInk },
   recipeEmpty: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 14 },
-  recipeAdd: { height: 56, borderRadius: 19, borderWidth: 1, borderColor: colors.line, borderStyle: 'dashed', marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  recipeAdd: { minHeight: 56, paddingVertical: 8, borderRadius: 19, borderWidth: 1, borderColor: colors.line, borderStyle: 'dashed', marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   recipeAddText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
 
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
   sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingTop: 26, paddingBottom: 30 },
-  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 33, letterSpacing: -1.2 },
+  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 38, letterSpacing: -1.2 },
   sheetCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, marginTop: 7, marginBottom: 20 },
-  input: { height: 54, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 16, color: colors.ink, fontFamily: fonts.medium, fontSize: 13 },
+  input: { minHeight: 54, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 16, color: colors.ink, fontFamily: fonts.medium, fontSize: 13 },
   inputStacked: { marginTop: 7 },
-  addAction: { height: 58, borderRadius: 19, backgroundColor: colors.ink, paddingHorizontal: 19, marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  addAction: { minHeight: 58, borderRadius: 19, backgroundColor: colors.ink, paddingHorizontal: 19, marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   addActionText: { flex: 1, marginRight: 12, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
   dimmed: { opacity: .45 },
 });

@@ -1,0 +1,458 @@
+import { MomentEmojiPicker } from '../components/MomentEmojiPicker';
+import { ModalPresence } from '../components/SmoothModal';
+import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, AppState, BackHandler, PanResponder, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type FlatListProps } from 'react-native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
+import { goHomeSafely, slideHomeFromMoments } from '../navigation/actions';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import { MomentMedia } from '../components/MomentMedia';
+import { MomentActivitySheet, MomentSettingsSheet, MomentSheet, momentSheetStyles as sheet } from '../components/MomentSheets';
+import { MomentReactionBurst, type BurstOrigin } from '../components/MomentReactionBurst';
+import { VerifiedBadge } from '../components/VerifiedBadge';
+import { ProfileFlag } from '../components/ProfileFlag';
+import { useVerifiedMember } from '../lib/verifiedMembers';
+import Reanimated, { Easing as ReEasing, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import { MomentGallery } from '../components/MomentGallery';
+import { MomentFeedPager, type MomentPagerHandle } from '../components/MomentFeedPager';
+import { useReducedMotion } from '../lib/motionPreferences';
+import { prefetchUpcomingMoments } from '../lib/momentImagePreload';
+import { ProfileAvatar } from '../components/ProfileAvatar';
+import { AppAlert as Alert } from '../lib/dialogs';
+import { errorText } from '../lib/errors';
+import { getFriends, type FriendProfile } from '../lib/friends';
+import { getSessionUser, supabase } from '../lib/supabase';
+import { deleteMoment, downloadMoment, getMomentSettings, getMomentSummary, getMoments, markMomentSeen, reactToMoment, reportMoment, setMomentRelation, type Moment, type MomentFeedMode, type MomentSettings, type MomentSummary } from '../lib/moments';
+import { mergeRecentEmoji, validMomentEmoji } from '../lib/momentDesign';
+import { syncMomentWidget } from '../lib/momentWidget';
+import { colors, fonts } from '../theme';
+import type { RootStackParamList } from '../navigation/types';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'Moments'>;
+const screenMode = (mode?: MomentFeedMode): MomentFeedMode => mode === 'library' || mode === 'archive' ? 'library' : 'feed';
+export function MomentsScreen({ navigation, route }: Props) {
+  const reduced = useReducedMotion();
+  const insets = useSafeAreaInsets();
+  const headerHeight = insets.top + 48;
+  const dockClearance = insets.bottom;
+  const warmedImages = useRef(new Set<string>());
+  const publicLatest = useRef<string | null | undefined>(undefined);
+  const [mode, setMode] = useState<MomentFeedMode>(screenMode(route.params?.mode));
+  const [archivePostId, setArchivePostId] = useState<string | null>(null);
+  const galleryOffset = useRef(0);
+  const preserveOnFocus = useRef(false);
+  const rememberGalleryOffset = useCallback((offset: number) => { galleryOffset.current = offset; }, []);
+  const detailReveal = useRef(new Animated.Value(1)).current;
+  const [posts, setPosts] = useState<Moment[]>([]);
+  const postsRef = useRef(posts); postsRef.current = posts;
+  const archivePost = mode === 'library' ? posts.find((post) => post.id === archivePostId) : undefined;
+  useEffect(() => {
+    if (!archivePostId || reduced) { detailReveal.setValue(1); return; }
+    detailReveal.setValue(.96);
+    const entrance = Animated.spring(detailReveal, { toValue: 1, damping: 25, stiffness: 260, mass: .75, useNativeDriver: true });
+    entrance.start(); return () => entrance.stop();
+  }, [archivePostId, reduced, detailReveal]);
+  const [settings, setSettings] = useState<MomentSettings | null>(null);
+  const [summary, setSummary] = useState<MomentSummary | null>(null);
+  const [newMoments, setNewMoments] = useState(false);
+  const unseenRef = useRef<number | null>(null);
+  const [friends, setFriends] = useState<FriendProfile[]>([]);
+  const [height, setHeight] = useState(0);
+  const pageGap = 0;
+  const pageStride = height + pageGap;
+  const pageSeparator = useMemo(() => <View style={{ height: pageGap }} />, [pageGap]);
+  const [current, setCurrent] = useState<string | null>(null);
+  const currentRef = useRef(current); currentRef.current = current;
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [more, setMore] = useState(false);
+  const [active, setActive] = useState(AppState.currentState === 'active');
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (focused && active && mode === 'feed') void prefetchUpcomingMoments(posts, current, warmedImages.current);
+  }, [focused, active, mode, posts, current]);
+  const [activity, setActivity] = useState<Moment | null>(null);
+  const [options, setOptions] = useState<Moment | null>(null);
+  const [emojiPost, setEmojiPost] = useState<Moment | null>(null);
+  const [emoji, setEmoji] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const reacting = useRef(new Set<string>());
+  const [burst, setBurst] = useState<{ id: number; emoji: string; origin?: BurstOrigin; heroAt?: BurstOrigin } | null>(null);
+  const burstSequence = useRef(0);
+  const finishBurst = useCallback((id: number) => setBurst((currentBurst) => currentBurst?.id === id ? null : currentBurst), []);
+  useEffect(() => { if (!focused || !active) setBurst(null); }, [focused, active]);
+  const loadVersion = useRef(0);
+  const loadingPage = useRef(false);
+  const initialPost = useRef(route.params?.postId);
+  const handledIntent = useRef<string | null>(null);
+  const list = useRef<MomentPagerHandle>(null);
+  const previousStride = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    if (previousStride.current && height && previousStride.current !== pageStride) {
+      const index = Math.max(0, postsRef.current.findIndex((post) => post.id === currentRef.current));
+      list.current?.scrollToOffset({ offset: index * pageStride, animated: false });
+    }
+    previousStride.current = height ? pageStride : 0;
+  }, [height, pageStride]);
+  const modalOpen = Boolean(activity || options || emojiPost || settingsOpen);
+  useFocusEffect(useCallback(() => {
+    if (!archivePost || modalOpen) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { setArchivePostId(null); return true; });
+    return () => back.remove();
+  }, [archivePost?.id, modalOpen]));
+  const beginScroll = useCallback(() => setBurst(null), []);
+  const refresh = useCallback(async (append = false) => {
+    if (append && (loadingPage.current || !postsRef.current.length)) return;
+    const version = append ? loadVersion.current : ++loadVersion.current;
+    loadingPage.current = true;
+    if (!append) { setRefreshing(true); setFailed(false); setNewMoments(false); }
+    try {
+      const page = await getMoments(mode, append ? postsRef.current.at(-1) : undefined);
+      let next = page.posts;
+      const target = initialPost.current;
+      if (!append && target) {
+        initialPost.current = undefined;
+        if (!next.some((post) => post.id === target)) {
+          const targeted = await getMoments(mode, undefined, target);
+          next = [...targeted.posts, ...next];
+          if (!targeted.posts.length) Alert.alert('Moment unavailable', 'It may have expired or been deleted.');
+        } else next = [...next.filter((post) => post.id === target), ...next.filter((post) => post.id !== target)];
+      }
+      if (!mounted.current || version !== loadVersion.current) return;
+      setPosts((previous) => append ? [...previous, ...next.filter((post) => !previous.some((old) => old.id === post.id))] : next);
+      if (!append) { setCurrent(next[0]?.id ?? null); list.current?.scrollToOffset({ offset: 0, animated: false }); }
+      setMore(page.hasMore);
+    } catch { if (mounted.current && version === loadVersion.current) setFailed(true); }
+    finally { if (mounted.current && version === loadVersion.current) { setLoading(false); setRefreshing(false); loadingPage.current = false; } }
+  }, [mode]);
+  const refreshRef = useRef(refresh); refreshRef.current = refresh;
+  const loadMeta = useCallback(async () => {
+    const results = await Promise.allSettled([getMomentSettings(), getMomentSummary(), getFriends()]);
+    if (!mounted.current) return;
+    if (results[0].status === 'fulfilled') setSettings(results[0].value);
+    if (results[1].status === 'fulfilled') { setSummary(results[1].value); unseenRef.current = results[1].value.unseen; publicLatest.current = results[1].value.public_latest; }
+    if (results[2].status === 'fulfilled') setFriends(results[2].value);
+  }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; loadVersion.current++; }; }, []);
+  useFocusEffect(useCallback(() => {
+    const intent = `${route.params?.postId ?? ''}:${route.params?.refreshKey ?? ''}`;
+    const newIntent = handledIntent.current !== intent;
+    if (newIntent) {
+      handledIntent.current = intent;
+      initialPost.current = route.params?.postId;
+      const requestedMode = (route.params?.mode || route.params?.postId) ? screenMode(route.params?.mode) : undefined;
+      if (requestedMode && requestedMode !== mode) { setArchivePostId(null); setPosts([]); setCurrent(null); setLoading(true); setMode(requestedMode); return; }
+    }
+    if (preserveOnFocus.current && !newIntent) {
+      preserveOnFocus.current = false;
+      setPosts((items) => mode === 'library' ? items : items.filter((post) => Date.parse(post.expires_at) > Date.now()));
+      void loadMeta(); return;
+    }
+    preserveOnFocus.current = false;
+    void refreshRef.current(); void loadMeta(); void syncMomentWidget().catch(() => undefined);
+  }, [loadMeta, mode, route.params?.refreshKey, route.params?.postId, route.params?.mode]));
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      setActive(state === 'active');
+      if (state === 'active' && focused) { void refreshRef.current(); void loadMeta(); }
+    });
+    return () => subscription.remove();
+  }, [focused, loadMeta]);
+  useEffect(() => {
+    if (!focused || !active) return;
+    const timer = setInterval(() => {
+      void getMomentSummary().then((next) => {
+        if (!mounted.current) return;
+        const newDelivery = unseenRef.current !== null && next.unseen > unseenRef.current;
+        const newPublic = publicLatest.current !== undefined && next.public_latest !== publicLatest.current && Boolean(next.public_latest);
+        if (mode === 'feed' && (newDelivery || newPublic)) setNewMoments(true);
+        publicLatest.current = next.public_latest; unseenRef.current = next.unseen; setSummary(next);
+      }).catch(() => undefined);
+      setPosts((previous) => mode === 'library' ? previous : previous.filter((post) => Date.parse(post.expires_at) > Date.now()));
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [mode, focused, active]);
+  useEffect(() => {
+    if (!focused || !active || !supabase) return;
+    const client = supabase;
+    let live = true;
+    let channel: ReturnType<typeof client.channel> | null = null;
+    void getSessionUser().then(({ data }) => {
+      if (!live || !data.user) return;
+      channel = client.channel(`moments:${data.user.id}`, { config: { private: true } }).on('broadcast', { event: 'change' }, ({ payload }) => {
+        if (!live) return;
+        if (payload.kind === 'deleted') setPosts((items) => items.filter((post) => post.id !== payload.postId));
+        else if (payload.kind === 'new') { setNewMoments(true); void syncMomentWidget().catch(() => undefined); }
+        else if (payload.kind === 'activity') { const post = postsRef.current.find((item) => item.id === payload.postId); if (post) void renewRef.current(post); }
+        else if (payload.kind === 'preferences') { void loadMeta(); void refreshRef.current(); }
+      }).subscribe();
+    }).catch(() => undefined);
+    return () => { live = false; if (channel) void client.removeChannel(channel); };
+  }, [focused, active, loadMeta]);
+  const onViewableItemsChanged = useRef(({ viewableItems }: Parameters<NonNullable<FlatListProps<Moment>['onViewableItemsChanged']>>[0]) => {
+    const visible = viewableItems.find((item) => item.isViewable);
+    setCurrent(visible?.item.id ?? null);
+  }).current;
+  const react = useCallback(async (post: Moment, value: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => {
+    if (reacting.current.has(post.id) || !post.can_react) return;
+    reacting.current.add(post.id);
+    const previous = post.my_reaction;
+    const burstId = ++burstSequence.current;
+    setBurst(value ? { id: burstId, emoji: value, origin, heroAt } : null);
+    setPosts((items) => items.map((item) => item.id === post.id ? { ...item, my_reaction: value } : item));
+    if (!value) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    try {
+      await reactToMoment(post.id, value);
+      if (mounted.current && value) setSettings((old) => old ? { ...old, recent_emoji: mergeRecentEmoji(old.recent_emoji, value) } : old);
+    } catch (error) {
+      if (mounted.current) { finishBurst(burstId); setPosts((items) => items.map((item) => item.id === post.id ? { ...item, my_reaction: previous } : item)); Alert.alert('Couldn’t send reaction', errorText(error)); }
+    } finally { reacting.current.delete(post.id); }
+  }, [finishBurst]);
+  const seen = useCallback((id: string) => setPosts((items) => items.map((item) => item.id === id ? { ...item, seen_at: new Date().toISOString() } : item)), []);
+  const renew = useCallback(async (post: Moment) => {
+    try {
+      const { posts: renewed } = await getMoments(post.is_mine ? Date.parse(post.expires_at) > Date.now() ? 'mine' : 'archive' : 'friends', undefined, post.id);
+      if (!mounted.current) return;
+      setPosts((items) => items.flatMap((item) => item.id !== post.id ? [item] : renewed));
+    } catch { /* The card retains an explicit retry affordance. */ }
+  }, []);
+  const renewRef = useRef(renew); renewRef.current = renew;
+  const setRelation = async (post: Moment, patch: { hidden?: boolean; muted?: boolean; blocked?: boolean }) => {
+    if (actionBusy) return; setActionBusy(true);
+    try { setSettings(await setMomentRelation(post.author_id, patch)); setOptions(null); if (patch.hidden || patch.blocked) setPosts((items) => items.filter((item) => item.author_id !== post.author_id)); void syncMomentWidget().catch(() => undefined); }
+    catch (error) { Alert.alert('Couldn’t update friend', errorText(error)); } finally { setActionBusy(false); }
+  };
+  const remove = (post: Moment) => Alert.alert('Delete this moment?', 'It will be removed from Moments. Saved copies cannot be recalled.', [{ text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => {
+    if (actionBusy) return; setActionBusy(true);
+    void deleteMoment(post.id).then(() => { setPosts((items) => items.filter((item) => item.id !== post.id)); setOptions(null); void syncMomentWidget().catch(() => undefined); }).catch((error) => Alert.alert('Couldn’t finish deletion', errorText(error))).finally(() => setActionBusy(false));
+  } }]);
+  const selectMode = (next: MomentFeedMode) => { if (next === mode) { setArchivePostId(null); return; } initialPost.current = undefined; setArchivePostId(null); setBurst(null); setLoading(true); setPosts([]); setCurrent(null); setMode(next); };
+  const openProfile = useCallback((post: Moment) => { preserveOnFocus.current = true; setBurst(null); navigation.navigate('Profile', post.is_mine ? undefined : { profileId: post.author_id }); }, [navigation]);
+  const openEmoji = useCallback((post: Moment) => { setEmoji(''); setEmojiPost(post); }, []);
+  // Reply in chat, quoting the moment (like replying to a WhatsApp status).
+  const replyToMoment = useCallback((post: Moment) => {
+    preserveOnFocus.current = true; setBurst(null);
+    navigation.navigate('Chat', { peerId: post.author_id, replyMoment: { id: post.id, author_id: post.author_id, author_name: post.author_name, kind: post.kind, caption: post.caption ?? '', thumbnail_path: post.thumbnail_path, thumbnail_url: post.thumbnail_url } });
+  }, [navigation]);
+  const recent = useMemo(() => [...new Set([...(settings?.recent_emoji ?? []), '😂', '🥹', '🔥'])].filter((value) => value !== '❤️').slice(0, 3), [settings?.recent_emoji]);
+  const renderCard = useCallback(({ item }: { item: Moment }) => <MomentCard post={item} height={height} bottomInset={dockClearance} active={focused && active && !modalOpen && current === item.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} onReply={replyToMoment} />, [height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, replyToMoment]);
+  const immersive = mode === 'feed' || Boolean(archivePost);
+  const lastHeaderId = useRef<string | null>(null);
+  if (current) lastHeaderId.current = current;
+  const headerPost = immersive ? archivePost ?? posts.find((post) => post.id === (current ?? lastHeaderId.current)) ?? posts[0] : undefined;
+  const homeSwipe = useMemo(() => {
+    // Commit mid-drag as soon as the intent is clear, instead of waiting for the finger to lift.
+    let fired = false;
+    const go = () => { if (fired) return; fired = true; slideHomeFromMoments(navigation); };
+    return PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_event, gesture) => !modalOpen && gesture.numberActiveTouches === 1 && gesture.dx > 10 && gesture.dx > Math.abs(gesture.dy) * 1.8,
+      onPanResponderGrant: () => { fired = false; },
+      onPanResponderMove: (_event, gesture) => { if (gesture.dx > 34 && gesture.dx > Math.abs(gesture.dy) * 1.5) go(); },
+      onPanResponderRelease: (_event, gesture) => { if (gesture.dx > 34 || (gesture.dx > 14 && gesture.vx > .25)) go(); },
+    });
+  }, [modalOpen, navigation]);
+  return <View style={[s.screen, immersive && s.screenDark]} {...homeSwipe.panHandlers}>
+    <StatusBar style={immersive ? "light" : "dark"} />
+    <View style={s.feed} onLayout={(event) => setHeight(Math.max(0, Math.round(event.nativeEvent.layout.height)))}>
+      {newMoments && mode === 'feed' ? <Pressable accessibilityRole="button" onPress={() => void refresh()} style={[s.newMoments, { top: headerHeight + 14 }]}><Ionicons name="arrow-up" size={13} color={colors.ink} /><Text style={s.newMomentsText}>New moments</Text></Pressable> : null}
+      {height > 0 && posts.length ? (mode === 'library' ? archivePost ? <Animated.View style={{ flex: 1, transform: [{ scale: detailReveal }] }}>{renderCard({ item: archivePost })}</Animated.View> : <MomentGallery topInset={headerHeight} bottomInset={dockClearance} initialOffset={galleryOffset.current} onOffset={rememberGalleryOffset} posts={posts} refreshing={refreshing} onRefresh={() => void refresh()} onMore={() => { if (more) void refresh(true); }} onOpen={(post) => { setCurrent(post.id); setArchivePostId(post.id); }} /> : <MomentFeedPager ref={list} pageHeight={pageStride} ItemSeparatorComponent={pageSeparator} headerHeight={0} reduced={reduced} enabled={focused && active && !modalOpen} onSwipeStart={beginScroll} data={posts} renderItem={renderCard} keyExtractor={(post) => post.id} contentContainerStyle={{ paddingTop: 0 }} progressViewOffset={headerHeight} bounces={false} overScrollMode="never" showsVerticalScrollIndicator={false} initialNumToRender={2} maxToRenderPerBatch={2} windowSize={5} removeClippedSubviews={false} onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={{ itemVisiblePercentThreshold: 85 }} getItemLayout={(_data, index) => ({ length: height, offset: pageStride * index, index })} onEndReachedThreshold={.6} onEndReached={() => { if (more) void refresh(true); }} refreshing={refreshing} onRefresh={() => void refresh()} ListFooterComponent={loadingPage.current && more ? <ActivityIndicator color={colors.ink} style={{ height: 38 }} /> : undefined} />) : loading ? <View style={s.empty}><ActivityIndicator color={colors.ink} /></View> : <View style={s.empty}>
+        {failed ? <><Ionicons name="cloud-offline-outline" size={36} color="#BDBDB5" /><Text style={s.emptyTitle}>Couldn’t load moments</Text><Pressable accessibilityRole="button" onPress={() => void refresh()} style={s.emptyAction}><Text style={s.emptyActionText}>Retry</Text><Ionicons name="refresh-outline" size={18} color={colors.ink} /></Pressable></> : <Pressable accessibilityRole="button" accessibilityLabel="Upload photo or video" onPress={() => navigation.navigate('MomentCamera', { pick: true })} style={s.emptyUpload}><Ionicons name="images-outline" size={30} color={colors.ink} /></Pressable>}
+      </View>}
+    </View>
+    {failed && posts.length ? <Pressable accessibilityRole="button" onPress={() => void refresh()} style={[s.retry, { bottom: dockClearance + 8 }]}><Text style={s.retryText}>Couldn’t refresh. Tap to retry.</Text></Pressable> : null}
+    <View pointerEvents="box-none" style={[s.headerOverlay, { height: headerHeight }]}>
+      <View pointerEvents="box-none" style={[s.header, { paddingTop: insets.top + 3, height: headerHeight }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Home" onPress={() => goHomeSafely(navigation)} style={s.icon}><Ionicons name="home-outline" size={23} color={immersive ? "#FFFFFF" : colors.ink} /></Pressable>
+        <View style={{ flex: 1 }} />
+        {!headerPost && mode === 'library' && summary && summary.streak > 0 ? <View accessibilityLabel={`${summary.streak} day posting streak`} style={s.streak}><Ionicons name="flame" size={16} color="#C17036" /><Text style={s.streakText}>{summary.streak}</Text></View> : null}
+        {!headerPost && mode === 'library' ? <Pressable accessibilityRole="button" accessibilityLabel="Moment settings" onPress={() => { if (settings) setSettingsOpen(true); else void loadMeta(); }} style={s.icon}><Ionicons name="settings-outline" size={22} color={colors.ink} /></Pressable> : null}
+        {!headerPost ? <Pressable accessibilityRole="button" accessibilityLabel={mode === 'library' ? 'Show moments feed' : 'Your moments archive'} onPress={() => selectMode(mode === 'library' ? 'feed' : 'library')} style={s.icon}><Ionicons name={mode === 'library' ? 'albums-outline' : 'grid-outline'} size={21} color={immersive ? '#FFFFFF' : colors.ink} /></Pressable> : null}
+        <Pressable accessibilityRole="button" accessibilityLabel="Add moment" onPress={() => navigation.navigate('MomentCamera')} style={s.icon}><Ionicons name="add" size={28} color={immersive ? '#FFFFFF' : colors.ink} /></Pressable>
+      </View>
+    </View>
+    {archivePost ? <Pressable accessibilityRole="button" accessibilityLabel="Back to archive" onPress={() => setArchivePostId(null)} style={[s.archiveBack, { top: headerHeight + 8 }]}><Ionicons name="arrow-back" size={22} color="#FFFFFF" /></Pressable> : null}
+    {burst ? <MomentReactionBurst key={burst.id} id={burst.id} emoji={burst.emoji} origin={burst.origin} heroAt={burst.heroAt} onFinished={finishBurst} /> : null}
+    <ModalPresence>{activity ? <MomentActivitySheet post={activity} close={() => setActivity(null)} /> : null}</ModalPresence>
+    <ModalPresence>{settingsOpen && settings ? <MomentSettingsSheet settings={settings} friends={friends} onSettings={(next) => { setSettings(next); void refresh(); }} close={() => setSettingsOpen(false)} /> : null}</ModalPresence>
+    <ModalPresence>{emojiPost ? <MomentEmojiPicker close={() => setEmojiPost(null)} onPick={(value) => { void react(emojiPost, value); setEmojiPost(null); }} /> : null}</ModalPresence>
+    <ModalPresence>{options ? <MomentSheet title="Moment" close={() => setOptions(null)}>
+      <Option icon="grid-outline" title="Your moments archive" disabled={actionBusy} onPress={() => { setOptions(null); selectMode('library'); }} />
+      <Option icon="download-outline" title="Save to photos" disabled={actionBusy} onPress={() => { setActionBusy(true); void downloadMoment(options).then(() => { setOptions(null); Alert.alert('Saved', 'This moment is in your photos.'); }).catch((error) => Alert.alert('Couldn’t save', errorText(error))).finally(() => setActionBusy(false)); }} />
+      {options.is_mine ? <><Option icon="eye-outline" title="Views & reactions" disabled={actionBusy} onPress={() => { setActivity(options); setOptions(null); }} /><Option icon="trash-outline" title="Delete moment" disabled={actionBusy} onPress={() => remove(options)} /></> : <>
+        <Option icon="notifications-off-outline" title="Mute notifications" disabled={actionBusy} onPress={() => void setRelation(options, { muted: true })} />
+        <Option icon="eye-off-outline" title="Hide their moments" disabled={actionBusy} onPress={() => void setRelation(options, { hidden: true })} />
+        <Option icon="flag-outline" title="Report moment" disabled={actionBusy} onPress={() => Alert.alert('Report this moment', 'Choose the reason. Reports are stored for review.', [{ text: 'Cancel', style: 'cancel' }, ...['Harassment or bullying', 'Unsafe or harmful content', 'Spam'].map((reason) => ({ text: reason, onPress: () => { setActionBusy(true); void reportMoment(options.id, reason).then(() => { setOptions(null); Alert.alert('Report received', 'Your report has been saved.'); }).catch((error) => Alert.alert('Couldn’t report', errorText(error))).finally(() => setActionBusy(false)); } }))])} />
+        <Option icon="ban-outline" title="Block future sharing" disabled={actionBusy} onPress={() => Alert.alert('Block future sharing?', 'New posts, reactions and notifications will stop. Earlier posts keep their original access until expiry.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Block', style: 'destructive', onPress: () => void setRelation(options, { blocked: true }) }])} />
+      </>}
+    </MomentSheet> : null}</ModalPresence>
+  </View>;
+}
+function Option({ icon, title, disabled, onPress }: { icon: keyof typeof Ionicons.glyphMap; title: string; disabled: boolean; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={s.option}><Ionicons name={icon} size={19} color={colors.muted} /><Text style={s.optionText}>{title}</Text></Pressable>;
+}
+type CardProps = { post: Moment; height: number; bottomInset: number; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; onReply: (post: Moment) => void };
+const MomentCard = memo(function MomentCard({ post, height, bottomInset, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, onReply }: CardProps) {
+  const insets = useSafeAreaInsets();
+  const headerHeight = insets.top + 48;
+  const [loaded, setLoaded] = useState(false);
+  const sent = useRef(false);
+  const renewAt = useRef(0);
+  const lastTap = useRef(0);
+  const ready = useCallback(() => setLoaded(true), []);
+  const failed = useCallback(() => { setLoaded(false); if (Date.now() - renewAt.current > 30_000) { renewAt.current = Date.now(); onRenew(post); } }, [onRenew, post]);
+  useEffect(() => { setLoaded(false); sent.current = false; }, [post.id, post.media_url]);
+  useEffect(() => {
+    if (!active || !loaded || post.is_mine || post.seen_at || sent.current) return;
+    const timer = setTimeout(() => {
+      sent.current = true;
+      void markMomentSeen(post.id).then(() => onSeen(post.id)).catch(() => { sent.current = false; });
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [active, loaded, post.id, post.is_mine, post.seen_at, onSeen]);
+  const quickReactions = post.my_reaction && post.my_reaction !== '❤️' && !recent.includes(post.my_reaction)
+    ? [post.my_reaction, ...recent].slice(0, 3) : recent.slice(0, 3);
+  // WhatsApp-style: media shaped like the phone screen (9:16 and taller) plays edge to edge,
+  // with the header and caption over a soft fade. Everything else is shown whole on ink.
+  const [aspect, setAspect] = useState<number | null>(null);
+  const [footerHeight, setFooterHeight] = useState(0);
+  useEffect(() => { setAspect(null); }, [post.id, post.media_url]);
+  const fullBleed = aspect !== null && aspect >= .42 && aspect <= .62;
+  return <View style={[s.page, { height }]}>
+    <View style={s.card}>
+      <View style={[s.mediaFrame, fullBleed ? s.mediaFull : { top: headerHeight, bottom: footerHeight }]}>
+        <MomentMedia uri={post.media_url} thumbnail={post.thumbnail_url} kind={post.kind} active={active} fit={fullBleed ? 'cover' : 'contain'} onAspect={setAspect} controlsTop={fullBleed ? headerHeight + 8 : 8} onReady={ready} onError={failed} />
+      </View>
+      {fullBleed ? <>
+        <LinearGradient pointerEvents="none" colors={['#00000073', '#00000000']} style={[s.fadeTop, { height: headerHeight + 56 }]} />
+        <LinearGradient pointerEvents="none" colors={['#00000000', '#0000008C']} style={[s.fadeBottom, { height: footerHeight + 90 }]} />
+      </> : null}
+      <View pointerEvents="box-none" style={[s.senderBand, { height: headerHeight, paddingTop: insets.top + 3 }]}><MomentAuthor post={post} onPress={() => onProfile(post)} /></View>
+      <View pointerEvents="box-none" style={s.stage}>
+        {post.kind === 'photo' ? <Pressable accessibilityLabel="Double tap to send a heart" onPress={(event) => { const now = Date.now(); const at = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }; if (now - lastTap.current < 300 && post.can_react) onReaction(post, '❤️', at, at); lastTap.current = now; }} style={StyleSheet.absoluteFill} /> : null}
+        <View pointerEvents="box-none" style={s.reactions}>
+          {!post.is_mine && post.can_react ? <>
+            <ReactionButton label={post.my_reaction === '❤️' ? 'Remove heart reaction' : 'Send heart reaction'} selected={post.my_reaction === '❤️'} onPress={(at) => onReaction(post, post.my_reaction === '❤️' ? null : '❤️', at)}>
+              <Ionicons name={post.my_reaction === '❤️' ? 'heart' : 'heart-outline'} size={31} color={post.my_reaction === '❤️' ? '#FF5C6C' : '#FFFFFF'} style={s.iconShadow} />
+            </ReactionButton>
+            {quickReactions.map((value) => <ReactionButton key={value} label={`React ${value}`} selected={post.my_reaction === value} onPress={(at) => onReaction(post, post.my_reaction === value ? null : value, at)}><Text allowFontScaling={false} style={[s.emoji, post.my_reaction === value && s.emojiChosen]}>{value}</Text></ReactionButton>)}
+            <ReactionButton label="Choose any emoji reaction" selected={false} onPress={() => onEmoji(post)}><Ionicons name="add" size={34} color="#FFFFFF" style={s.iconShadow} /></ReactionButton>
+          </> : null}
+          {!post.is_mine ? <ReactionButton label={`Reply to ${post.author_name} in chat`} selected={false} onPress={() => onReply(post)}><Ionicons name="chatbubble-outline" size={26} color="#FFFFFF" style={s.iconShadow} /></ReactionButton> : null}
+          <ReactionButton label="Moment options" selected={false} onPress={() => onOptions(post)}><Ionicons name="ellipsis-horizontal" size={26} color="#FFFFFF" style={s.iconShadow} /></ReactionButton>
+        </View>
+      </View>
+      <View onLayout={(event) => { const next = Math.round(event.nativeEvent.layout.height); setFooterHeight((value) => value === next ? value : next); }} style={[s.footer, fullBleed && s.footerOver, { paddingBottom: bottomInset + 14 }]}>
+        {post.caption ? <Text style={[s.caption, fullBleed && s.captionOver]}>{post.caption}</Text> : null}
+        {post.is_mine ? <Pressable accessibilityRole="button" accessibilityLabel="View private views and reactions" onPress={() => onActivity(post)} style={s.privateActivity}><Ionicons name="eye-outline" size={18} color="#FFFFFFCC" /><Text style={s.activityText}>{post.view_count ?? 0}</Text><Ionicons name="heart-outline" size={17} color="#FFFFFFCC" /><Text style={s.activityText}>{post.reaction_count ?? 0}</Text><Ionicons name="chevron-up" size={15} color="#FFFFFF88" /></Pressable> : null}
+      </View>
+    </View>
+  </View>;
+});
+const INK = '#11110F';
+
+function timeAgo(iso: string) {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return hours < 48 ? 'Yesterday' : new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'short' }).format(new Date(iso));
+}
+
+/** Sender line, WhatsApp-style: avatar, name with the blue tick when earned, and when it was posted. */
+function MomentAuthor({ post, onPress }: { post: Moment; onPress: () => void }) {
+  const verified = useVerifiedMember(post.author_id);
+  const name = post.is_mine ? 'My moment' : post.author_name;
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${post.is_mine ? 'Open your profile' : `Open ${post.author_name}'s profile`}${verified ? ', verified' : ''}`} onPress={onPress} style={s.author}>
+    <ProfileAvatar name={post.author_name} uri={post.avatar_url} size={32} inverse />
+    <View style={s.authorCopy}>
+      <View style={s.authorLine}>
+        <Text numberOfLines={1} style={s.authorName}>{name}</Text>
+        {verified ? <VerifiedBadge size={15} /> : null}
+        <ProfileFlag profileId={post.author_id} size={12} />
+      </View>
+      <Text numberOfLines={1} style={s.authorTime}>{timeAgo(post.published_at)}</Text>
+    </View>
+  </Pressable>;
+}
+
+/** Reaction buttons squash on touch and spring past full size when a reaction fires. */
+function ReactionButton({ label, selected, onPress, children }: { label: string; selected: boolean; onPress: (at: BurstOrigin) => void; children: React.ReactNode }) {
+  const pop = useSharedValue(1);
+  const style = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
+  return <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={label}
+    accessibilityState={{ selected }}
+    hitSlop={4}
+    onPressIn={() => { pop.value = withTiming(.78, { duration: 90, easing: ReEasing.out(ReEasing.quad) }); }}
+    onPressOut={() => { pop.value = withSpring(1, { damping: 12, stiffness: 320 }); }}
+    onPress={(event) => {
+      pop.value = withSequence(withTiming(1.45, { duration: 130, easing: ReEasing.out(ReEasing.back(3)) }), withSpring(1, { damping: 7, stiffness: 240, mass: .6 }));
+      onPress({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+    }}
+    style={[s.reaction, selected && s.reactionSelected]}
+  ><Reanimated.View style={style}>{children}</Reanimated.View></Pressable>;
+}
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: '#FFFFFF' },
+  screenDark: { backgroundColor: INK },
+  headerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 5 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingTop: 3, justifyContent: 'space-between' },
+  icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  streak: { flexDirection: 'row', gap: 4, alignItems: 'center' },
+  streakText: { fontFamily: fonts.semibold, fontSize: 14, color: '#9B6238' },
+  feed: { flex: 1, minHeight: 0, overflow: 'hidden' },
+  empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 35 },
+  emptyUpload: { width: 72, height: 72, borderRadius: 25, backgroundColor: '#F4F4F1', justifyContent: 'center', alignItems: 'center' },
+  emptyTitle: { fontFamily: fonts.medium, color: colors.muted, fontSize: 18, letterSpacing: -.5, marginTop: 20, textAlign: 'center' },
+  emptyAction: { minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center', marginTop: 16 },
+  emptyActionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 15 },
+  newMoments: { position: 'absolute', top: 14, alignSelf: 'center', zIndex: 5, backgroundColor: '#FFFFFF', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 6, elevation: 3 },
+  newMomentsText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
+  page: { width: '100%' },
+  card: { flex: 1, overflow: 'hidden', backgroundColor: INK },
+  stage: { flex: 1, minHeight: 0 },
+  mediaFrame: { position: 'absolute', left: 0, right: 0 },
+  mediaFull: { top: 0, bottom: 0 },
+  fadeTop: { position: 'absolute', top: 0, left: 0, right: 0 },
+  fadeBottom: { position: 'absolute', bottom: 0, left: 0, right: 0 },
+  footerOver: { backgroundColor: 'transparent' },
+  captionOver: { textShadowColor: '#00000066', textShadowRadius: 8, textShadowOffset: { width: 0, height: 1 } },
+  footer: { paddingHorizontal: 22, paddingTop: 12, alignItems: 'center', gap: 10, backgroundColor: INK },
+  caption: { color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, letterSpacing: -.2, textAlign: 'center' },
+  iconShadow: { textShadowColor: '#00000099', textShadowRadius: 6, textShadowOffset: { width: 0, height: 1 } },
+  emoji: { fontSize: 27, lineHeight: 34 },
+  authorCopy: { flexShrink: 1, minWidth: 0 },
+  authorLine: { flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 },
+  authorTime: { color: '#FFFFFF99', fontFamily: fonts.medium, fontSize: 11, marginTop: 1 },
+  senderSlot: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
+  senderGroup: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', borderRadius: 24, backgroundColor: '#00000045' },
+  senderAvatar: { width: 40, height: 44, alignItems: 'flex-start', justifyContent: 'center', marginRight: 6 },
+  author: { flexDirection: 'row', alignItems: 'center', gap: 9, maxWidth: '100%', minHeight: 44 },
+  authorName: { flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, color: '#FFFFFF' },
+  moreButton: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+  archiveBack: { position: 'absolute', left: 10, zIndex: 6, width: 44, height: 44, borderRadius: 22, backgroundColor: '#00000045', justifyContent: 'center', alignItems: 'center' },
+  reactions: { position: 'absolute', right: 8, bottom: 8, gap: 4, alignItems: 'center' },
+  reaction: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
+  reactionSelected: {},
+  emojiChosen: { fontSize: 32, lineHeight: 38 },
+  senderBand: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 64 },
+  privateActivity: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: '#FFFFFF14' },
+  activityText: { fontFamily: fonts.medium, fontSize: 13, color: '#FFFFFFDD' },
+  retry: { position: 'absolute', alignSelf: 'center', padding: 8, backgroundColor: '#FFFFFF', borderRadius: 16, zIndex: 6 },
+  retryText: { fontFamily: fonts.medium, fontSize: 13, color: colors.muted, textAlign: 'center' },
+  emojiChoices: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginBottom: 20 },
+  emojiChoice: { width: 56, height: 58, alignItems: 'center', justifyContent: 'center' },
+  option: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  optionText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 14 },
+});
+

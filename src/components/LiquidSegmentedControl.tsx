@@ -85,23 +85,23 @@ export function LiquidSegmentedControl<T extends string>({ options, value, onCha
     ], opacity: visible,
   }), [position, segment, stretch, visible]);
   const opacities = useMemo(() => options.map((_, i) => position.interpolate({ inputRange: [i - 1, i, i + 1], outputRange: [0, 1, 0], extrapolate: 'clamp' })), [position, options.length]);
-  return <View accessibilityLabel={accessibilityLabel} accessibilityRole="tablist" onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={[styles.track, { height, borderRadius: radius, padding: inset }, style]} {...(swipe ? drag.panHandlers : {})}>
+  return <View accessibilityLabel={accessibilityLabel} accessibilityRole="tablist" onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={[styles.track, { minHeight: height, borderRadius: radius, padding: inset }, style]} {...(swipe ? drag.panHandlers : {})}>
     {segment > 0 ? <Animated.View pointerEvents="none" style={[styles.thumb, { left: inset, top: inset, bottom: inset, width: segment, borderRadius: Math.max(0, radius - inset), backgroundColor: thumbColor }, motion]} /> : null}
     {options.map((option, i) => <Pressable key={option.value} disabled={disabled} accessibilityLabel={option.label} accessibilityRole="tab" accessibilityState={{ selected: index === i, disabled: Boolean(disabled) }} onPress={() => choose(i)} style={styles.option}>
       <View style={[styles.copy, vertical && styles.vertical]}>
         {option.icon ? <Ionicons name={option.icon} size={iconSize} color={inactiveColor} /> : null}
-        {!option.iconOnly ? <Text numberOfLines={1} style={[styles.text, { fontSize, color: inactiveColor }]}>{option.label}</Text> : null}
+        {!option.iconOnly ? <Text style={[styles.text, { fontSize, color: inactiveColor }]}>{option.label}</Text> : null}
       </View>
       {index >= 0 ? <Animated.View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, styles.copy, vertical && styles.vertical, { opacity: opacities[i] }]}>
         {option.icon ? <Ionicons name={option.icon} size={iconSize} color={activeColor} /> : null}
-        {!option.iconOnly ? <Text numberOfLines={1} style={[styles.text, { fontSize, color: activeColor }]}>{option.label}</Text> : null}
+        {!option.iconOnly ? <Text style={[styles.text, { fontSize, color: activeColor }]}>{option.label}</Text> : null}
       </Animated.View> : null}
     </Pressable>)}
   </View>;
 }
 const styles = StyleSheet.create({
   track: { flexDirection: 'row', backgroundColor: colors.surface, overflow: 'hidden' },
-  thumb: { position: 'absolute' }, option: { flex: 1, alignItems: 'center', justifyContent: 'center', minWidth: 0 },
-  copy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, vertical: { flexDirection: 'column', gap: 3 },
-  text: { fontFamily: fonts.semibold },
+  thumb: { position: 'absolute' }, option: { flex: 1, alignItems: 'center', justifyContent: 'center', minWidth: 0, paddingVertical: 3 },
+  copy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, width: '100%', paddingHorizontal: 2 }, vertical: { flexDirection: 'column', gap: 3 },
+  text: { flexShrink: 1, textAlign: 'center', fontFamily: fonts.semibold },
 });

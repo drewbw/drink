@@ -2,8 +2,9 @@ import { createContext, useContext, useEffect, useMemo, useRef, type PropsWithCh
 import { Ionicons } from '@expo/vector-icons';
 import { playSound } from '../lib/sounds';
 import { getPreferences } from '../lib/preferences';
+import { isReducedMotionEnabled, useReducedMotion } from '../lib/motionPreferences';
+import { nativeMotionAvailable } from '../lib/nativeMotion';
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   Pressable,
@@ -13,49 +14,50 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-const reducedMotionPreference = AccessibilityInfo.isReduceMotionEnabled();
 const PressPulse = createContext<Animated.Value | null>(null);
 
-type EntranceProps = PropsWithChildren<{
+export type EntranceProps = PropsWithChildren<{
+  fade?: boolean;
   delay?: number;
   distance?: number;
   duration?: number;
   style?: StyleProp<ViewStyle>;
 }>;
 
-export function Entrance({ children, delay = 0, distance = 18, duration = 460, style }: EntranceProps) {
+const NativeEntrance = nativeMotionAvailable ? (require('./EntranceNative') as typeof import('./EntranceNative')).EntranceNative : null;
+export function Entrance(props: EntranceProps) {
+  const reduced = useReducedMotion();
+  if (NativeEntrance) return <NativeEntrance {...props} immediate={reduced || getPreferences().quiet_entrances} />;
+  return <FallbackEntrance {...props} />;
+}
+function FallbackEntrance({ children, fade = true, delay = 0, distance = 18, duration = 460, style }: EntranceProps) {
+  const reduced = useReducedMotion();
   const progress = useRef(new Animated.Value(0)).current;
-  const entranceMotion = useMemo(() => ({ opacity: progress, transform: [
+  const entranceMotion = useMemo(() => ({ opacity: fade ? progress : 1, transform: [
     { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [distance, 0] }) },
-    { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [.985, 1] }) },
-  ] }), [distance, progress]);
+  ] }), [distance, progress, fade]);
 
   useEffect(() => {
     let alive = true;
     // Accessibility/native bridge delays must not leave the entire screen transparent.
     const reveal = setTimeout(() => { if (alive) progress.setValue(1); }, delay + duration + 500);
-    void reducedMotionPreference.then((reduced) => {
-      if (!alive) return;
-      if (reduced || getPreferences().quiet_entrances) {
-        progress.setValue(1);
-        return;
-      }
+    if (reduced || getPreferences().quiet_entrances) progress.setValue(1);
+    else {
       Animated.timing(progress, {
         toValue: 1,
         delay,
         duration,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
+        isInteraction: false,
       }).start();
-    }).catch(() => {
-      if (alive) progress.setValue(1);
-    });
+    }
     return () => {
       alive = false;
       clearTimeout(reveal);
       progress.stopAnimation();
     };
-  }, [delay, duration, progress]);
+  }, [delay, duration, progress, reduced]);
 
   return (
     <Animated.View
@@ -72,11 +74,12 @@ export function Entrance({ children, delay = 0, distance = 18, duration = 460, s
 /** Shakes an icon awake on touch. Values live between -1 and 1 so a single node drives rotation and lift. */
 export function runWiggle(value: Animated.Value) {
   value.stopAnimation();
+  if (isReducedMotionEnabled()) { value.setValue(0); return; }
   Animated.sequence([
-    Animated.timing(value, { toValue: 1, duration: 80, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-    Animated.timing(value, { toValue: -1, duration: 115, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-    Animated.timing(value, { toValue: .5, duration: 95, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-    Animated.spring(value, { toValue: 0, damping: 7, stiffness: 250, mass: .5, useNativeDriver: true }),
+    Animated.timing(value, { toValue: 1, duration: 80, easing: Easing.out(Easing.quad), useNativeDriver: true, isInteraction: false }),
+    Animated.timing(value, { toValue: -1, duration: 115, easing: Easing.inOut(Easing.quad), useNativeDriver: true, isInteraction: false }),
+    Animated.timing(value, { toValue: .5, duration: 95, easing: Easing.inOut(Easing.quad), useNativeDriver: true, isInteraction: false }),
+    Animated.spring(value, { toValue: 0, damping: 7, stiffness: 250, mass: .5, useNativeDriver: true, isInteraction: false }),
   ]).start();
 }
 
@@ -153,10 +156,12 @@ type SpringPressableProps = Omit<PressableProps, 'children' | 'style'> & {
 };
 
 export function SpringPressable({ children, containerStyle, onPress, onPressIn, onPressOut, scaleTo = .975, style, ...props }: SpringPressableProps) {
+  const reduced = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
   const pulse = useRef(new Animated.Value(0)).current;
 
   const spring = (toValue: number) => {
+    if (reduced) { scale.setValue(1); return; }
     Animated.spring(scale, {
       toValue,
       damping: 16,

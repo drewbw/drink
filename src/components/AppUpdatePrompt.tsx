@@ -8,6 +8,7 @@ import { availableStoreUpdate, type ReleasePolicy } from '../lib/appUpdates';
 import { supabase } from '../lib/supabase';
 import { withTimeout } from '../lib/network';
 import { publishAvailableUpdate } from '../lib/updateAvailability';
+import { showUpdateNotification } from '../lib/notifications';
 import { checkPlayUpdate, openPlayStore, PLAY_STORE_URL } from '../lib/playUpdates';
 
 type Available = { key: string; kind: 'ota' | 'store'; critical: boolean; message: string; version?: string; url?: string };
@@ -63,6 +64,8 @@ export function AppUpdatePrompt({ enabled, onVisibleChange }: { enabled: boolean
       if (!checked) return;
       lastChecked.current = Date.now();
       publishAvailableUpdate(next);
+      // Over-the-air and Play updates never reach the server's release push, so ring the bell here (once per update).
+      if (next) void showUpdateNotification(next.key, next.message).catch(() => undefined);
       if (!next) { if (mounted.current) setAvailable(null); return; }
       const dismissed = Number(await AsyncStorage.getItem(`drink2:update-dismissed:${next.key}`).catch(() => '0'));
       if (mounted.current && (next.critical || Date.now() - dismissed > 24 * 60 * 60 * 1000)) setAvailable(next);

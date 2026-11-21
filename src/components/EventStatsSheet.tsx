@@ -1,5 +1,6 @@
+import { SmoothModal as Modal } from './SmoothModal';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, Stop } from 'react-native-svg';
 import { IconButton, SpringPressable } from './Motion';
@@ -18,7 +19,7 @@ export function EventStatsSheet({ eventId, total, onClose }: { eventId: string; 
   }, [eventId, total, retry]);
   const sugar = stats?.sugar_grams;
   const kg = sugar != null && sugar >= 1000;
-  return <Modal animationType="slide" presentationStyle="pageSheet" visible onRequestClose={onClose}><View accessibilityViewIsModal style={styles.overlay}>
+  return <Modal transparent motion="screen" animationType="slide" presentationStyle="pageSheet" visible onRequestClose={onClose}><View accessibilityViewIsModal style={styles.overlay}>
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.header}><Text style={styles.brand}>drink2</Text><IconButton accessibilityLabel="Close event statistics" color={colors.ink} name="close" size={21} onPress={onClose} style={styles.close} /></View>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
@@ -77,10 +78,10 @@ function BathSculpture({ fill }: { fill: number }) {
 }
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: colors.canvas }, safe: { flex: 1 },
-  header: { height: 60, paddingHorizontal: 24, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, brand: { color: colors.ink, fontFamily: fonts.bold, fontSize: 18, letterSpacing: -.9 }, close: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
-  content: { paddingHorizontal: 24, paddingTop: 26, paddingBottom: 40 }, eyebrow: { fontFamily: fonts.semibold, color: colors.muted, fontSize: 9, letterSpacing: 1.8 }, title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 30, lineHeight: 39, letterSpacing: -.5, marginTop: 13 }, intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, marginTop: 15, marginBottom: 28, maxWidth: 280 },
+  header: { minHeight: 60, paddingHorizontal: 24, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, brand: { color: colors.ink, fontFamily: fonts.bold, flexShrink: 1, fontSize: 18, letterSpacing: -.9 }, close: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+  content: { paddingHorizontal: 24, paddingTop: 26, paddingBottom: 40 }, eyebrow: { fontFamily: fonts.semibold, color: colors.muted, fontSize: 9, letterSpacing: 1.8 }, title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 30, lineHeight: 42, letterSpacing: -.5, marginTop: 13 }, intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, marginTop: 15, marginBottom: 28, maxWidth: 280 },
   panel: { padding: 22, borderRadius: 25, marginBottom: 14, overflow: 'hidden' }, sugar: { backgroundColor: '#F4DDD2' }, cups: { backgroundColor: '#E7E1F4' }, baths: { backgroundColor: '#D9EDE7' },
   metricTop: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 }, index: { flexShrink: 1, color: '#343B3D', fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1 }, estimate: { color: '#56605F', fontFamily: fonts.medium, fontSize: 7, letterSpacing: .8 },
-  figureRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 27 }, figure: { flexShrink: 1, color: '#20292C', fontFamily: fonts.medium, fontSize: 54, letterSpacing: -2.7, fontVariant: ['tabular-nums'] }, unit: { fontFamily: fonts.regular, fontSize: 18, color: '#394648', marginLeft: 8 }, metricTitle: { fontFamily: fonts.medium, color: '#283538', fontSize: 14, marginTop: 1 }, caption: { color: '#56605F', fontFamily: fonts.regular, fontSize: 10, lineHeight: 16 }, method: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 17, marginTop: 13 },
+  figureRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 27 }, figure: { flexShrink: 1, color: '#20292C', fontFamily: fonts.medium, fontSize: 54, letterSpacing: -2.7, fontVariant: ['tabular-nums'] }, unit: { fontFamily: fonts.regular, flexShrink: 1, fontSize: 18, color: '#394648', marginLeft: 8 }, metricTitle: { fontFamily: fonts.medium, color: '#283538', fontSize: 14, marginTop: 1 }, caption: { color: '#56605F', fontFamily: fonts.regular, fontSize: 10, lineHeight: 16 }, method: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 17, marginTop: 13 },
   failure: { paddingVertical: 50, alignItems: 'center' }, failureText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12 }, retry: { backgroundColor: colors.ink, paddingHorizontal: 22, paddingVertical: 13, borderRadius: 13, marginTop: 15 }, retryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
 });

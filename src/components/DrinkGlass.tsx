@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useAmbientMotion } from '../lib/motionActivity';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 
 import { colors } from '../theme';
@@ -24,7 +25,8 @@ const BUBBLES = [0.22, 0.4, 0.55, 0.72, 0.86];
  * given and nothing inside it can push a sibling around — an earlier version let the pour stream
  * take up layout, which shunted the glass down the screen every time the mixer changed.
  */
-export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint, ice = true }: Props) {
+export const DrinkGlass = memo(function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint, ice = true }: Props) {
+  const active = useAmbientMotion();
   const width = Math.round(height * 1.02);
   const baseHeight = useRef(new Animated.Value(0)).current;
   const mixHeight = useRef(new Animated.Value(0)).current;
@@ -32,24 +34,27 @@ export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint
   const lastMix = useRef<string | null>(null);
 
   useEffect(() => {
-    // Layout heights cannot ride the native driver, but the glass is one small view — it stays smooth.
-    Animated.parallel([
-      Animated.spring(baseHeight, { toValue: Math.round(baseFill * height), damping: 16, stiffness: 130, mass: .9, useNativeDriver: false }),
-      Animated.spring(mixHeight, { toValue: Math.round(mixFill * height), damping: 16, stiffness: 130, mass: .9, useNativeDriver: false }),
-    ]).start();
-  }, [baseFill, baseHeight, height, mixFill, mixHeight]);
+    if (!active) { baseHeight.setValue(baseFill); mixHeight.setValue(mixFill); return; }
+    // Fixed-size liquid layers translate inside the glass; Yoga does no work per frame.
+    const animation = Animated.parallel([
+      Animated.spring(baseHeight, { toValue: baseFill, damping: 16, stiffness: 130, mass: .9, useNativeDriver: true, isInteraction: false }),
+      Animated.spring(mixHeight, { toValue: mixFill, damping: 16, stiffness: 130, mass: .9, useNativeDriver: true, isInteraction: false }),
+    ]);
+    animation.start(); return () => animation.stop();
+  }, [active, baseFill, baseHeight, mixFill, mixHeight]);
 
   // A splash falling in whenever the mixer changes. Short enough to read as a pour, not a loader.
   useEffect(() => {
+    if (!active) { lastMix.current = mixTint; pour.stopAnimation(); pour.setValue(0); return; }
     if (mixTint === lastMix.current) return;
     lastMix.current = mixTint;
     if (!mixTint) return;
     pour.setValue(0);
     Animated.sequence([
-      Animated.timing(pour, { toValue: 1, duration: 180, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-      Animated.timing(pour, { toValue: 0, duration: 240, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+      Animated.timing(pour, { toValue: 1, duration: 180, easing: Easing.out(Easing.quad), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(pour, { toValue: 0, duration: 240, easing: Easing.in(Easing.quad), useNativeDriver: true, isInteraction: false }),
     ]).start();
-  }, [mixTint, pour]);
+  }, [active, mixTint, pour]);
 
   const total = useMemo(() => Animated.add(baseHeight, mixHeight), [baseHeight, mixHeight]);
 
@@ -63,12 +68,11 @@ export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint
 
       <View style={[styles.rimBack, { width: width + 8 }]} />
       <View style={[styles.glass, { width, height }]}>
-        <Animated.View style={[styles.liquid, { height: total }]}>
+        <Animated.View style={[styles.liquid, { height, backgroundColor: mixTint ?? 'transparent', transform: [{ translateY: Animated.multiply(Animated.subtract(1, total), height) }] }]}>
           <View style={styles.liquidSurface} />
-          <Animated.View style={{ height: mixHeight, backgroundColor: mixTint ?? 'transparent' }} />
-          <Animated.View style={{ height: baseHeight, backgroundColor: baseTint ?? 'transparent' }} />
+          <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: baseTint ?? 'transparent', transform: [{ translateY: Animated.multiply(mixHeight, height) }] }]} />
 
-          {fizzy ? <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {fizzy && active ? <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             {BUBBLES.map((offset, index) => <Bubble key={offset} index={index} left={Math.round(offset * width) - 3} rise={height} />)}
           </View> : null}
         </Animated.View>
@@ -81,14 +85,14 @@ export function DrinkGlass({ baseFill, baseTint, fizzy, height, mixFill, mixTint
       <View style={[styles.rimFront, { width: width + 8 }]} />
     </View>
   );
-}
+});
 
 function Bubble({ index, left, rise }: { index: number; left: number; rise: number }) {
   const travel = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const loop = Animated.loop(Animated.sequence([
       Animated.delay(index * 300),
-      Animated.timing(travel, { toValue: 1, duration: 1800 + index * 210, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.timing(travel, { toValue: 1, duration: 1800 + index * 210, easing: Easing.out(Easing.quad), useNativeDriver: true, isInteraction: false }),
     ]));
     loop.start();
     return () => loop.stop();

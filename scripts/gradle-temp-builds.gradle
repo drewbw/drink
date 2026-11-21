@@ -19,5 +19,10 @@ gradle.beforeProject { project ->
   if (!isAndroidApp && !isExpoModule) return
 
   def projectKey = Integer.toUnsignedString(project.projectDir.absolutePath.toLowerCase().hashCode())
-  project.layout.buildDirectory.set(new File(outputRoot, "${project.rootProject.name}/${projectKey}"))
+  // SDK 58 inline-module generation validates that its output lives under an
+  // android directory. Preserve that segment for Expo while avoiding OneDrive.
+  def outputPath = normalizedPath.endsWith('/node_modules/expo/android')
+      ? "${project.rootProject.name}/android/${projectKey}"
+      : "${project.rootProject.name}/${projectKey}"
+  project.layout.buildDirectory.set(new File(outputRoot, outputPath))
 }

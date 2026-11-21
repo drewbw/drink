@@ -1,13 +1,16 @@
 import { AppAlert as Alert } from './src/lib/dialogs';
+import { showPriceMarketUnavailable } from './src/lib/priceMarketAvailability';
 import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
-import { reconcileOutingSharing } from './src/lib/outingLocation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
 import { createNavigationContainerRef, NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { Session } from '@supabase/supabase-js';
 import { StatusBar } from 'expo-status-bar';
 import type { NotificationResponse } from 'expo-notifications';
+import { MomentsScreen } from './src/screens/MomentsScreen';
+import { MomentCameraScreen } from './src/screens/MomentCameraScreen';
+import { MomentWidgetSync } from './src/components/MomentWidgetSync';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   Manrope_400Regular,
@@ -19,8 +22,12 @@ import {
 } from '@expo-google-fonts/manrope';
 
 import { HomeScreen } from './src/screens/HomeScreen';
+import { ChatsScreen, ChatScreen } from './src/screens/ChatScreen';
+import { PriceMarketScreen } from './src/screens/PriceMarketScreen';
+import { PriceHistoryScreen } from './src/screens/PriceHistoryScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { LeaderboardScreen } from './src/screens/LeaderboardScreen';
 import { FriendsScreen } from './src/screens/FriendsScreen';
 import { EventHistoryScreen } from './src/screens/EventHistoryScreen';
 import { SignInScreen, SignUpScreen } from './src/screens/AuthScreen';
@@ -33,6 +40,7 @@ import { EventWrappedScreen } from './src/screens/EventWrappedScreen';
 import { EventCameraScreen } from './src/screens/EventCameraScreen';
 import { DrinkRequestScreen } from './src/screens/DrinkRequestScreen';
 import { BarStockScreen } from './src/screens/BarStockScreen';
+import { PartyGamesScreen } from './src/screens/PartyGamesScreen';
 import { GuestWelcome } from './src/components/GuestWelcome';
 import { AccountPrompt } from './src/components/AccountPrompt';
 import { EventAccessPrompts } from './src/components/EventAccessPrompts';
@@ -54,11 +62,14 @@ import { colors } from './src/theme';
 import { withTimeout } from './src/lib/network';
 import { LoadFailure } from './src/components/LoadFailure';
 import { loadPreferences, resetPreferences, getPreferences } from './src/lib/preferences';
-import { initializeSounds, playSound, releaseSounds } from './src/lib/sounds';
+import { initializeSounds, playMessageSound, playSound, releaseSounds } from './src/lib/sounds';
 import { AppErrorBoundary } from './src/components/AppErrorBoundary';
 import { AppDialogHost } from './src/components/AppDialogHost';
+import { onSharedMoment, takeSharedMoment } from './src/lib/shareToMoments';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const previewRevision = typeof __DEV__ !== 'undefined' && __DEV__ ? process.env.EXPO_PUBLIC_PREVIEW_REVISION : undefined;
+const PreviewGate = previewRevision ? (require('./src/components/PreviewLaunchGate') as typeof import('./src/components/PreviewLaunchGate')).PreviewLaunchGate : null;
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 configureNotificationPresentation();
 
@@ -76,7 +87,7 @@ const navigationTheme = {
 };
 
 export default function App() {
-  return <AppErrorBoundary><DrinkApp /></AppErrorBoundary>;
+  return <AppErrorBoundary>{PreviewGate && previewRevision ? <PreviewGate revision={previewRevision}><DrinkApp /></PreviewGate> : <DrinkApp />}</AppErrorBoundary>;
 }
 
 function DrinkApp() {
@@ -88,6 +99,15 @@ function DrinkApp() {
     Manrope_800ExtraBold,
   });
   const [session, setSession] = useState<Session | null>(null);
+  const chatAccount = session?.user.id;
+  useEffect(() => {
+    if (!supabase || !chatAccount) return;
+    const client = supabase;
+    const channel = client.channel(`chat-alerts-${chatAccount}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `recipient_id=eq.${chatAccount}` },
+        ({ new: row }) => playMessageSound(row.id)).subscribe();
+    return () => { void client.removeChannel(channel); };
+  }, [chatAccount]);
   const sessionRef = useRef<Session | null>(null);
   const authEpoch = useRef(0);
   const authenticate = useCallback((next: Session) => {
@@ -99,7 +119,12 @@ function DrinkApp() {
   const [navigationReady, setNavigationReady] = useState(false);
   const [activeRoute, setActiveRoute] = useState<string | undefined>();
   const resumeState = useRef<{ userId: string | null; ready: boolean }>({ userId: null, ready: false });
+  // Cold start: the saved event is read before the first screen renders, so the app opens
+  // straight into it instead of flashing Home and then jumping.
+  const [bootResume, setBootResume] = useState<{ checked: boolean; userId: string | null; params: Awaited<ReturnType<typeof readEventResume>> }>({ checked: false, userId: null, params: null });
   const incomingIntent = useRef(0);
+  // Background preloads change navigation state too; only an actual screen change plays the sound.
+  const lastRouteKey = useRef<string | undefined>(undefined);
   const [activeEventId, setActiveEventId] = useState<string | null>(null);
   const [newYearOpen, setNewYearOpen] = useState(false);
   const captureRoute = () => {
@@ -109,8 +134,8 @@ function DrinkApp() {
     if (userId && resumeState.current.userId === userId && resumeState.current.ready) {
       const params = current?.params && 'eventId' in current.params ? current.params : null;
       if (current?.name === 'Home') void saveEventResume(userId, null).catch(() => undefined);
-      else if (params && typeof params.eventId === 'string' && ['EventDetails', 'DrinkRequest', 'BarStock', 'EventCamera'].includes(current?.name ?? ''))
-        void saveEventResume(userId, { eventId: params.eventId, ...('openTab' in params ? { openTab: params.openTab } : {}), ...('outingTab' in params ? { outingTab: params.outingTab } : {}) }).catch(() => undefined);
+      else if (params && typeof params.eventId === 'string' && ['EventDetails', 'DrinkRequest', 'BarStock', 'EventCamera', 'PartyGames'].includes(current?.name ?? ''))
+        void saveEventResume(userId, { eventId: params.eventId, ...('openTab' in params ? { openTab: params.openTab } : {}) }).catch(() => undefined);
     }
     setActiveEventId(current?.params && 'eventId' in current.params && typeof current.params.eventId === 'string' ? current.params.eventId : null);
   };
@@ -133,12 +158,6 @@ function DrinkApp() {
   const [startupError, setStartupError] = useState(false);
   const [startupAttempt, setStartupAttempt] = useState(0);
   const [fontWaitExpired, setFontWaitExpired] = useState(false);
-  useEffect(() => {
-    if (!isReady) return;
-    const check = () => { void reconcileOutingSharing(session?.user.id ?? null).catch(() => undefined); };
-    check(); const listener = AppState.addEventListener('change', state => { if (state === 'active') check(); });
-    return () => listener.remove();
-  }, [isReady, session?.user.id]);
   const completePermanentAuth = useCallback((next: Session) => {
     if (!next.user.is_anonymous) {
       authenticate(next);
@@ -205,8 +224,16 @@ function DrinkApp() {
   }, [startupAttempt]);
 
   useEffect(() => {
-    const captureLink = async (url: string | null) => {
+    const captureLink = async (url: string | null | undefined) => {
       if (!url) return;
+      const momentLink = /^drink2:\/\/moments(?:\/([0-9a-f-]{36}))?\/?(?:\?.*)?$/i.exec(url);
+      if (momentLink) {
+        const postId = momentLink[1];
+        if (postId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(postId)) return;
+        incomingIntent.current++;
+        setPendingNotification({ screen: 'Moments', postId });
+        return;
+      }
       if (url.includes('auth/callback')) {
         void completeAuthFromUrl(url).catch(() => {
           Alert.alert('Sign-in failed', 'The account link was invalid or expired. Please try again.');
@@ -293,12 +320,45 @@ function DrinkApp() {
 
   useEffect(() => {
     if (!navigationReady || !session || !pendingNotification) return;
-    if (pendingNotification.screen === 'EventWrapped') navigationRef.navigate('EventWrapped', { eventId: pendingNotification.eventId });
+    if (pendingNotification.screen === 'Moments') navigationRef.navigate('Moments', { postId: pendingNotification.postId, mode: pendingNotification.mode, refreshKey: Date.now() });
+    else if (pendingNotification.screen === 'Chat') navigationRef.navigate('Chat', { peerId: pendingNotification.peerId });
+    else if (pendingNotification.screen === 'PriceMarket') showPriceMarketUnavailable();
+    else if (pendingNotification.screen === 'EventWrapped') navigationRef.navigate('EventWrapped', { eventId: pendingNotification.eventId });
     else if (pendingNotification.screen === 'DrinkRequest') navigationRef.navigate('DrinkRequest', { eventId: pendingNotification.eventId, eventTitle: pendingNotification.eventTitle, roundId: pendingNotification.roundId });
-    else if (pendingNotification.screen === 'EventDetails') navigationRef.navigate('EventDetails', { eventId: pendingNotification.eventId, openTab: pendingNotification.openTab, outingTab: pendingNotification.outingTab, notificationRequestId: pendingNotification.notificationRequestId });
+    else if (pendingNotification.screen === 'EventDetails') navigationRef.navigate('EventDetails', { eventId: pendingNotification.eventId, openTab: pendingNotification.openTab, notificationRequestId: pendingNotification.notificationRequestId });
     else navigationRef.navigate(pendingNotification.screen);
     setPendingNotification(null);
   }, [navigationReady, pendingNotification, session]);
+
+  // Photos and videos shared from other apps open in Moments as a draft, ready to send.
+  useEffect(() => {
+    if (!navigationReady || !session || session.user.is_anonymous) return;
+    let active = true;
+    const open = () => {
+      void takeSharedMoment().then((shared) => {
+        if (!active || !shared || !navigationRef.isReady()) return;
+        incomingIntent.current++;
+        navigationRef.navigate('MomentCamera', { shared: { uri: shared.uri, kind: shared.kind, mimeType: shared.mimeType } });
+      }).catch(() => Alert.alert('Couldn’t open what you shared', 'Try sharing it to DRINK2 again.'));
+    };
+    open();
+    const unsubscribe = onSharedMoment(open);
+    const appState = AppState.addEventListener('change', (state) => { if (state === 'active') open(); });
+    return () => { active = false; unsubscribe(); appState.remove(); };
+  }, [navigationReady, session?.user.id, session?.user.is_anonymous]);
+
+  useEffect(() => {
+    if (bootResume.checked || !isReady) return;
+    const userId = session?.user.id ?? null;
+    if (!userId) { setBootResume({ checked: true, userId: null, params: null }); return; }
+    let active = true;
+    const timer = setTimeout(() => { if (active) { active = false; setBootResume({ checked: true, userId, params: null }); } }, 1_500);
+    void readEventResume(userId)
+      .then((params) => { if (active) setBootResume({ checked: true, userId, params }); })
+      .catch(() => { if (active) setBootResume({ checked: true, userId, params: null }); })
+      .finally(() => { active = false; clearTimeout(timer); });
+    return () => { active = false; clearTimeout(timer); };
+  }, [bootResume.checked, isReady, session?.user.id]);
 
   useEffect(() => {
     if (!navigationReady || !session) return;
@@ -315,6 +375,15 @@ function DrinkApp() {
       }
       if (!active || !navigationRef.isReady()) return;
       resumeState.current.ready = true;
+      const current = navigationRef.getCurrentRoute();
+      const currentEventId = current?.params && 'eventId' in current.params ? current.params.eventId : null;
+      if (saved && currentEventId === saved.eventId && bootResume.userId === userId && bootResume.params?.eventId === saved.eventId) {
+        // Already opened straight into this event at launch; only correct it if the recheck disagrees.
+        if (!destination) { navigationRef.resetRoot({ index: 0, routes: [{ name: 'Home' }] }); void saveEventResume(userId, null).catch(() => undefined); }
+        else if (destination.name === 'EventWrapped') navigationRef.resetRoot({ index: 1, routes: [{ name: 'Home' }, destination] });
+        captureRoute();
+        return;
+      }
       // An invitation, notification or user's tap always wins over a startup restore.
       if (intent !== incomingIntent.current || startingRoute !== navigationRef.getCurrentRoute()?.key || pendingInvite || pendingNotification) { captureRoute(); return; }
       if (destination) navigationRef.resetRoot({ index: 1, routes: [{ name: 'Home' }, destination] });
@@ -326,7 +395,7 @@ function DrinkApp() {
 
   if (startupError) return <SafeAreaProvider><LoadFailure onRetry={() => { setIsReady(false); setStartupError(false); setStartupAttempt((value) => value + 1); }} /></SafeAreaProvider>;
 
-  if (!isReady || (!fontsLoaded && !fontError && !fontWaitExpired)) {
+  if (!isReady || !bootResume.checked || (!fontsLoaded && !fontError && !fontWaitExpired)) {
     return (
       <View style={styles.loadingScreen}>
         <StatusBar style="dark" />
@@ -338,22 +407,31 @@ function DrinkApp() {
   return (
     <SafeAreaProvider>
       <AppDialogHost />
-      <NavigationContainer onReady={() => { setNavigationReady(true); captureRoute(); }} onStateChange={() => { playSound('transition'); captureRoute(); }} ref={navigationRef} theme={navigationTheme}>
+      <MomentWidgetSync userId={session?.user.id ?? null} />
+      <NavigationContainer initialState={bootResume.params && session && bootResume.userId === session.user.id ? { index: 1, routes: [{ name: 'Home' }, { name: 'EventDetails', params: bootResume.params }] } : undefined} onReady={() => { lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRoute(); }} onStateChange={() => { const key = navigationRef.getCurrentRoute()?.key; if (key !== lastRouteKey.current) { lastRouteKey.current = key; playSound('transition'); } captureRoute(); }} ref={navigationRef} theme={navigationTheme}>
         <StatusBar style="dark" />
-        <Stack.Navigator key={session?.user.id ?? 'signed-out'} screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+        <Stack.Navigator key={session?.user.id ?? 'signed-out'} screenOptions={{ headerShown: false, animation: 'slide_from_right', animationDuration: 300, freezeOnBlur: true, contentStyle: { backgroundColor: '#FFFFFF' } }}>
           {session ? (
             <>
-              <Stack.Screen name="Home" component={HomeScreen} />
+              <Stack.Screen name="Home" component={HomeScreen} options={{ animation: 'slide_from_right', animationTypeForReplace: 'pop', freezeOnBlur: false }} />
+              <Stack.Screen name="PriceMarket" component={PriceMarketScreen} options={{ animation: 'slide_from_left' }} />
+              <Stack.Screen name="PriceHistory" component={PriceHistoryScreen} getId={({ params }) => params.productId} options={{ animation: 'slide_from_right' }} />
+              <Stack.Screen name="Moments" component={MomentsScreen} options={{ animation: Platform.OS === 'ios' ? 'simple_push' : 'ios_from_right', animationDuration: 150 }} />
+              <Stack.Screen name="MomentCamera" component={MomentCameraScreen} options={{ animation: 'fade', gestureEnabled: false }} />
+              <Stack.Screen name="Chats" component={ChatsScreen} options={({ route }) => ({ animation: route.params?.swipe ? (Platform.OS === 'ios' ? 'simple_push' : 'ios_from_left') : 'slide_from_bottom', animationDuration: route.params?.swipe ? 150 : 320 })} />
+              <Stack.Screen name="Chat" component={ChatScreen} getId={({ params }) => params.peerId} />
               <Stack.Screen name="Profile" component={ProfileScreen} />
               <Stack.Screen name="Settings" component={SettingsScreen} />
+              <Stack.Screen name="Leaderboard" component={LeaderboardScreen} />
               <Stack.Screen name="Friends" component={FriendsScreen} />
               <Stack.Screen name="EventHistory" component={EventHistoryScreen} />
               <Stack.Screen name="CreateEvent" component={CreateEventScreen} />
               <Stack.Screen name="JoinEvent" component={JoinEventScreen} />
               <Stack.Screen name="JoinRole" component={JoinRoleScreen} />
-              <Stack.Screen name="EventDetails" component={EventDetailsScreen} />
+              <Stack.Screen name="EventDetails" component={EventDetailsScreen} options={{ presentation: 'transparentModal', contentStyle: { backgroundColor: 'transparent' }, animation: 'slide_from_bottom', animationDuration: 420, gestureEnabled: false }} />
               <Stack.Screen name="DrinkRequest" component={DrinkRequestScreen} />
               <Stack.Screen name="BarStock" component={BarStockScreen} />
+              <Stack.Screen name="PartyGames" component={PartyGamesScreen} options={{ animation: 'slide_from_right', gestureEnabled: false }} />
               <Stack.Screen name="EventWrapped" component={EventWrappedScreen} options={{ animation: 'fade' }} />
               <Stack.Screen name="EventCamera" component={EventCameraScreen} options={{ animation: 'fade' }} />
             </>
@@ -377,7 +455,7 @@ function DrinkApp() {
         if (current?.params && 'eventId' in current.params && current.params.eventId === eventId) navigationRef.reset({ index: 0, routes: [{ name: 'Home' }] });
       }} /> : null}
       {session?.user.is_anonymous ? <AccountPrompt onVisibleChange={setAccountPromptOpen} key={`account-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onSignIn={() => openAccount('SignIn')} onSignUp={() => openAccount('SignUp')} /> : null}
-      <AppUpdatePrompt onVisibleChange={setUpdatePromptOpen} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && activeRoute !== 'DrinkRequest' && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} />
+      <AppUpdatePrompt onVisibleChange={setUpdatePromptOpen} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && activeRoute !== 'DrinkRequest' && activeRoute !== 'MomentCamera' && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} />
       {session ? <RateAppPrompt key={`rating-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && ['Home', 'EventWrapped'].includes(activeRoute ?? '')} onVisibleChange={setRatingOpen} /> : null}
       {session ? <ServiceNotices onOrderRound={(eventId, eventTitle, roundId) => navigationRef.navigate('DrinkRequest', { eventId, eventTitle, roundId })} key={`service-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !ratingOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onVisibleChange={setServiceNoticeOpen} /> : null}
       {session ? <NewYearCelebration key={`newyear-${session.user.id}`} userId={session.user.id} eventId={activeEventId} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} onVisibleChange={setNewYearOpen} /> : null}

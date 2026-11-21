@@ -1,0 +1,189 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Directory, File, Paths } from 'expo-file-system';
+import * as MediaLibrary from 'expo-media-library/legacy';
+import { Platform } from 'react-native';
+import { getSessionUser, supabase } from './supabase';
+import { withTimeout } from './network';
+import { retryMomentUpload } from './momentUploadRetry';
+import { MOMENT_MAX_BYTES, MOMENT_VIDEO_SECONDS } from './momentDesign';
+import { MOMENT_PHOTO_BYTES, MOMENT_THUMBNAIL_BYTES } from './momentImageBudget';
+
+export type Moment = {
+  id: string; author_id: string; author_name: string; avatar_url: string | null;
+  kind: 'photo' | 'video'; media_path: string; thumbnail_path: string; caption: string; preset: string;
+  published_at: string; expires_at: string; duration: number; my_reaction: string | null; seen_at: string | null;
+  is_mine: boolean; can_react: boolean; view_count: number | null; reaction_count: number | null;
+  media_url: string; thumbnail_url: string; audience?: 'friends' | 'everyone';
+};
+export type MomentSettings = {
+  audience: string[]; circles: { name: string; members: string[] }[]; timezone: string; timezone_set: boolean;
+  recent_emoji: string[]; notify_posts: boolean; notify_reactions: boolean;
+  eligible_friends?: string[];
+  relations: { target_id: string; blocked: boolean; hidden: boolean; muted: boolean }[];
+};
+export type MomentSummary = { streak: number; posted_today: boolean | null; unseen: number; timezone: string; public_latest?: string | null };
+export type MomentActivity = { id: string; name: string; avatar_url: string | null; seen_at: string | null; reaction: string | null; reacted_at: string | null };
+export type MomentMedia = { uri: string; thumbnail: string; kind: 'photo' | 'video'; mime: string; bytes: number; duration: number; width?: number; height?: number; photoBudgetVersion?: 1 };
+export type MomentDraft = MomentMedia & { id: string; caption: string; preset: string; recipients: string[]; ownerId?: string; audience?: 'friends' | 'everyone'; film?: boolean; sourceUri?: string; sourceThumbnail?: string; filterApplied?: boolean };
+export type MomentFeedMode = 'feed' | 'library' | 'friends' | 'everyone' | 'mine' | 'archive';
+
+function client() {
+  if (!supabase) throw new Error('Moments is unavailable.');
+  return supabase;
+}
+export async function momentAction<T>(operation: string, payload: Record<string, unknown> = {}): Promise<T> {
+  const { data, error, status } = await withTimeout(client().rpc('moments_api', { operation, payload }), 20_000);
+  if (error) throw Object.assign(new Error(error.message), { status });
+  return data as T;
+}
+export const getMomentSettings = () => momentAction<MomentSettings>('settings');
+export const getMomentSummary = () => momentAction<MomentSummary>('summary');
+export const getMomentActivity = (id: string) => momentAction<{ people: MomentActivity[] }>('details', { id });
+export const markMomentSeen = (id: string) => momentAction('seen', { id });
+export const reactToMoment = (id: string, emoji: string | null) => momentAction('react', { id, emoji });
+export const saveMomentCircle = (name: string, members: string[]) => momentAction<MomentSettings>('circle', { name, members });
+export const deleteMomentCircle = (name: string) => momentAction<MomentSettings>('circle-delete', { name });
+export const setMomentRelation = (target: string, patch: { hidden?: boolean; muted?: boolean; blocked?: boolean }) => momentAction<MomentSettings>('relation', { target, ...patch });
+export const reportMoment = (id: string, reason: string) => momentAction('report', { id, reason });
+export async function saveMomentPreferences(patch: { notify_posts?: boolean; notify_reactions?: boolean; timezone?: string }) {
+  const settings = await momentAction<MomentSettings>('preferences', patch);
+  const { loadPreferences } = await import('./preferences');
+  await loadPreferences().catch(() => undefined);
+  return settings;
+}
+
+export async function getMoments(mode: MomentFeedMode, cursor?: Pick<Moment, 'published_at' | 'id'>, postId?: string) {
+  const response = await momentAction<{ posts: Moment[]; user_id: string }>('feed', {
+    mode, ...(cursor ? { cursor_time: cursor.published_at, cursor_id: cursor.id } : {}), ...(postId ? { post_id: postId } : {}),
+  });
+  const hasMore = response.posts.length > 20;
+  const posts = response.posts.slice(0, 20);
+  // A short URL lifetime bounds access to already-issued URLs after post deletion.
+  const paths = [...new Set(posts.flatMap((post) => [post.media_path, post.thumbnail_path]))];
+  if (!paths.length) return { posts, hasMore };
+  const { data, error } = await withTimeout(client().storage.from('moments').createSignedUrls(paths, 300));
+  if (error) throw new Error(error.message);
+  const urls = new Map((data ?? []).map((row) => [row.path, row.signedUrl]));
+  return { posts: posts.map((post) => ({ ...post, media_url: urls.get(post.media_path) ?? '', thumbnail_url: urls.get(post.thumbnail_path) ?? '' })), hasMore };
+}
+
+export async function publishMoment(draft: MomentDraft, progress: (value: number) => void) {
+  let reached = 0;
+  return retryMomentUpload(() => publishMomentOnce(draft, value => { reached = Math.max(reached, value); progress(reached); }));
+}
+async function publishMomentOnce(draft: MomentDraft, progress: (value: number) => void) {
+  const owner = (await getSessionUser()).data.user?.id;
+  if (!owner || (draft.ownerId && draft.ownerId !== owner)) throw new Error('This draft belongs to a different account.');
+  if (draft.audience !== 'everyone' && !draft.recipients.length) throw new Error('Choose at least one friend.');
+  if (!draft.bytes || draft.bytes > MOMENT_MAX_BYTES) throw new Error('Choose a file smaller than 25 MB.');
+  if (draft.kind === 'photo' && draft.bytes > MOMENT_PHOTO_BYTES) throw new Error('This photo needs to be optimized. Reopen your saved draft and retry.');
+  if (draft.kind === 'video' && (draft.duration <= 0 || draft.duration > MOMENT_VIDEO_SECONDS)) throw new Error('Choose a video up to 30 seconds.');
+  const prepared = await momentAction<{ media_path: string; thumbnail_path: string; published_at: string | null; audience?: 'friends' | 'everyone' }>('prepare', {
+    id: draft.id, kind: draft.kind, mime: draft.mime, bytes: draft.bytes, duration: draft.duration,
+  });
+  if (prepared.published_at && prepared.audience && prepared.audience !== (draft.audience ?? 'friends')) {
+    throw new Error(`This moment was already shared ${prepared.audience === 'everyone' ? 'with everyone' : 'with your selected friends'}. Open your posts to delete it before changing its audience.`);
+  }
+  if (!prepared.published_at) {
+    progress(.1);
+    const files = [[prepared.media_path, draft.uri, draft.mime], [prepared.thumbnail_path, draft.thumbnail, 'image/jpeg']] as const;
+    for (let index = 0; index < files.length; index++) {
+      if ((await getSessionUser()).data.user?.id !== owner) throw new Error('Your account changed. Sign back in to send this draft.');
+      const [path, uri, mime] = files[index];
+      // Capped at 25 MiB: never base64 encode a video across the RN bridge.
+      const file = new File(uri);
+      const limit = index === 1 ? MOMENT_THUMBNAIL_BYTES : draft.kind === 'photo' ? MOMENT_PHOTO_BYTES : MOMENT_MAX_BYTES;
+      if (!Number.isFinite(file.size) || file.size <= 0 || file.size > limit) throw new Error('This media file needs to be prepared again. Your draft has been kept.');
+      const bytes = await withTimeout(file.arrayBuffer(), 10000, 'Reading this file took too long. Your draft is safe; please retry.');
+      if (!bytes.byteLength || bytes.byteLength > limit) throw new Error('This media file is too large. Reopen your draft and retry.');
+      progress(index === 0 ? .2 : .75);
+      const { error } = await withTimeout(client().storage.from('moments').upload(path, bytes, { contentType: mime, upsert: true }), 60_000);
+      if (error) throw Object.assign(new Error(error.message), { statusCode: error.statusCode });
+      progress(index === 0 ? .7 : .9);
+    }
+  }
+  if ((await getSessionUser()).data.user?.id !== owner) throw new Error('Your account changed. Sign back in to send this draft.');
+  const result = await momentAction<{ id: string }>('publish', { id: draft.id, caption: draft.caption, preset: draft.preset, recipients: draft.recipients, audience: draft.audience ?? 'friends' });
+  progress(1);
+  return result;
+}
+
+export async function deleteMoment(id: string) {
+  const result = await momentAction<{ paths: string[] }>('delete', { id });
+  // Logical deletion is authoritative even if physical cleanup must be retried.
+  const { error } = await client().storage.from('moments').remove(result.paths);
+  if (error) {
+    // The server maintenance job retries tombstoned media independently of this
+    // device. Never present a successfully deleted post as still published.
+  }
+}
+
+export async function downloadMoment(post: Moment) {
+  if (Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) < 33)) {
+    const permission = await MediaLibrary.requestPermissionsAsync(true, []);
+    if (!permission.granted) throw new Error('Allow DRINK2 to save this moment in Settings.');
+  }
+  const { data, error } = await client().storage.from('moments').createSignedUrl(post.media_path, 60);
+  if (error || !data?.signedUrl) throw new Error('This moment is no longer available.');
+  const extension = post.media_path.split('.').at(-1) ?? 'jpg';
+  const file = new File(Paths.cache, `moment-${post.id}.${extension}`);
+  try {
+    await File.downloadFileAsync(data.signedUrl, file, { idempotent: true });
+    await MediaLibrary.saveToLibraryAsync(file.uri);
+  } finally { if (file.exists) file.delete(); }
+}
+
+export async function momentLocalKey(suffix: string) {
+  const id = (await getSessionUser()).data.user?.id;
+  if (!id) throw new Error('Please sign in again.');
+  return `drink2-moments:${id}:${suffix}`;
+}
+// Serialize saves/clears so an in-flight caption autosave cannot restore a sent draft.
+let draftWrite: Promise<unknown> = Promise.resolve();
+export function rememberMomentDraft(draft: MomentDraft | null, ownerId?: string, keepMedia = false): Promise<MomentDraft | null> {
+  const save = async () => {
+    const owner = draft?.ownerId ?? ownerId;
+    const key = owner ? `drink2-moments:${owner}:draft` : await momentLocalKey('draft');
+    if (!draft) {
+      const previous = await withTimeout(AsyncStorage.getItem(key), 5000);
+      await withTimeout(AsyncStorage.removeItem(key), 5000);
+      if (previous && !keepMedia) {
+        try {
+          const old = JSON.parse(previous) as MomentDraft;
+          const dir = draftDirectory(old);
+          if (dir.exists) dir.delete();
+        } catch { /* A completed post must not fail because local cleanup failed. */ }
+      }
+      return null;
+    }
+    const directory = draftDirectory(draft);
+    directory.create({ intermediates: true, idempotent: true });
+    const pin = (uri: string | undefined, role: string) => {
+      if (!uri) return undefined;
+      const source = new File(uri);
+      if (!source.exists || source.size <= 0) throw new Error('The draft photo is unavailable. Choose it again.');
+      if (source.uri.startsWith(directory.uri.replace(/\/+$/, '') + '/')) return source.uri;
+      const name = source.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const target = new File(directory, `${role}-${name}`);
+      if (!target.exists || target.size !== source.size) {
+        if (target.exists) target.delete();
+        source.copy(target);
+      }
+      return target.uri;
+    };
+    const saved: MomentDraft = { ...draft, uri: pin(draft.uri, 'media')!, thumbnail: pin(draft.thumbnail, 'thumb')!, sourceUri: pin(draft.sourceUri, 'source'), sourceThumbnail: pin(draft.sourceThumbnail, 'source-thumb') };
+    await withTimeout(AsyncStorage.setItem(key, JSON.stringify(saved)), 5000, 'Saving your draft took too long. Please retry.');
+    return saved;
+  };
+  const result = draftWrite.catch(() => undefined).then(save);
+  draftWrite = result;
+  return result;
+}
+function draftDirectory(draft: MomentDraft) {
+  const safe = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return new Directory(Paths.document, 'moment-drafts', safe(draft.ownerId ?? 'local'), safe(draft.id));
+}
+
+export function releaseMomentDraftFiles(draft: MomentDraft) {
+  try { const directory = draftDirectory(draft); if (directory.exists) directory.delete(); } catch { /* Best-effort cleanup after the send celebration. */ }
+}

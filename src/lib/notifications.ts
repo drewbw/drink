@@ -1,11 +1,12 @@
 import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
+import { isRunningInExpoGo } from 'expo';
 import * as Device from 'expo-device';
 import { getSessionUser, supabase } from './supabase';
 import { getPreferences, notificationEnabled } from './preferences';
 import { withTimeout } from './network';
-import { playSound } from './sounds';
+import { playMessageSound, playSound } from './sounds';
 
 // Importing the SDK itself starts native push-token auto-registration. Checking only our own
 // listeners is too late in Expo Go, where that import raises the SDK-53 Android push error.
@@ -19,7 +20,9 @@ const recentNotifications = new Map<string, number>();
 let registration: Promise<{ registered: boolean; reason?: string }> | null = null;
 
 function isExpoGo() {
-  return Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
+  // SDK 58 development builds can also report storeClient. The native Expo Go
+  // marker distinguishes them even when ownership metadata is unavailable.
+  return isRunningInExpoGo() || Constants.appOwnership === 'expo';
 }
 
 /** Expo Go cannot subscribe to Android's native remote push-token service. */
@@ -44,7 +47,9 @@ export function configureNotificationPresentation() {
       const kind = data.notificationKind ?? 'new-order';
       const key = `${kind}:${(kind === 'new-order' || kind === 'drink-ready' ? data.requestId : data.notificationId) ?? notification.request.identifier}`;
       const show = notificationEnabled(kind) && !duplicateNotification(key);
-      return { shouldPlaySound: show && getPreferences().notification_sound, shouldSetBadge: false, shouldShowBanner: show, shouldShowList: show };
+      if (kind === 'direct-message' && show) playMessageSound(data.messageId);
+      const audible = kind !== 'direct-message' && (kind !== 'price-drop' || data.alertMode === 'ringtone');
+      return { shouldPlaySound: show && audible && getPreferences().notification_sound, shouldSetBadge: false, shouldShowBanner: show, shouldShowList: show };
     },
   });
 }
@@ -53,8 +58,11 @@ export async function configureNotificationChannels() {
   if (Platform.OS !== 'android' || !Notifications) return;
   await Promise.all([
     Notifications.setNotificationCategoryAsync?.('bartender-round', [{ identifier: 'order-drink', buttonTitle: 'Order drink', options: { opensAppToForeground: true } }]),
+    Notifications.setNotificationChannelAsync('drink-chat-bird-v1', { name: 'Chat messages', importance: Notifications.AndroidImportance.HIGH, sound: 'bird.wav' }),
     Notifications.setNotificationChannelAsync(BELL_CHANNEL, { name: 'Drink2 bell', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 80, 60, 100] }),
     Notifications.setNotificationChannelAsync(SILENT_CHANNEL, { name: 'Drink2 silent alerts', importance: Notifications.AndroidImportance.HIGH, sound: null, enableVibrate: false }),
+    Notifications.setNotificationChannelAsync('drink-price-ring-v1', { name: 'Price monitor ringtone', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 120, 80, 120] }),
+    Notifications.setNotificationChannelAsync('drink-price-notification-v1', { name: 'Price monitor notifications', importance: Notifications.AndroidImportance.DEFAULT, sound: null, enableVibrate: false }),
   ]);
 }
 
@@ -127,5 +135,21 @@ export async function previewNotificationBell() {
     content: { title: 'DRINK2', body: 'Your drink was delivered.', sound: getPreferences().notification_sound ? 'bell.wav' : false, data: { notificationKind: 'drink-ready' } },
     trigger: Platform.OS === 'android' ? { channelId: getPreferences().notification_sound ? BELL_CHANNEL : SILENT_CHANNEL } : null,
   });
+}
+/** Rings the notification bell once for each new DRINK2 update this phone finds. */
+export async function showUpdateNotification(key: string, message: string) {
+  const storageKey = `drink2:update-alerted:${key}`;
+  if (await AsyncStorage.getItem(storageKey).catch(() => null)) return;
+  const audible = getPreferences().notification_sound;
+  if (!Notifications) { if (audible) playSound('bell'); }
+  else {
+    await configureNotificationChannels();
+    await Notifications.scheduleNotificationAsync({
+      content: { title: 'DRINK2 update available', body: message, sound: audible ? 'bell.wav' : false, data: { notificationKind: 'app-update' } },
+      trigger: Platform.OS === 'android' ? { channelId: audible ? BELL_CHANNEL : SILENT_CHANNEL } : null,
+    });
+  }
+  // Only remembered once it has actually been shown, so a failure is retried next check.
+  await AsyncStorage.setItem(storageKey, String(Date.now())).catch(() => undefined);
 }
 export { Notifications };

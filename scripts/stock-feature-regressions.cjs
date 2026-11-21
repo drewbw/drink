@@ -54,9 +54,9 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
     const { CountUp } = sourceModule('src/components/CountUp.tsx', { ...common, '../lib/motionPreferences': { useReducedMotion: () => reduced }, 'react-native': { ...native, Animated: { Value, timing: () => ({ start() {}, stop() { stopped++; } }) } } });
     let tree; await act(async () => { tree = create(React.createElement(CountUp, { value: 50, replay: 1 })); });
     const value = () => tree.root.findByType('Text').children.join('');
-    assert.equal(value(), '00'); await act(async () => listener({ value: .5 })); assert.equal(value(), '25');
+    assert.equal(value(), '00'); await act(async () => listener({ value: 25 })); assert.equal(value(), '25');
     await act(async () => tree.update(React.createElement(CountUp, { value: 50, replay: 2 }))); assert.equal(value(), '00'); assert.equal(removed, 1);
-    await act(async () => listener({ value: 1 })); assert.equal(value(), '50');
+    await act(async () => listener({ value: 50 })); assert.equal(value(), '50');
     reduced = true; await act(async () => tree.update(React.createElement(CountUp, { value: 73, replay: 2 }))); assert.equal(value(), '73');
     await act(async () => tree.update(React.createElement(CountUp, { value: NaN, replay: 3 }))); assert.equal(value(), '00');
     await act(async () => tree.unmount()); assert.equal(removed, 2); assert.equal(stopped, 2); assert.ok(progress);
@@ -121,7 +121,8 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
     }, { __testExports: ['NoticeCard'] });
     const item = { id: 'a', kind: 'limited-drink', data: { dropId: 'drop' } };
     let tree; await act(async () => { tree = create(React.createElement(NoticeCard, { item, related: [item], dismiss: async () => { reads++; } })); });
-    assert.equal(tree.root.findByType('ScrollView').props.style[1].maxHeight, 520);
+    assert.equal(tree.root.findAllByType('View').find(node => node.props.accessibilityViewIsModal).props.style[1].maxHeight, 520);
+    assert.equal(tree.root.findByType('ScrollView').props.style.flexGrow, 0);
     const claim = () => tree.root.findAllByType('Pressable').find((n) => n.findAllByType('Text').some((t) => t.children.includes('Claim')));
     await act(async () => { claim().props.onPress(); claim().props.onPress(); }); assert.equal(claims, 1);
     await act(async () => finish()); assert.equal(reads, 0);

@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconButton, SpringPressable } from '../components/Motion';
 import { LoadFailure } from '../components/LoadFailure';
 import { getMyProfile, updateProfileSettings } from '../lib/profile';
+import type { MessageAccess } from '../lib/profile';
 import { DEFAULT_PREFERENCES, loadPreferences, savePreferences, type NotificationPreferences } from '../lib/preferences';
 import { previewNotificationBell, registerPushNotifications } from '../lib/notifications';
 import { playSound } from '../lib/sounds';
@@ -16,6 +17,7 @@ import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
 const CATEGORIES: Array<{ key: keyof NotificationPreferences; label: string; detail: string }> = [
+  { key: 'price_drops', label: 'Price drops', detail: 'Opt-in alerts for drinks on your market watchlist.' },
   { key: 'bartender_invites', label: 'Event invitations', detail: 'When someone adds you to an event or invites you to the bar.' },
   { key: 'drink_ready', label: 'Your drink delivered', detail: 'When it’s delivered or ready for collection.' },
   { key: 'new_orders', label: 'Someone ordered a drink', detail: 'When you’re hosting or working the bar.' },
@@ -26,6 +28,7 @@ const CATEGORIES: Array<{ key: keyof NotificationPreferences; label: string; det
 
 export function SettingsScreen({ navigation }: Props) {
   const [preferences, setPreferences] = useState<NotificationPreferences>(DEFAULT_PREFERENCES);
+  const [messageAccess, setMessageAccess] = useState<MessageAccess>('on');
   const [allowRequests, setAllowRequests] = useState(true);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -41,6 +44,7 @@ export function SettingsScreen({ navigation }: Props) {
       if (!active) return;
       if (error || !profile) throw error ?? new Error('Profile unavailable');
       setAllowRequests(profile.allow_friend_requests);
+      setMessageAccess(profile.message_access ?? 'on');
       setPreferences(next);
     }).catch(() => { if (active) setLoadError(true); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -58,7 +62,7 @@ export function SettingsScreen({ navigation }: Props) {
     if (saving) return;
     setSaving(true);
     try {
-      await withTimeout(updateProfileSettings({ profile_visibility: 'everyone', allow_friend_requests: allowRequests, friend_request_alerts: preferences.friend_requests }));
+      await withTimeout(updateProfileSettings({ profile_visibility: 'everyone', allow_friend_requests: allowRequests, message_access: messageAccess, friend_request_alerts: preferences.friend_requests }));
       await savePreferences(preferences);
       playSound('success');
       if (preferences.push_enabled) {
@@ -81,6 +85,18 @@ export function SettingsScreen({ navigation }: Props) {
         <SettingSwitch label="Runner mode by default" detail="Return to the drink picker after each order." value={preferences.runner_mode} onChange={(value) => change('runner_mode', value)} disabled={saving} />
         <SettingSwitch label="Confirm orders" detail="Review before sending a drink to the bar." value={preferences.confirm_orders} onChange={(value) => change('confirm_orders', value)} disabled={saving} />
         <SettingSwitch label="Instant page entrances" detail="Show page content without entrance animations." value={preferences.quiet_entrances} onChange={(value) => change('quiet_entrances', value)} disabled={saving} />
+      </View>
+      <View style={[styles.group, { marginTop: 20, paddingVertical: 14, gap: 8 }]}>
+        <Text style={styles.smallText}>Anyone can message me</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {(['on', 'friends', 'off'] as const).map((option) => <SpringPressable key={option} accessibilityRole="radio"
+            accessibilityState={{ checked: messageAccess === option }} disabled={saving} onPress={() => setMessageAccess(option)}
+            style={{ paddingHorizontal: 11, paddingVertical: 9, borderRadius: 16, backgroundColor: messageAccess === option ? colors.ink : colors.canvas }}>
+            <Text style={{ color: messageAccess === option ? colors.inverse : colors.ink, fontFamily: fonts.semibold, fontSize: 12 }}>
+              {{ on: 'On', friends: 'Only friends', off: 'Off' }[option]}
+            </Text>
+          </SpringPressable>)}
+        </View>
       </View>
       <Text style={styles.section}>NOTIFICATIONS</Text>
       <View style={styles.group}>
@@ -109,9 +125,9 @@ function SettingSwitch({ label, detail, value, onChange, disabled }: { label: st
 }
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas }, loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
-  header: { height: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, headerButton: { width: 40, height: 40, justifyContent: 'center' }, wordmark: { fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 2.3, color: colors.ink },
+  header: { minHeight: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, headerButton: { width: 40, height: 40, justifyContent: 'center' }, wordmark: { fontFamily: fonts.semibold, flexShrink: 1, fontSize: 10, letterSpacing: 2.3, color: colors.ink },
   content: { paddingHorizontal: 24, paddingBottom: 28 }, section: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4, marginTop: 28, marginBottom: 14 }, group: { backgroundColor: colors.surface, borderRadius: 22, paddingHorizontal: 18 },
   row: { minHeight: 82, flexDirection: 'row', alignItems: 'center', paddingVertical: 14 }, copy: { flex: 1, paddingRight: 14 }, label: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 }, detail: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 16, marginTop: 4 },
   status: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, marginTop: 16 }, actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 }, smallButton: { paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: colors.surface }, smallText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11 }, preview: { alignItems: 'center', padding: 18, marginVertical: 8 },
-  save: { height: 56, borderRadius: 18, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginTop: 10 }, saveText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 }, dimmed: { opacity: .45 },
+  save: { minHeight: 56, borderRadius: 18, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginTop: 10 }, saveText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 14 }, dimmed: { opacity: .45 },
 });

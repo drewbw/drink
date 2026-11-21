@@ -3,8 +3,8 @@ import { getSessionUser, supabase } from './supabase';
 import { withTimeout } from './network';
 
 export const DEFAULT_PREFERENCES = {
-  push_enabled: true, new_orders: true, drink_ready: true, order_nudges: true,
-  friend_requests: true, bartender_invites: true, event_ended: true, important_activity: true, notification_sound: true, sound_effects: true,
+  push_enabled: true, new_orders: true, drink_ready: true, order_nudges: true, price_drops: true,
+  friend_requests: true, bartender_invites: true, event_ended: true, important_activity: true, moment_posts: true, moment_reactions: true, notification_sound: true, sound_effects: true,
   runner_mode: false, private_events: false, confirm_orders: false, quiet_entrances: false,
 };
 export type NotificationPreferences = typeof DEFAULT_PREFERENCES;
@@ -58,6 +58,11 @@ export async function savePreferences(preferences: NotificationPreferences) {
 export function notificationEnabled(kind: unknown) {
   if (!current.push_enabled) return false;
   switch (kind) {
+    case 'direct-message': return true;
+    case 'app-update': return true;
+    case 'price-drop': return current.price_drops;
+    case 'moment-post': return current.moment_posts;
+    case 'moment-reaction': return current.moment_reactions;
     case 'new-order': return current.new_orders;
     case 'drink-ready': return current.drink_ready;
     case 'nudge': return current.order_nudges;
@@ -71,9 +76,6 @@ export function notificationEnabled(kind: unknown) {
     case 'stock-empty':
     case 'limited-drink':
     case 'bartender-round':
-    case 'outing-chat':
-    case 'outing-plan':
-    case 'outing-late':
     case 'pace-warning':
     case 'safe-ride': return current.important_activity;
     default: return false;

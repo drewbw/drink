@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 import { Brand } from "./Brand";
+import { WebEvent } from "./WebEvent";
+import { AppLink } from "./AppLink";
+import "./web-guest.css";
 
 type Access = { role: string | null; restriction: "kicked" | "banned" | null; join_status: string | null; removed: boolean };
 type Preview = { event_id: string; title: string; invited_role: "guest" | "host" | "bartender"; event_status: string; access: Access };
@@ -39,6 +42,14 @@ export function InviteJoin({ token, appUrl }: { token: string; appUrl: string })
   const dialog = useRef<HTMLDialogElement>(null);
   const removalDialog = useRef<HTMLDialogElement>(null);
   const [removalNotice, setRemovalNotice] = useState("");
+
+  useEffect(() => {
+    try { setGuestChosen(sessionStorage.getItem(`drink2:web-guest:${token}`) === "1"); } catch { /* Continue without optional storage. */ }
+  }, [token]);
+  const chooseWebGuest = () => {
+    try { sessionStorage.setItem(`drink2:web-guest:${token}`, "1"); } catch { /* Memory fallback. */ }
+    setGuestChosen(true);
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -240,24 +251,23 @@ export function InviteJoin({ token, appUrl }: { token: string; appUrl: string })
     return () => { active = false; clearInterval(timer); window.removeEventListener("focus", refreshAccess); };
   }, [joined, preview?.event_id, preview?.access.removed, session?.user.id]);
 
-  return <main className="invite-shell">
-    <header className="site-header"><Brand /><a className="quiet-link" href={handoffUrl} onClick={(event) => { if (!handoffReady) event.preventDefault(); }}>Open app <span aria-hidden="true">→</span></a></header>
-    <section className="invite-panel invite-account-panel">
+  return <main className="invite-shell web-guest-shell">
+    <header className="site-header"><Brand /><div className="web-header-actions"><a className="quiet-link" href={handoffUrl} onClick={(event) => { if (!handoffReady) event.preventDefault(); }}>Open app</a><AppLink /></div></header>
+    {!joined ? <section className="invite-panel invite-account-panel">
       <div className="invite-copy">
         <p className="eyebrow">{preview?.title ?? "YOU’RE INVITED"}</p>
         {!restored ? <><h1>Opening your<br />invitation.</h1><span aria-label="Loading invitation" className="spinner" /></> : preview?.access.removed ? <>
           <h1>{preview.access.restriction === "banned" ? "You’re banned from this event." : preview.access.join_status === "pending" ? "Your request is with the bar team." : "The host kicked you."}</h1>
           {preview.access.restriction !== "banned" && preview.access.join_status !== "pending" ? <button className="primary" disabled={busy} onClick={() => void requestReentry()} type="button">{busy ? "Requesting…" : "Request to join"}</button> : null}
         </> : joined ? <>
-          <h1>You’re in.<br />See you there.</h1>
-          <p className="short-copy">{session?.user.is_anonymous ? "Your guest profile is on the list." : "You joined with your signed-in account."} Open drink2 to see the bar and order.</p>
-          <a className="primary" href={handoffUrl} onClick={(event) => { if (!handoffReady) event.preventDefault(); }}>{handoffReady ? "Open in DRINK2" : "Preparing your profile…"} <span aria-hidden="true">→</span></a>
+          <h1>You’re in.</h1>
+          <p className="short-copy">Order below and follow your drinks here. No app needed.</p>
           {session?.user.is_anonymous ? <button className="account-link" onClick={() => setAuthMode("signup")} type="button">Create account or sign in</button> : null}
         </> : (!session || session.user.is_anonymous) && !guestChosen ? <>
           <h1>Your people.<br />Your night.</h1>
-          <p className="short-copy">Already use DRINK2? Open the invitation in the app to join with your existing profile.</p>
-          <a className="primary" href={handoffUrl} onClick={(event) => { if (!handoffReady) event.preventDefault(); }}>{handoffReady ? "Open in DRINK2" : "Preparing your profile…"}<span aria-hidden="true">↗</span></a>
-          <div className="invite-choices"><button className="account-link" type="button" onClick={() => setAuthMode("signin")}>Sign in with my account</button><button className="account-link" type="button" onClick={() => setGuestChosen(true)}>Continue as a guest</button></div>
+          <p className="short-copy">Join and order drinks right here. All you need is your name.</p>
+          <button className="primary" type="button" onClick={chooseWebGuest}>Join on the web <span aria-hidden="true">→</span></button>
+          <div className="invite-choices"><button className="account-link" type="button" onClick={() => setAuthMode("signin")}>Sign in with my account</button></div>
         </> : session ? <>
           <h1>{busy ? "Joining the event." : "Your invitation."}</h1>
           <button className="primary" disabled={busy} onClick={() => void joinWithSession(session)} type="button">{busy ? "Joining…" : "Join event"}</button>
@@ -273,7 +283,8 @@ export function InviteJoin({ token, appUrl }: { token: string; appUrl: string })
         {error ? <p className="form-error" role="alert">{error}</p> : null}
       </div>
       <div className="invite-account-art" aria-hidden="true"><span>drink2</span><p>Good people.<br />Great night.</p></div>
-    </section>
+    </section> : null}
+    {joined && preview && session ? <WebEvent key={`${preview.event_id}:${session.user.id}`} eventId={preview.event_id} userId={session.user.id} title={preview.title} status={preview.event_status} /> : <div className="join-app-prompt"><span>All your nights. All your people.</span><AppLink /></div>}
     <dialog className="account-dialog" ref={dialog} onCancel={(event) => { event.preventDefault(); dismissAccount(); }}>
       <button aria-label="Close account dialog" className="account-close" disabled={busy} onClick={dismissAccount} type="button">×</button>
       <span className="account-wordmark">drink2</span>

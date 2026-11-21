@@ -86,6 +86,11 @@ ${userCertificateStore}    </trust-anchors>
         'utf8',
       );
 
+      // Local Metro is HTTP in development. Release resources stay HTTPS only.
+      const debugXmlDirectory = path.join(androidConfig.modRequest.platformProjectRoot, 'app', 'src', 'debug', 'res', 'xml');
+      await fs.mkdir(debugXmlDirectory, { recursive: true });
+      const mainXml = await fs.readFile(path.join(xmlDirectory, 'network_security_config.xml'), 'utf8');
+      await fs.writeFile(path.join(debugXmlDirectory, 'network_security_config.xml'), mainXml.replace('<base-config cleartextTrafficPermitted="false">', '<base-config cleartextTrafficPermitted="true">'), 'utf8');
       return androidConfig;
     },
   ]);

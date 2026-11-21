@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useAmbientMotion } from '../lib/motionActivity';
+import { memo, useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 
 import { colors } from '../theme';
@@ -18,7 +19,8 @@ const INNER = BODY - WALL * 2;
  */
 const WAVE = Math.round(INNER * 1.9);
 
-export function Bottle({ level, tint }: Props) {
+export const Bottle = memo(function Bottle({ level, tint }: Props) {
+  const active = useAmbientMotion();
   const on = level > 0;
   const fill = useRef(new Animated.Value(level)).current;
   const pop = useRef(new Animated.Value(1)).current;
@@ -27,31 +29,33 @@ export function Bottle({ level, tint }: Props) {
   const first = useRef(true);
 
   useEffect(() => {
-    // Loose damping so the pour overshoots and settles back, the way liquid finds its own level.
-    Animated.spring(fill, { toValue: level, damping: 11, stiffness: 120, mass: .9, useNativeDriver: false }).start();
+    if (!active) { fill.stopAnimation(); fill.setValue(level); pop.stopAnimation(); pop.setValue(1); first.current = false; return; }
     if (first.current) {
       first.current = false;
       return;
     }
-    Animated.sequence([
-      Animated.spring(pop, { toValue: on ? 1.06 : .96, damping: 12, stiffness: 320, mass: .5, useNativeDriver: true }),
-      Animated.spring(pop, { toValue: 1, damping: 14, stiffness: 260, mass: .5, useNativeDriver: true }),
-    ]).start();
-  }, [fill, level, on, pop]);
+    const filling = Animated.spring(fill, { toValue: level, damping: 11, stiffness: 120, mass: .9, useNativeDriver: true, isInteraction: false });
+    const bump = Animated.sequence([
+      Animated.spring(pop, { toValue: on ? 1.06 : .96, damping: 12, stiffness: 320, mass: .5, useNativeDriver: true, isInteraction: false }),
+      Animated.spring(pop, { toValue: 1, damping: 14, stiffness: 260, mass: .5, useNativeDriver: true, isInteraction: false }),
+    ]);
+    filling.start(); bump.start();
+    return () => { filling.stop(); bump.stop(); };
+  }, [active, fill, level, on, pop]);
 
   // The surface only moves while there is something in the bottle, so an untouched shelf of thirty
   // empty bottles runs no animations at all.
   useEffect(() => {
-    if (!on) return;
+    if (!on || !active) return;
     crest.setValue(0);
     swell.setValue(0);
     const loops = [
-      Animated.loop(Animated.timing(crest, { toValue: 1, duration: 3600, easing: Easing.linear, useNativeDriver: true })),
-      Animated.loop(Animated.timing(swell, { toValue: 1, duration: 5300, easing: Easing.linear, useNativeDriver: true })),
+      Animated.loop(Animated.timing(crest, { toValue: 1, duration: 3600, easing: Easing.linear, useNativeDriver: true, isInteraction: false })),
+      Animated.loop(Animated.timing(swell, { toValue: 1, duration: 5300, easing: Easing.linear, useNativeDriver: true, isInteraction: false })),
     ];
     loops.forEach((loop) => loop.start());
     return () => loops.forEach((loop) => loop.stop());
-  }, [crest, on, swell]);
+  }, [active, crest, on, swell]);
 
   const spin = (value: Animated.Value, backwards = false) => ({
     transform: [{ rotate: value.interpolate({ inputRange: [0, 1], outputRange: backwards ? ['360deg', '0deg'] : ['0deg', '360deg'] }) }],
@@ -65,7 +69,7 @@ export function Bottle({ level, tint }: Props) {
       {/* Neck, shoulder and body are one silhouette: a single wall of constant width whose top
           corners round hard enough to read as shoulders. Nothing steps in or out. */}
       <View style={styles.vessel}>
-        <Animated.View style={[styles.liquid, { height: fill.interpolate({ inputRange: [0, 1], outputRange: ['0%', '84%'], extrapolateLeft: 'clamp' }) }]}>
+        <Animated.View style={[styles.liquid, { height: 54, transform: [{ translateY: fill.interpolate({ inputRange: [0, 1], outputRange: [54, 0], extrapolate: 'clamp' }) }] }]}>
           <View style={[styles.pour, { backgroundColor: tint }]} />
           {on ? <>
             <Animated.View style={[styles.wave, styles.waveBack, { backgroundColor: tint }, spin(swell, true)]} />
@@ -78,7 +82,7 @@ export function Bottle({ level, tint }: Props) {
       </View>
     </Animated.View>
   );
-}
+});
 
 /** The empty slot at the end of a shelf: dashed glass waiting for something the catalog missed. */
 export function GhostBottle() {

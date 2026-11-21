@@ -3,7 +3,7 @@ import { withTimeout } from './network';
 export type ActivityItem = { id: string; kind: string; title: string; body: string; data: Record<string, unknown>; created_at: string; read_at: string | null };
 export type ActivityCursor = Pick<ActivityItem, 'id' | 'created_at'>;
 const COLUMNS = 'id,kind,title,body,data,created_at,read_at';
-export const HOME_PRIORITY_KINDS = ['event-invite', 'event-access', 'outing-plan', 'outing-late', 'outing-chat'] as const;
+export const HOME_PRIORITY_KINDS = ['event-invite', 'event-access'] as const;
 async function clientAndUser() {
   if (!supabase) throw new Error('Activity is unavailable.');
   const { data, error } = await getSessionUser();
@@ -12,12 +12,12 @@ async function clientAndUser() {
 }
 export async function getMyActivity(cursor?: ActivityCursor) {
   const { client, userId } = await clientAndUser();
-  let query = client.from('activity_notifications').select(COLUMNS).eq('recipient', userId).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30);
+  let query = client.from('activity_notifications').select(COLUMNS).eq('recipient', userId).not('kind', 'like', 'outing-%').order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30);
   if (cursor) {
     if (!/^[a-f0-9-]{36}$/i.test(cursor.id) || !/^\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?$/.test(cursor.created_at) || !Number.isFinite(Date.parse(cursor.created_at))) throw new Error('Invalid activity cursor.');
     query = query.or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`);
   }
-  const [rows, count] = await withTimeout(Promise.all([query, client.from('activity_notifications').select('id', { count: 'exact', head: true }).eq('recipient', userId).is('read_at', null)]));
+  const [rows, count] = await withTimeout(Promise.all([query, client.from('activity_notifications').select('id', { count: 'exact', head: true }).eq('recipient', userId).not('kind', 'like', 'outing-%').is('read_at', null)]));
   if (rows.error || count.error) throw rows.error ?? count.error;
   return { items: (rows.data ?? []) as ActivityItem[], unread: count.count ?? 0 };
 }

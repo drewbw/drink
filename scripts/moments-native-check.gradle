@@ -1,0 +1,9 @@
+// Local validation only: Android's default NDK folder on this workstation is
+// incomplete. All modules use the already-installed valid NDK for this check.
+gradle.beforeProject { project ->
+  ['com.android.library','com.android.application'].each { plugin ->
+    project.plugins.withId(plugin) {
+      project.android.ndkVersion = '27.1.12297006'
+    }
+  }
+}

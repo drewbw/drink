@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { RootStackParamList } from '../navigation/types';
@@ -18,20 +18,22 @@ export function WelcomeScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-      <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.wordmark}>drink2</Text>
-      </View>
-
-      <View style={styles.hero}>
-        <View style={styles.statement}>
-          <Text accessibilityRole="header" style={styles.title}>Good people.{`\n`}Great nights.{`\n`}Welcome in.</Text>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.header}>
+          <Text accessibilityRole="header" style={styles.wordmark}>drink2</Text>
         </View>
-      </View>
 
-      <View style={styles.actions}>
-        <ArrowButton label="Log in" onPress={() => open('SignIn')} variant="primary" />
-        <ArrowButton label="Sign up" onPress={() => open('SignUp')} variant="secondary" />
-      </View>
+        <View style={styles.hero}>
+          <View style={styles.statement}>
+            <Text accessibilityRole="header" style={styles.title}>Good people.{`\n`}Great nights.{`\n`}Welcome in.</Text>
+          </View>
+        </View>
+
+        <View style={styles.actions}>
+          <ArrowButton label="Log in" onPress={() => open('SignIn')} variant="primary" />
+          <ArrowButton label="Sign up" onPress={() => open('SignUp')} variant="secondary" />
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -93,6 +95,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingBottom: 12,
   },
+  scroll: { flexGrow: 1 },
   header: {
     paddingTop: 18,
     flexDirection: 'row',
@@ -105,7 +108,7 @@ const styles = StyleSheet.create({
     letterSpacing: -1.45,
   },
   hero: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     paddingBottom: 18,
   },
@@ -121,7 +124,7 @@ const styles = StyleSheet.create({
     color: colors.ink,
     fontFamily: fonts.regular,
     fontSize: 46,
-    lineHeight: 60,
+    lineHeight: 64,
     letterSpacing: -2.1,
     paddingVertical: 4,
   },
@@ -143,8 +146,8 @@ const styles = StyleSheet.create({
   },
   buttonLabel: {
     fontFamily: fonts.semibold,
-    fontSize: 16,
-    lineHeight: 21,
+    flexShrink: 1, fontSize: 16,
+    lineHeight: 23,
     letterSpacing: -0.15,
   },
   primaryLabel: { color: colors.inverse },

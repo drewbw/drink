@@ -59,7 +59,6 @@ export function EventCameraScreen({ navigation, route }: Props) {
       navigationTimer.current = setTimeout(() => navigation.popTo('EventDetails', {
           eventId: route.params.eventId,
           openTab: 'gallery',
-          outingTab: 'photos',
           galleryRefreshKey: Date.now(),
         }), 620);
     } catch (error) {
@@ -131,9 +130,9 @@ const styles = StyleSheet.create({
   shutterPressed: { transform: [{ scale: .94 }] },
   balance: { height: 4 },
   permission: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34, backgroundColor: colors.canvas },
-  permissionTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 37, letterSpacing: -1.2, marginTop: 20 },
+  permissionTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 30, lineHeight: 42, letterSpacing: -1.2, marginTop: 20 },
   permissionText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, textAlign: 'center', marginTop: 10 },
-  permissionButton: { width: '100%', height: 56, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, marginTop: 28 },
+  permissionButton: { width: '100%', minHeight: 56, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, marginTop: 28 },
   permissionButtonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
   cancelButton: { padding: 18 },
   cancelText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12 },

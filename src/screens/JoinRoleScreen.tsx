@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
@@ -90,7 +90,7 @@ export function JoinRoleScreen({ navigation, route }: Props) {
   if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
   if (loadError) return <LoadFailure message="The invitation could not be loaded. Check the code and your connection." onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); setAttempt((value) => value + 1); }} />;
   if (preview?.access.removed) return <SafeAreaView style={styles.screen}>
-    <View style={styles.content}>
+    <ScrollView contentContainerStyle={styles.content}>
       <Text style={styles.eyebrow}>{preview.title}</Text>
       <Text style={styles.title}>{preview.access.restriction === 'banned' ? 'You are banned from this event.' : preview.access.join_status === 'pending' ? 'Your request is with the bar team.' : 'The host kicked you.'}</Text>
       {preview.access.restriction !== 'banned' && preview.access.join_status !== 'pending' ? <SpringPressable disabled={joining} onPress={() => {
@@ -101,25 +101,25 @@ export function JoinRoleScreen({ navigation, route }: Props) {
         }).catch((error) => Alert.alert('Could not request access', errorText(error))).finally(() => setJoining(false));
       }} style={styles.joinButton}><Text style={styles.joinText}>{joining ? 'Requesting' : 'Request to join'}</Text></SpringPressable> : null}
       <SpringPressable onPress={() => goHomeSafely(navigation)}><Text style={styles.intro}>Back to home</Text></SpringPressable>
-    </View>
+    </ScrollView>
   </SafeAreaView>;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
         <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
-        <Text style={styles.wordmark}>{preview?.event_type==='outings'?'JOIN OUTING':'JOIN EVENT'}</Text><View style={styles.headerButton} />
+        <Text style={styles.wordmark}>JOIN EVENT</Text><View style={styles.headerButton} />
       </View>
-      <View style={styles.content}>
+      <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.eyebrow}>YOU’RE INVITED</Text>
         <Text accessibilityRole="header" style={styles.title}>{preview?.title ?? 'Event'}</Text>
-        <Text style={styles.intro}>{preview?.event_type==='outings'?'A shared plan, a place to meet, and everyone in the loop. Join to RSVP and see the group.':'Choose how you’re showing up. You’ll stay connected to this event, even after it ends.'}</Text>
+        <Text style={styles.intro}>Choose how you’re showing up. You’ll stay connected to this event, even after it ends.</Text>
         <View style={styles.roles}>{ROLES.filter((item) => item.role === preview?.invited_role).map(({ role, icon, caption }) => {
           const selected = selectedRole === role;
           return (
             <WigglePressable accessibilityRole="radio" accessibilityState={{ selected }} key={role} onPress={() => setSelectedRole(role)} style={[styles.roleCard, selected && styles.roleCardSelected]}>
               <View style={[styles.roleIcon, selected && styles.roleIconSelected]}><WiggleIcon color={selected ? colors.ink : colors.inverse} name={icon} size={21} /></View>
-              <View style={styles.roleCopy}><Text style={[styles.roleTitle, selected && styles.roleTitleSelected]}>{preview?.event_type==='outings'?(role==='host'?'Organizer':'Member'):ROLE_LABELS[role].singular}</Text><Text style={[styles.roleCaption, selected && styles.roleCaptionSelected]}>{preview?.event_type==='outings'?'Plan together, chat and share photos':caption}</Text></View>
+              <View style={styles.roleCopy}><Text style={[styles.roleTitle, selected && styles.roleTitleSelected]}>{ROLE_LABELS[role].singular}</Text><Text style={[styles.roleCaption, selected && styles.roleCaptionSelected]}>{caption}</Text></View>
               <WiggleIcon color={selected ? colors.inverse : colors.faint} name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} />
             </WigglePressable>
           );
@@ -127,15 +127,15 @@ export function JoinRoleScreen({ navigation, route }: Props) {
         <SpringPressable disabled={!selectedRole || joining} onPress={() => void join()} style={[styles.joinButton, (!selectedRole || joining) && styles.joinDisabled]}>
           <Text style={styles.joinText}>{joining ? 'Joining' : 'Enter event'}</Text>{joining ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
         </SpringPressable>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas }, screen: { flex: 1, backgroundColor: colors.canvas },
-  header: { height: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }, wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 2.2 },
-  content: { flex: 1, paddingHorizontal: 24, paddingTop: 38 }, eyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.5 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 42, lineHeight: 48, letterSpacing: -1.9, marginTop: 13 }, intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, marginTop: 12, maxWidth: 320 },
+  header: { minHeight: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }, wordmark: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 11, letterSpacing: 2.2 },
+  content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 38, paddingBottom: 24 }, eyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.5 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 42, lineHeight: 58, letterSpacing: -1.9, marginTop: 13 }, intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, marginTop: 12, maxWidth: 320 },
   roles: { gap: 10, marginTop: 30 }, roleCard: { minHeight: 82, borderRadius: 23, backgroundColor: colors.surface, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' }, roleCardSelected: { backgroundColor: colors.ink }, roleIcon: { width: 50, height: 50, borderRadius: 17, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, roleIconSelected: { backgroundColor: colors.inverse }, roleCopy: { flex: 1, marginLeft: 14 }, roleTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 }, roleTitleSelected: { color: colors.inverse }, roleCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, marginTop: 3 }, roleCaptionSelected: { color: '#A9AAA5' },
-  joinButton: { height: 60, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto', marginBottom: 20 }, joinDisabled: { opacity: 0.35 }, joinText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
+  joinButton: { minHeight: 60, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto', marginBottom: 20 }, joinDisabled: { opacity: 0.35 }, joinText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 14 },
 });

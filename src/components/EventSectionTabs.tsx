@@ -8,7 +8,7 @@ export type EventSectionOption<T extends string> = {
   label: string;
   icon: ComponentProps<typeof Ionicons>["name"];
 };
-/** Shared by drinking events and outings so navigation stays visually identical. */
+/** Shared event navigation. */
 export function EventSectionTabs<T extends string>({
   options,
   value,

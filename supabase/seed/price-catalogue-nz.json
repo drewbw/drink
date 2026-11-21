@@ -1,0 +1,1890 @@
+[
+  {
+    "slug": "tlp-8734385406204",
+    "name": "Smirnoff Cranberry Cask 2ltr",
+    "category": "Spirits",
+    "size_ml": 2000,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/smirnoff-cranberry-cask-2ltr",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/cask_fab5ea2d-2985-4ad9-9f2a-ac9f3c8da760.jpg?v=1724211025",
+    "price_cents": 2599,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Smirnoff Cranberry Cask 2ltr"
+    ],
+    "existing": false,
+    "rank": 1
+  },
+  {
+    "slug": "tlp-8734385832188",
+    "name": "Smirnoff Red 1l",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/smirnoff-red-1l",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/SmirnoffNo21red1L.jpg?v=1740602191",
+    "price_cents": 5299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Smirnoff Red 1l"
+    ],
+    "existing": false,
+    "rank": 2
+  },
+  {
+    "url": "https://bigbarrel.co.nz/en/smirnoff-vodka-700ml",
+    "name": "Smirnoff Red Vodka",
+    "slug": "smirnoff-red-700",
+    "scope": "Online · NZ delivery",
+    "size_ml": 700,
+    "category": "Spirits",
+    "retailer": "Big Barrel",
+    "available": true,
+    "pack_count": 1,
+    "observed_at": "2026-11-06T21:55:31.666878+00:00",
+    "price_cents": 3999,
+    "image_url": "https://bigbarrel.co.nz/images/thumbs/011/0110512_smirnoff-vodka-700ml_300.jpeg",
+    "expected_names": [],
+    "existing": true,
+    "rank": 3
+  },
+  {
+    "slug": "tlp-8734386389244",
+    "name": "Smirnoff Soda Pink Grapefruit Crush 6% 6x330ml Cans",
+    "category": "RTDs",
+    "size_ml": 330,
+    "pack_count": 6,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/smirnoff-soda-pink-grapefruit-crush-6-6x330ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/pink-grapfruit.jpg?v=1724211096",
+    "price_cents": 1599,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Smirnoff Soda Pink Grapefruit Crush 6% 6x330ml Cans"
+    ],
+    "existing": false,
+    "rank": 4
+  },
+  {
+    "slug": "tlp-8734386454780",
+    "name": "Smirnoff Soda Yuzu Citrus Burst 6% 6x330ml Cans",
+    "category": "RTDs",
+    "size_ml": 330,
+    "pack_count": 6,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/smirnoff-soda-yuzu-citrus-burst-6-6x330ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/Smirnoff-Soda_Yuzu_Citrus_Burst_Soda_6x330mL_Can_NZ_1595fbbe-9534-4cb2-b18f-e98e2e630894.jpg?v=1724211100",
+    "price_cents": 1599,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Smirnoff Soda Yuzu Citrus Burst 6% 6x330ml Cans"
+    ],
+    "existing": false,
+    "rank": 5
+  },
+  {
+    "slug": "ll-5410316442930",
+    "name": "Smirnoff Vodka 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/smirnoff-vodka-1l-5410316442930",
+    "image_url": "https://www.liquorland.co.nz/content/products/smirnoff-vodka-1l-5410316442930-14339.jpg",
+    "price_cents": 4999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Smirnoff Vodka 1L"
+    ],
+    "existing": false,
+    "rank": 6
+  },
+  {
+    "slug": "ll-860642",
+    "name": "Smirnoff Vodka Crush Raspberry & Lemon 5.7% 10 Pack Cans 330ml",
+    "category": "RTDs",
+    "size_ml": 330,
+    "pack_count": 10,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/smirnoff-vodka-crush-raspberry-lemon-57-10-pack-cans-330ml-860642",
+    "image_url": "https://www.liquorland.co.nz/content/products/smirnoff-vodka-crush-raspberry-lemon-57-10-pack-cans-330ml-860642-36115.jpg",
+    "price_cents": 2999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Smirnoff Vodka Crush Raspberry & Lemon 5.7% 10 Pack Cans 330ml"
+    ],
+    "existing": false,
+    "rank": 7
+  },
+  {
+    "url": "https://bigbarrel.co.nz/en/absolut-plain-vodka-700ml",
+    "name": "Absolut Original Vodka",
+    "slug": "absolut-original-700",
+    "scope": "Online · NZ delivery",
+    "size_ml": 700,
+    "category": "Spirits",
+    "retailer": "Big Barrel",
+    "available": true,
+    "pack_count": 1,
+    "observed_at": "2026-11-06T22:07:10.204558+00:00",
+    "price_cents": 3999,
+    "image_url": "https://bigbarrel.co.nz/images/thumbs/010/0108664_absolut-plain-vodka-700ml_300.jpeg",
+    "expected_names": [],
+    "existing": true,
+    "rank": 8
+  },
+  {
+    "slug": "ll-7312040060702",
+    "name": "Absolut Vodka Vanilia 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/absolut-vodka-vanilia-700ml-7312040060702",
+    "image_url": "https://www.liquorland.co.nz/content/products/absolut-vodka-vanilia-700ml-7312040060702-20855.jpg",
+    "price_cents": 4699,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Absolut Vodka Vanilia 700ml"
+    ],
+    "existing": false,
+    "rank": 9
+  },
+  {
+    "slug": "ll-159001",
+    "name": "Gordon's Gin & Tonic 7% 4 Pack Bottles 250ml",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 4,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/gordons-gin-tonic-7-4-pack-bottles-250ml-159001",
+    "image_url": "https://www.liquorland.co.nz/content/products/gordons-gin-tonic-7-4-pack-bottles-250ml-159001-24574.jpg",
+    "price_cents": 1499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Gordon's Gin & Tonic 7% 4 Pack Bottles 250ml"
+    ],
+    "existing": false,
+    "rank": 10
+  },
+  {
+    "slug": "ll-231149",
+    "name": "Gordon's Gin & Tonic Slimline 7% 12 Pack Cans 250ml",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 12,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/gordons-gin-tonic-slimline-7-12-pack-cans-250ml-231149",
+    "image_url": "https://www.liquorland.co.nz/content/products/gordons-gin-tonic-slimline-7-12-pack-cans-250ml-231149-24576.jpg",
+    "price_cents": 2999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Gordon's Gin & Tonic Slimline 7% 12 Pack Cans 250ml"
+    ],
+    "existing": false,
+    "rank": 11
+  },
+  {
+    "slug": "ll-9400517188252",
+    "name": "Gordon's London Dry Gin 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/gordons-london-dry-gin-1l-9400517188252",
+    "image_url": "https://www.liquorland.co.nz/content/products/gordons-london-dry-gin-1l-9400517188252-30548.jpg",
+    "price_cents": 4999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Gordon's London Dry Gin 1L"
+    ],
+    "existing": false,
+    "rank": 12
+  },
+  {
+    "slug": "ll-852592",
+    "name": "Gordon's Premium Pink Gin & Soda 4% 18 Pack Cans 250ml",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 18,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/gordons-premium-pink-gin-soda-4-18-pack-cans-250ml-852592",
+    "image_url": "https://www.liquorland.co.nz/content/products/gordons-premium-pink-gin-soda-4-18-pack-cans-250ml-852592-30921.jpg",
+    "price_cents": 4299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Gordon's Premium Pink Gin & Soda 4% 18 Pack Cans 250ml"
+    ],
+    "existing": false,
+    "rank": 13
+  },
+  {
+    "slug": "ll-855779",
+    "name": "Gordon's Premium Pink Gin & Soda 4% 4 Pack Bottles 250ml",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 4,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/gordons-premium-pink-gin-soda-4-4-pack-bottles-250ml-855779",
+    "image_url": "https://www.liquorland.co.nz/content/products/gordons-premium-pink-gin-soda-4-4-pack-bottles-250ml-855779-31897.jpg",
+    "price_cents": 1499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Gordon's Premium Pink Gin & Soda 4% 4 Pack Bottles 250ml"
+    ],
+    "existing": false,
+    "rank": 14
+  },
+  {
+    "url": "https://bigbarrel.co.nz/en/gordons-london-dry-gin-700ml",
+    "name": "Gordon’s London Dry Gin",
+    "slug": "gordons-london-dry-700",
+    "scope": "Online · NZ delivery",
+    "size_ml": 700,
+    "category": "Spirits",
+    "retailer": "Big Barrel",
+    "available": true,
+    "pack_count": 1,
+    "observed_at": "2026-11-06T21:56:04.845171+00:00",
+    "price_cents": 3999,
+    "image_url": "https://bigbarrel.co.nz/images/thumbs/010/0108707_300.jpeg",
+    "expected_names": [],
+    "existing": true,
+    "rank": 15
+  },
+  {
+    "slug": "ll-858821",
+    "name": "Jack Daniel's & Coca-Cola 4.8% 10 Pack Bottles 330ml",
+    "category": "RTDs",
+    "size_ml": 330,
+    "pack_count": 10,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/jack-daniels-coca-cola-48-10-pack-bottles-330ml-858821",
+    "image_url": "https://www.liquorland.co.nz/content/products/jack-daniels-coca-cola-48-10-pack-bottles-330ml-858821-34531.jpg",
+    "price_cents": 3499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Jack Daniel's & Coca-Cola 4.8% 10 Pack Bottles 330ml"
+    ],
+    "existing": false,
+    "rank": 16
+  },
+  {
+    "slug": "ll-08218408499",
+    "name": "Jack Daniel's Gentleman Jack 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/jack-daniels-gentleman-jack-700ml-08218408499",
+    "image_url": "https://www.liquorland.co.nz/content/products/jack-daniels-gentleman-jack-700ml-08218408499-19950.jpg",
+    "price_cents": 6999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Jack Daniel's Gentleman Jack 700ml"
+    ],
+    "existing": false,
+    "rank": 17
+  },
+  {
+    "slug": "ll-080686001102",
+    "name": "Jim Beam Bourbon 1.75L",
+    "category": "Spirits",
+    "size_ml": 1750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/jim-beam-bourbon-175l-080686001102",
+    "image_url": "https://www.liquorland.co.nz/content/products/jim-beam-bourbon-175l-080686001102-20029.jpg",
+    "price_cents": 8999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Jim Beam Bourbon 1.75L"
+    ],
+    "existing": false,
+    "rank": 18
+  },
+  {
+    "slug": "ll-9414561128058",
+    "name": "Coruba Dark Rum 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/coruba-dark-rum-1l-9414561128058",
+    "image_url": "https://www.liquorland.co.nz/content/products/coruba-dark-rum-1l-9414561128058-22088.jpg",
+    "price_cents": 4999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Coruba Dark Rum 1L"
+    ],
+    "existing": false,
+    "rank": 19
+  },
+  {
+    "slug": "ll-9421017370237",
+    "name": "Coruba Gold Rum 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/coruba-gold-rum-1l-9421017370237",
+    "image_url": "https://www.liquorland.co.nz/content/products/coruba-gold-rum-1l-9421017370237-23128.jpg",
+    "price_cents": 4999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Coruba Gold Rum 1L"
+    ],
+    "existing": false,
+    "rank": 20
+  },
+  {
+    "slug": "ll-9414339601028",
+    "name": "Heineken 24 Pack Bottles 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 24,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/heineken-24-pack-bottles-330ml-9414339601028",
+    "image_url": "https://www.liquorland.co.nz/content/products/heineken-24-pack-bottles-330ml-9414339601028-14350.jpg",
+    "price_cents": 4799,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Heineken 24 Pack Bottles 330ml"
+    ],
+    "existing": false,
+    "rank": 21
+  },
+  {
+    "slug": "tlp-10306080899324",
+    "name": "Corona 12pk cans(330ml)",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 12,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/corona-12pk-cans330ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/Corona-Extra-Mexican-Lager-Import-Beer-12-Pack-12-fl-oz-Cans-4-6-ABV_cf6483af-e37d-4d0c-b152-8915436849af.9901ef33dcd6c29176c1ee5a98f95533.avif?v=1789958312",
+    "price_cents": 2199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Corona 12pk cans(330ml)"
+    ],
+    "existing": false,
+    "rank": 22
+  },
+  {
+    "slug": "ll-852426",
+    "name": "Corona Extra 12 Pack Bottles 355ml",
+    "category": "Beer",
+    "size_ml": 355,
+    "pack_count": 12,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/corona-extra-12-pack-bottles-355ml-852426",
+    "image_url": "https://www.liquorland.co.nz/content/products/corona-extra-12-pack-bottles-355ml-852426-14341.jpg",
+    "price_cents": 2999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Corona Extra 12 Pack Bottles 355ml"
+    ],
+    "existing": false,
+    "rank": 23
+  },
+  {
+    "slug": "ll-843414",
+    "name": "Corona Extra 12 Pack Cans 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 12,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/corona-extra-12-pack-cans-330ml-843414",
+    "image_url": "https://www.liquorland.co.nz/content/products/corona-extra-12-pack-cans-330ml-843414-24481.jpg",
+    "price_cents": 2199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Corona Extra 12 Pack Cans 330ml"
+    ],
+    "existing": false,
+    "rank": 24
+  },
+  {
+    "slug": "ll-857585",
+    "name": "Corona Extra 24 Pack Bottles 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 24,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/corona-extra-24-pack-bottles-330ml-857585",
+    "image_url": "https://www.liquorland.co.nz/content/products/corona-extra-24-pack-bottles-330ml-857585-33869.jpg",
+    "price_cents": 5499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Corona Extra 24 Pack Bottles 330ml"
+    ],
+    "existing": false,
+    "rank": 25
+  },
+  {
+    "slug": "ll-864888",
+    "name": "Steinlager Classic 18 Pack Cans 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 18,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/steinlager-classic-18-pack-cans-330ml-864888",
+    "image_url": "https://www.liquorland.co.nz/content/products/steinlager-classic-18-pack-cans-330ml-864888-23602.jpg",
+    "price_cents": 3999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Steinlager Classic 18 Pack Cans 330ml"
+    ],
+    "existing": false,
+    "rank": 26
+  },
+  {
+    "slug": "ll-9414774097318",
+    "name": "Steinlager Classic 24 Pack Bottles 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 24,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/steinlager-classic-24-pack-bottles-330ml-9414774097318",
+    "image_url": "https://www.liquorland.co.nz/content/products/steinlager-classic-24-pack-bottles-330ml-9414774097318-33819.jpg",
+    "price_cents": 4799,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Steinlager Classic 24 Pack Bottles 330ml"
+    ],
+    "existing": false,
+    "rank": 27
+  },
+  {
+    "slug": "ll-892093",
+    "name": "Steinlager Pure 24 Pack Bottles 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 24,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/steinlager-pure-24-pack-bottles-330ml-892093",
+    "image_url": "https://www.liquorland.co.nz/content/products/steinlager-pure-24-pack-bottles-330ml-892093-24563.jpg",
+    "price_cents": 4999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Steinlager Pure 24 Pack Bottles 330ml"
+    ],
+    "existing": false,
+    "rank": 28
+  },
+  {
+    "slug": "tlp-8734388748540",
+    "name": "Steinlager Tokyo Dry  500ml Can",
+    "category": "Beer",
+    "size_ml": 500,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/steinlager-tokyo-dry-12pk-500ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/Steinlager_20TokyoDry_20Cans_2012pk_20500ml_e95d5972-ee51-41c6-b5ea-29bbce31e744.jpg?v=1724211212",
+    "price_cents": 499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Steinlager Tokyo Dry  500ml Can"
+    ],
+    "existing": false,
+    "rank": 29
+  },
+  {
+    "slug": "tlp-8734387437820",
+    "name": "Speight Gold 6pk 440ml Cans",
+    "category": "Beer",
+    "size_ml": 440,
+    "pack_count": 6,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/speight-gold-6pk-440ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/spt-6pk_339813b2-0826-4fbe-a497-c0070e4541a9.jpg?v=1724211162",
+    "price_cents": 1699,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Speight Gold 6pk 440ml Cans"
+    ],
+    "existing": false,
+    "rank": 30
+  },
+  {
+    "slug": "ll-9414774087326",
+    "name": "Speight's Gold Medal Ale 24 Pack Cans 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 24,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/speights-gold-medal-ale-24-pack-cans-330ml-9414774087326",
+    "image_url": "https://www.liquorland.co.nz/content/products/speights-gold-medal-ale-24-pack-cans-330ml-9414774087326-22126.jpg",
+    "price_cents": 4599,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Speight's Gold Medal Ale 24 Pack Cans 330ml"
+    ],
+    "existing": false,
+    "rank": 31
+  },
+  {
+    "slug": "ll-239259",
+    "name": "Speight's Summit Ultra Low Carb 12 Pack Cans 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 12,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/speights-summit-ultra-low-carb-12-pack-cans-330ml-239259",
+    "image_url": "https://www.liquorland.co.nz/content/products/speights-summit-ultra-low-carb-12-pack-cans-330ml-239259-16565.jpg",
+    "price_cents": 2799,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Speight's Summit Ultra Low Carb 12 Pack Cans 330ml"
+    ],
+    "existing": false,
+    "rank": 32
+  },
+  {
+    "url": "https://bigbarrel.co.nz/en/speights-gold-24pack-bottles-330ml",
+    "name": "Speight’s Gold",
+    "slug": "speights-gold-24-330",
+    "scope": "Online · NZ delivery",
+    "size_ml": 330,
+    "category": "Beer",
+    "retailer": "Big Barrel",
+    "available": true,
+    "pack_count": 24,
+    "observed_at": "2026-11-06T22:02:08.928434+00:00",
+    "price_cents": 5099,
+    "image_url": "https://bigbarrel.co.nz/images/thumbs/010/0106217_300.jpeg",
+    "expected_names": [],
+    "existing": true,
+    "rank": 33
+  },
+  {
+    "slug": "ll-228761",
+    "name": "Export 33 24 Pack Bottles 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 24,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/export-33-24-pack-bottles-330ml-228761",
+    "image_url": "https://www.liquorland.co.nz/content/products/export-33-24-pack-bottles-330ml-228761-24489.jpg",
+    "price_cents": 4699,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Export 33 24 Pack Bottles 330ml"
+    ],
+    "existing": false,
+    "rank": 34
+  },
+  {
+    "slug": "ll-846979",
+    "name": "Export Ultra Low Carb 12 Pack Bottles 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 12,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/export-ultra-low-carb-12-pack-bottles-330ml-846979",
+    "image_url": "https://www.liquorland.co.nz/content/products/export-ultra-low-carb-12-pack-bottles-330ml-846979-24765.jpg",
+    "price_cents": 2399,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Export Ultra Low Carb 12 Pack Bottles 330ml"
+    ],
+    "existing": false,
+    "rank": 35
+  },
+  {
+    "slug": "ll-846980",
+    "name": "Export Ultra Low Carb 15 Pack Bottles 330ml",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 15,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/export-ultra-low-carb-15-pack-bottles-330ml-846980",
+    "image_url": "https://www.liquorland.co.nz/content/products/export-ultra-low-carb-15-pack-bottles-330ml-846980-24766.jpg",
+    "price_cents": 3199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Export Ultra Low Carb 15 Pack Bottles 330ml"
+    ],
+    "existing": false,
+    "rank": 36
+  },
+  {
+    "slug": "ll-862095",
+    "name": "Pals Vodka Central Otago Peach Passionfruit & Soda 5% 10 Pack Cans 330ml",
+    "category": "RTDs",
+    "size_ml": 330,
+    "pack_count": 10,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/pals-vodka-central-otago-peach-passionfruit-soda-5-10-pack-cans-330ml-862095",
+    "image_url": "https://www.liquorland.co.nz/content/products/pals-vodka-central-otago-peach-passionfruit-soda-5-10-pack-cans-330ml-862095-27424.jpg",
+    "price_cents": 2999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Pals Vodka Central Otago Peach Passionfruit & Soda 5% 10 Pack Cans 330ml"
+    ],
+    "existing": false,
+    "rank": 37
+  },
+  {
+    "slug": "ll-811622",
+    "name": "Pals Vodka Ruby Raspberry & Soda 5% 10 Pack Cans 330ml",
+    "category": "RTDs",
+    "size_ml": 330,
+    "pack_count": 10,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/pals-vodka-ruby-raspberry-soda-5-10-pack-cans-330ml-811622",
+    "image_url": "https://www.liquorland.co.nz/content/products/pals-vodka-ruby-raspberry-soda-5-10-pack-cans-330ml-811622-36991.jpg",
+    "price_cents": 2999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Pals Vodka Ruby Raspberry & Soda 5% 10 Pack Cans 330ml"
+    ],
+    "existing": false,
+    "rank": 38
+  },
+  {
+    "url": "https://bigbarrel.co.nz/en/long-white-7-lemon-lime-12pk-cans-240ml",
+    "name": "Long White 7% Lemon & Lime",
+    "slug": "long-white-lemon-lime-12-240",
+    "scope": "Online · NZ delivery",
+    "size_ml": 240,
+    "category": "RTDs",
+    "retailer": "Big Barrel",
+    "available": false,
+    "pack_count": 12,
+    "observed_at": "2026-11-06T22:03:04.80463+00:00",
+    "price_cents": 2899,
+    "image_url": "https://bigbarrel.co.nz/images/thumbs/010/0109244_long-white-7-lemon-lime-12pk-cans-240ml_300.jpeg",
+    "expected_names": [],
+    "existing": true,
+    "rank": 39
+  },
+  {
+    "slug": "tlp-8734394679548",
+    "name": "Woodstock 4.8% 18pk 330ml Bottles",
+    "category": "RTDs",
+    "size_ml": 330,
+    "pack_count": 18,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-4-8-18pk-330ml-bottles",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/woodstock-4.8_-18pack-bottles800x800.png?v=1724211586",
+    "price_cents": 4499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock 4.8% 18pk 330ml Bottles"
+    ],
+    "existing": false,
+    "rank": 40
+  },
+  {
+    "slug": "tlp-8734394810620",
+    "name": "Woodstock 7% 12pk 250ml Cans",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 12,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-7-12pk-250ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/Woodstock_7pct_250mL_12PK_Can_Carton_1_Aug-2026.jpg?v=1788147676",
+    "price_cents": 3199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock 7% 12pk 250ml Cans"
+    ],
+    "existing": false,
+    "rank": 41
+  },
+  {
+    "slug": "tlp-8734394843388",
+    "name": "Woodstock 7% 250ml 18 Pk Cans",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 18,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-7-18-pk-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/Woodstock_7pct_250mL_18PK_Can_Carton_1_Aug-2026.jpg?v=1788147676",
+    "price_cents": 4499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock 7% 250ml 18 Pk Cans"
+    ],
+    "existing": false,
+    "rank": 42
+  },
+  {
+    "slug": "tlp-8734395007228",
+    "name": "Woodstock 7% 6pk 330ml Cans",
+    "category": "RTDs",
+    "size_ml": 330,
+    "pack_count": 6,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-7-4x6pk-330ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/woodstock-6pk-cans_c439016e-191d-40fd-ba45-b83c7b5b8e5c.jpg?v=1724211602",
+    "price_cents": 2199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock 7% 6pk 330ml Cans"
+    ],
+    "existing": false,
+    "rank": 43
+  },
+  {
+    "slug": "tlp-8734395105532",
+    "name": "Woodstock Bourbon 1 Ltr",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-bourbon-1-ltr",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/Woodstock1L.png?v=1724211606",
+    "price_cents": 5199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock Bourbon 1 Ltr"
+    ],
+    "existing": false,
+    "rank": 44
+  },
+  {
+    "slug": "tlp-8734395138300",
+    "name": "Woodstock Bourbon and Cola Zero 7% 12pk 250ml Cans",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 12,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-bourbon-and-cola-zero-7-12pk-250ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/Woodstock_Zero_7pct_250mL_12PK_Can_Carton_1_Aug-2026.jpg?v=1788147677",
+    "price_cents": 3199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock Bourbon and Cola Zero 7% 12pk 250ml Cans"
+    ],
+    "existing": false,
+    "rank": 45
+  },
+  {
+    "slug": "tlp-8734395236604",
+    "name": "Woodstock Whiskey Ginger Ale 4.8% 10x300ml Cans",
+    "category": "RTDs",
+    "size_ml": 300,
+    "pack_count": 10,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-whiskey-ginger-ale-4-8-10x300ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/WSWhiskyGingerAle10x330mL.png?v=1724211616",
+    "price_cents": 2499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock Whiskey Ginger Ale 4.8% 10x300ml Cans"
+    ],
+    "existing": false,
+    "rank": 46
+  },
+  {
+    "slug": "tlp-8734395269372",
+    "name": "Woodstock Whiskey Lemonade 4.8% 10x300ml Cans",
+    "category": "RTDs",
+    "size_ml": 300,
+    "pack_count": 10,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-whiskey-lemonade-4-8-10x300ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/WSWhiskyLemonade10x330mL.png?v=1724211622",
+    "price_cents": 2499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock Whiskey Lemonade 4.8% 10x300ml Cans"
+    ],
+    "existing": false,
+    "rank": 47
+  },
+  {
+    "slug": "tlp-8734395302140",
+    "name": "Woodstock Whisky Dry 7% 250ml can 12 pack",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 12,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-whisky-dry-7-250ml-can-12-pack",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/WOODSTOCK12WHISKYDRY7_250mlCAN12pack.png?v=1724211626",
+    "price_cents": 3199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock Whisky Dry 7% 250ml can 12 pack"
+    ],
+    "existing": false,
+    "rank": 48
+  },
+  {
+    "slug": "tlp-8734395433212",
+    "name": "Woodstock Whisky Lemonade 7% 250ml can 12 pack",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 12,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodstock-whisky-lemonade-7-250ml-can-12-pack",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/WOODSTOCK12WHISKYLEMONADE7_250MLCAN12pack.png?v=1724211630",
+    "price_cents": 3199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodstock Whisky Lemonade 7% 250ml can 12 pack"
+    ],
+    "existing": false,
+    "rank": 49
+  },
+  {
+    "slug": "ll-5010677014205",
+    "name": "Bacardi White Rum 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/bacardi-white-rum-700ml-5010677014205",
+    "image_url": "https://www.liquorland.co.nz/content/products/bacardi-white-rum-700ml-5010677014205-20606.jpg",
+    "price_cents": 4199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Bacardi White Rum 700ml"
+    ],
+    "existing": false,
+    "rank": 50
+  },
+  {
+    "slug": "ll-142952",
+    "name": "Johnnie Walker Gold Reserve Blended Scotch Whisky 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/johnnie-walker-gold-reserve-blended-scotch-whisky-700ml-142952",
+    "image_url": "https://www.liquorland.co.nz/content/products/johnnie-walker-gold-reserve-blended-scotch-whisky-700ml-142952-15190.jpg",
+    "price_cents": 9499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Johnnie Walker Gold Reserve Blended Scotch Whisky 700ml"
+    ],
+    "existing": false,
+    "rank": 51
+  },
+  {
+    "slug": "tlp-8734389600508",
+    "name": "Tanqueray 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/tanqueray-1-ltr",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/tang.jpg?v=1724211266",
+    "price_cents": 6399,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Tanqueray 1L"
+    ],
+    "existing": false,
+    "rank": 52
+  },
+  {
+    "slug": "ll-5000291020804",
+    "name": "Tanqueray London Dry Gin 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/tanqueray-london-dry-gin-1l-5000291020804",
+    "image_url": "https://www.liquorland.co.nz/content/products/tanqueray-london-dry-gin-1l-5000291020804-31619.jpg",
+    "price_cents": 5999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Tanqueray London Dry Gin 1L"
+    ],
+    "existing": false,
+    "rank": 53
+  },
+  {
+    "url": "https://bigbarrel.co.nz/en/oyster-bay-sauvignon-blanc-750ml",
+    "name": "Oyster Bay Sauvignon Blanc",
+    "slug": "oyster-bay-sauvignon-750",
+    "scope": "Online · NZ delivery",
+    "size_ml": 750,
+    "category": "Wine",
+    "retailer": "Big Barrel",
+    "available": true,
+    "pack_count": 1,
+    "observed_at": "2026-11-06T22:02:08.913766+00:00",
+    "price_cents": 1899,
+    "image_url": "https://bigbarrel.co.nz/images/thumbs/000/0005825_oyster-bay-sauvignon-blanc-750ml_300.jpeg",
+    "expected_names": [],
+    "existing": true,
+    "rank": 54
+  },
+  {
+    "slug": "ll-101569",
+    "name": "The Ned Chardonnay 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/the-ned-chardonnay-750ml-101569",
+    "image_url": "https://www.liquorland.co.nz/content/products/the-ned-chardonnay-750ml-101569-14439.jpg",
+    "price_cents": 1699,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "The Ned Chardonnay 750ml"
+    ],
+    "existing": false,
+    "rank": 55
+  },
+  {
+    "slug": "ll-9421901182021",
+    "name": "The Ned Pinot Gris 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/the-ned-pinot-gris-750ml-9421901182021",
+    "image_url": "https://www.liquorland.co.nz/content/products/the-ned-pinot-gris-750ml-9421901182021-23330.jpg",
+    "price_cents": 1699,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "The Ned Pinot Gris 750ml"
+    ],
+    "existing": false,
+    "rank": 56
+  },
+  {
+    "slug": "ll-9418165221016",
+    "name": "The Ned Sauvignon Blanc 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/the-ned-sauvignon-blanc-750ml-9418165221016",
+    "image_url": "https://www.liquorland.co.nz/content/products/the-ned-sauvignon-blanc-750ml-9418165221016-22664.jpg",
+    "price_cents": 1699,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "The Ned Sauvignon Blanc 750ml"
+    ],
+    "existing": false,
+    "rank": 57
+  },
+  {
+    "slug": "ll-3185370000335",
+    "name": "Moet & Chandon Champagne Imperial Brut 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/moet-chandon-champagne-imperial-brut-750ml-3185370000335",
+    "image_url": "https://www.liquorland.co.nz/content/products/moet-chandon-champagne-imperial-brut-750ml-3185370000335-28765.jpg",
+    "price_cents": 6499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Moet & Chandon Champagne Imperial Brut 750ml"
+    ],
+    "existing": false,
+    "rank": 58
+  },
+  {
+    "slug": "ll-080432402931",
+    "name": "Chivas Regal 12YO Blended Scotch Whisky 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/chivas-regal-12yo-blended-scotch-whisky-700ml-080432402931",
+    "image_url": "https://www.liquorland.co.nz/content/products/chivas-regal-12yo-blended-scotch-whisky-700ml-080432402931-32432.jpg",
+    "price_cents": 5799,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Chivas Regal 12YO Blended Scotch Whisky 700ml"
+    ],
+    "existing": false,
+    "rank": 59
+  },
+  {
+    "slug": "ll-5099873011768",
+    "name": "Woodford Reserve Bourbon 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/woodford-reserve-bourbon-700ml-5099873011768",
+    "image_url": "https://www.liquorland.co.nz/content/products/woodford-reserve-bourbon-700ml-5099873011768-20747.jpg",
+    "price_cents": 6499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodford Reserve Bourbon 700ml"
+    ],
+    "existing": false,
+    "rank": 60
+  },
+  {
+    "slug": "tlp-8734394581244",
+    "name": "Woodford Reserve Double Oak 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/woodford-reserve-double-oak-700ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/woodford-reserve-double-oaked-31.1550329707.jpg?v=1724211581",
+    "price_cents": 6999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Woodford Reserve Double Oak 700ml"
+    ],
+    "existing": false,
+    "rank": 61
+  },
+  {
+    "slug": "ll-7501145269107",
+    "name": "El Jimador Reposado 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/el-jimador-reposado-700ml-7501145269107",
+    "image_url": "https://www.liquorland.co.nz/content/products/el-jimador-reposado-700ml-7501145269107-20878.jpg",
+    "price_cents": 4999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "El Jimador Reposado 700ml"
+    ],
+    "existing": false,
+    "rank": 62
+  },
+  {
+    "slug": "tlp-9351709131004",
+    "name": "BUDWEISER MAGNUM (500ml can)",
+    "category": "Beer",
+    "size_ml": 500,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/budweiser-magnum-500ml-can",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/IMG_1459.jpg?v=1780898761",
+    "price_cents": 500,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "BUDWEISER MAGNUM (500ml can)"
+    ],
+    "existing": false,
+    "rank": 63
+  },
+  {
+    "slug": "ll-860056",
+    "name": "Batched Ready to Pour Espresso S'moretini 725ml",
+    "category": "Spirits",
+    "size_ml": 725,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/batched-ready-to-pour-espresso-smoretini-725ml-860056",
+    "image_url": "https://www.liquorland.co.nz/content/products/batched-ready-to-pour-espresso-smoretini-725ml-860056-35670.jpg",
+    "price_cents": 4499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Batched Ready to Pour Espresso S'moretini 725ml"
+    ],
+    "existing": false,
+    "rank": 64
+  },
+  {
+    "slug": "ll-106330",
+    "name": "Black Collar Vodka 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/black-collar-vodka-700ml-106330",
+    "image_url": "https://www.liquorland.co.nz/content/products/black-collar-vodka-700ml-106330-34435.jpg",
+    "price_cents": 4499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Black Collar Vodka 700ml"
+    ],
+    "existing": false,
+    "rank": 65
+  },
+  {
+    "slug": "ll-5000281020464",
+    "name": "Captain Morgan Spiced Rum 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/captain-morgan-spiced-rum-1l-5000281020464",
+    "image_url": "https://www.liquorland.co.nz/content/products/captain-morgan-spiced-rum-1l-5000281020464-20505.jpg",
+    "price_cents": 5299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Captain Morgan Spiced Rum 1L"
+    ],
+    "existing": false,
+    "rank": 66
+  },
+  {
+    "slug": "tlp-8759315890428",
+    "name": "Carlsberg (7.2%) 500ml Can",
+    "category": "Beer",
+    "size_ml": 500,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/carlsberg-7-2-500ml-can",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/IMG_1457.jpg?v=1780898681",
+    "price_cents": 500,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Carlsberg (7.2%) 500ml Can"
+    ],
+    "existing": false,
+    "rank": 67
+  },
+  {
+    "slug": "ll-9415305523597",
+    "name": "Fat Bird Marlborough Sauvignon Blanc 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/fat-bird-marlborough-sauvignon-blanc-750ml-9415305523597",
+    "image_url": "https://www.liquorland.co.nz/content/products/fat-bird-marlborough-sauvignon-blanc-750ml-9415305523597-22220.jpg",
+    "price_cents": 1099,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Fat Bird Marlborough Sauvignon Blanc 750ml"
+    ],
+    "existing": false,
+    "rank": 68
+  },
+  {
+    "slug": "ll-857615",
+    "name": "Fris Vodka 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/fris-vodka-1l-857615",
+    "image_url": "https://www.liquorland.co.nz/content/products/fris-vodka-1l-857615-33939.jpg",
+    "price_cents": 4799,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Fris Vodka 1L"
+    ],
+    "existing": false,
+    "rank": 69
+  },
+  {
+    "slug": "ll-521878",
+    "name": "Jacob's Creek Reserve Sparkling Prosecco 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/jacobs-creek-reserve-sparkling-prosecco-750ml-521878",
+    "image_url": "https://www.liquorland.co.nz/content/products/jacobs-creek-reserve-sparkling-prosecco-750ml-521878-17672.jpg",
+    "price_cents": 1299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Jacob's Creek Reserve Sparkling Prosecco 750ml"
+    ],
+    "existing": false,
+    "rank": 70
+  },
+  {
+    "slug": "tlp-8759314874620",
+    "name": "Kingfisher Strong (8%) 500ml Can",
+    "category": "Beer",
+    "size_ml": 500,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/kingfisher-strong-8-500ml-can-copy",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/king-500_313e3dc3-b5c5-40ce-a265-6f9f6ae2e2d0.jpg?v=1724210466",
+    "price_cents": 499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Kingfisher Strong (8%) 500ml Can"
+    ],
+    "existing": false,
+    "rank": 71
+  },
+  {
+    "slug": "tlp-8734380228860",
+    "name": "Monteiths Crushed Apple Cider 12 x 330ml Bottles",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 12,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/monteiths-crushed-apple-cider",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/MonteithsCrushApple12x330mLBottle_3D_1_Aug-2026.jpg?v=1788147674",
+    "price_cents": 2999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Monteiths Crushed Apple Cider 12 x 330ml Bottles"
+    ],
+    "existing": false,
+    "rank": 72
+  },
+  {
+    "slug": "tlp-8734380294396",
+    "name": "Mount Gay Rum 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/mount-gay-rum-1ltr",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/mt-gay_59c27288-8015-43b3-8671-c894e45245c2.jpg?v=1724210703",
+    "price_cents": 4999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Mount Gay Rum 700ml"
+    ],
+    "existing": false,
+    "rank": 73
+  },
+  {
+    "slug": "tlp-8734380491004",
+    "name": "Mumm Marlborough Brut Prestige 750ml",
+    "category": "Spirits",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/mumm-marlborough-brut-prestige-750ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/0002894.jpg?v=1724210717",
+    "price_cents": 4399,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Mumm Marlborough Brut Prestige 750ml"
+    ],
+    "existing": false,
+    "rank": 74
+  },
+  {
+    "slug": "tlp-8734380982524",
+    "name": "NZ Lager 12pk 330ml Cans",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 12,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nz-lager-12pk-330ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/New-Zealand-Lager-Premium-330ml-Cans_a48406b3-b67b-4ac3-a917-5d3ffbe6cc47.jpg?v=1724210746",
+    "price_cents": 2299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "NZ Lager 12pk 330ml Cans"
+    ],
+    "existing": false,
+    "rank": 75
+  },
+  {
+    "slug": "tlp-8734381048060",
+    "name": "NZ Lager 12pk 440ml Cans",
+    "category": "Beer",
+    "size_ml": 440,
+    "pack_count": 12,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nz-lager-12pk-440ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/NZ-LAGER-440-ML-12-CANS_101dc312-0d49-4cac-827c-4a7ea93f400d.jpg?v=1724210751",
+    "price_cents": 2899,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "NZ Lager 12pk 440ml Cans"
+    ],
+    "existing": false,
+    "rank": 76
+  },
+  {
+    "slug": "tlp-8734381113596",
+    "name": "NZ Lager 18pk 330ml Cans",
+    "category": "Beer",
+    "size_ml": 330,
+    "pack_count": 18,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nz-lager-18pk-330ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/larger18_c96d208a-d193-415f-a3c2-1c3e56f27380.jpg?v=1724210757",
+    "price_cents": 3199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "NZ Lager 18pk 330ml Cans"
+    ],
+    "existing": false,
+    "rank": 77
+  },
+  {
+    "slug": "tlp-8734381146364",
+    "name": "NZ Lager 7% 4pk 500ml Can",
+    "category": "Beer",
+    "size_ml": 500,
+    "pack_count": 4,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nz-lager-7-12pk-500ml-can",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/nzlarger_c1d9c67f-cf48-4c24-85bd-f5c7acb8f08c.jpg?v=1724210761",
+    "price_cents": 1599,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "NZ Lager 7% 4pk 500ml Can"
+    ],
+    "existing": false,
+    "rank": 78
+  },
+  {
+    "slug": "tlp-8734381244668",
+    "name": "NZ Pure 12pk 330ml Bottles",
+    "category": "RTDs",
+    "size_ml": 330,
+    "pack_count": 12,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nz-pure-12pk-330ml-bottles",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/nz-pure_ee8789ec-002c-48cd-9b89-78bee123e66e.jpg?v=1724210764",
+    "price_cents": 2499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "NZ Pure 12pk 330ml Bottles"
+    ],
+    "existing": false,
+    "rank": 79
+  },
+  {
+    "slug": "tlp-8734380622076",
+    "name": "Nitro Apple 1.25 Ltr",
+    "category": "Spirits",
+    "size_ml": 1250,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nitro-apple-1-25-ltr",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/appple_72ed73c2-8516-4911-896a-0a9706d16bb6.jpg?v=1724210724",
+    "price_cents": 1299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Nitro Apple 1.25 Ltr"
+    ],
+    "existing": false,
+    "rank": 80
+  },
+  {
+    "slug": "tlp-8734380556540",
+    "name": "Nitro Blue 1.25 ltr",
+    "category": "Spirits",
+    "size_ml": 1250,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/mumm-marlborough-rose-750ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/0004653.jpg?v=1724210720",
+    "price_cents": 1299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Nitro Blue 1.25 ltr"
+    ],
+    "existing": false,
+    "rank": 81
+  },
+  {
+    "slug": "tlp-8734380654844",
+    "name": "Nitro Lemon 1.25ltr",
+    "category": "Spirits",
+    "size_ml": 1250,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nitro-lemon-1-25ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/nitro-lemon_c402a371-7949-485a-aec5-9fbc7033a011.jpg?v=1724210727",
+    "price_cents": 1299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Nitro Lemon 1.25ltr"
+    ],
+    "existing": false,
+    "rank": 82
+  },
+  {
+    "slug": "tlp-8734380720380",
+    "name": "Nitro Mystery 1.25ltr",
+    "category": "Spirits",
+    "size_ml": 1250,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nitro-mistery-1-25ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/mystewrt_5ea3fe16-dffd-4b97-87f3-8976658296f3.jpg?v=1724210731",
+    "price_cents": 1299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Nitro Mystery 1.25ltr"
+    ],
+    "existing": false,
+    "rank": 83
+  },
+  {
+    "slug": "tlp-8734380818684",
+    "name": "Nitro Original 1.25ltr",
+    "category": "Spirits",
+    "size_ml": 1250,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nola-rich-ruby-1-5ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/0347c5f2518ac007739dc7bc9d1a43c4-9d179ddc-ee3c-4fd9-a88e-55f9f50b4887-PRODUCT_918x_eaeb0323-6ce2-494c-bc90-a5bf30147c1f.jpg?v=1724210738",
+    "price_cents": 1299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Nitro Original 1.25ltr"
+    ],
+    "existing": false,
+    "rank": 84
+  },
+  {
+    "slug": "tlp-8734380884220",
+    "name": "Nitro zero Sugar 1.25ltr",
+    "category": "Spirits",
+    "size_ml": 1250,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/nolas-rich-cream-1-5l",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/NolaRichCream.png?v=1724210742",
+    "price_cents": 1199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Nitro zero Sugar 1.25ltr"
+    ],
+    "existing": false,
+    "rank": 85
+  },
+  {
+    "slug": "tlp-8734381670652",
+    "name": "Old Crow 1 Ltr",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/old-crow-1-ltr",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/old-crow_91c6c0a8-aa0d-42d5-99f2-d07cc9cd9a1e.jpg?v=1724210794",
+    "price_cents": 5199,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Old Crow 1 Ltr"
+    ],
+    "existing": false,
+    "rank": 86
+  },
+  {
+    "slug": "tlp-8734381768956",
+    "name": "Old Monk Rum 750ml",
+    "category": "Spirits",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/old-monk-rum-750ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/Old-Monk-Rum-24250-L_large_2a31a10e-671e-480a-a4b4-84e3a3840b8d.jpg?v=1724210797",
+    "price_cents": 3899,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Old Monk Rum 750ml"
+    ],
+    "existing": false,
+    "rank": 87
+  },
+  {
+    "slug": "tlp-8734381801724",
+    "name": "Old Mout Apple 1.5 Ltr",
+    "category": "Spirits",
+    "size_ml": 1500,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/old-mout-apple-1-5-ltr",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/productshot-apple-big_1d90517c-2122-419e-95c7-c50b12790f2b.jpg?v=1724210801",
+    "price_cents": 999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Old Mout Apple 1.5 Ltr"
+    ],
+    "existing": false,
+    "rank": 88
+  },
+  {
+    "slug": "tlp-8734382686460",
+    "name": "Park Lane Gin & Tonic 6pk 250ml Cans",
+    "category": "RTDs",
+    "size_ml": 250,
+    "pack_count": 6,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/park-lane-gin-tonic-4x6pk-250ml-cans",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/Park-Lane-Gin-and-Tonic-6pk_2cdd37f2-c9a0-41f3-a4a3-d7345c722a04.jpg?v=1724210853",
+    "price_cents": 1799,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Park Lane Gin & Tonic 6pk 250ml Cans"
+    ],
+    "existing": false,
+    "rank": 89
+  },
+  {
+    "slug": "tlp-8734382883068",
+    "name": "Passion Pop Mixed Berry 750ml",
+    "category": "Spirits",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/passion-pop-mixed-berry-750ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/0008008_passion-pop-mixed-berry-750ml_fee8dd98-87ee-468c-9a7f-c424bcd0223b.jpg?v=1724210862",
+    "price_cents": 999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Passion Pop Mixed Berry 750ml"
+    ],
+    "existing": false,
+    "rank": 90
+  },
+  {
+    "slug": "tlp-8734382915836",
+    "name": "Passion Pop Original 750ml",
+    "category": "Spirits",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/passion-pop-original-750ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/TopShelfOnline-PassionPopOriginal-453_1aae3469-4813-4b02-a7b4-ae4f3ab42e21.jpg?v=1724210865",
+    "price_cents": 999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Passion Pop Original 750ml"
+    ],
+    "existing": false,
+    "rank": 91
+  },
+  {
+    "slug": "tlp-8734383014140",
+    "name": "Passion Pop Pink 750ml",
+    "category": "Spirits",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/passion-pop-pink-750ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/passop-pink_dc004a1a-eca8-42d5-b40c-15bf1b6ef546.jpg?v=1724210868",
+    "price_cents": 999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Passion Pop Pink 750ml"
+    ],
+    "existing": false,
+    "rank": 92
+  },
+  {
+    "slug": "tlp-8734383046908",
+    "name": "Passion Pop Watermelon 750ml",
+    "category": "Spirits",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Thirsty Liquor · Papakura",
+    "scope": "Thirsty Liquor Papakura · online listing",
+    "url": "https://thirstyliquorpapakura.co.nz/products/passion-pop-watermelon-750ml",
+    "image_url": "https://cdn.shopify.com/s/files/1/0705/2440/3964/files/passion-water_c750cc9e-c35c-494c-b157-9e31623db8a9.jpg?v=1724210871",
+    "price_cents": 999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Passion Pop Watermelon 750ml"
+    ],
+    "existing": false,
+    "rank": 93
+  },
+  {
+    "slug": "ll-843671",
+    "name": "STIL Feijoa Vodka 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/stil-feijoa-vodka-1l-843671",
+    "image_url": "https://www.liquorland.co.nz/content/products/stil-feijoa-vodka-1l-843671-34416.jpg",
+    "price_cents": 5999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "STIL Feijoa Vodka 1L"
+    ],
+    "existing": false,
+    "rank": 94
+  },
+  {
+    "slug": "ll-845501",
+    "name": "Skrewball Peanut Butter Whiskey 700ml",
+    "category": "Spirits",
+    "size_ml": 700,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/skrewball-peanut-butter-whiskey-700ml-845501",
+    "image_url": "https://www.liquorland.co.nz/content/products/skrewball-peanut-butter-whiskey-700ml-845501-29319.jpg",
+    "price_cents": 5299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Skrewball Peanut Butter Whiskey 700ml"
+    ],
+    "existing": false,
+    "rank": 95
+  },
+  {
+    "slug": "ll-9414505148098",
+    "name": "Stoneleigh Pinot Noir 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/stoneleigh-pinot-noir-750ml-9414505148098",
+    "image_url": "https://www.liquorland.co.nz/content/products/stoneleigh-pinot-noir-750ml-9414505148098-22053.jpg",
+    "price_cents": 1499,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Stoneleigh Pinot Noir 750ml"
+    ],
+    "existing": false,
+    "rank": 96
+  },
+  {
+    "slug": "ll-9414498400906",
+    "name": "The People's Pinot Gris 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/the-peoples-pinot-gris-750ml-9414498400906",
+    "image_url": "https://www.liquorland.co.nz/content/products/the-peoples-pinot-gris-750ml-9414498400906-22031.jpg",
+    "price_cents": 1299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "The People's Pinot Gris 750ml"
+    ],
+    "existing": false,
+    "rank": 97
+  },
+  {
+    "slug": "ll-230496",
+    "name": "The People's Rose 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/the-peoples-rose-750ml-230496",
+    "image_url": "https://www.liquorland.co.nz/content/products/the-peoples-rose-750ml-230496-15778.jpg",
+    "price_cents": 1299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "The People's Rose 750ml"
+    ],
+    "existing": false,
+    "rank": 98
+  },
+  {
+    "slug": "ll-5010196001700",
+    "name": "Whyte & Mackay Blended Scotch Whisky 1L",
+    "category": "Spirits",
+    "size_ml": 1000,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/whyte-mackay-blended-scotch-whisky-1l-5010196001700",
+    "image_url": "https://www.liquorland.co.nz/content/products/whyte-mackay-blended-scotch-whisky-1l-5010196001700-20534.jpg",
+    "price_cents": 4999,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Whyte & Mackay Blended Scotch Whisky 1L"
+    ],
+    "existing": false,
+    "rank": 99
+  },
+  {
+    "slug": "ll-9312088451607",
+    "name": "Wolf Blass Yellow Label Shiraz 750ml",
+    "category": "Wine",
+    "size_ml": 750,
+    "pack_count": 1,
+    "retailer": "Liquorland",
+    "scope": "Advertised price · confirm store",
+    "url": "https://www.liquorland.co.nz/wolf-blass-yellow-label-shiraz-750ml-9312088451607",
+    "image_url": "https://www.liquorland.co.nz/content/products/wolf-blass-yellow-label-shiraz-750ml-9312088451607-27616.jpg",
+    "price_cents": 1299,
+    "available": true,
+    "observed_at": "2026-11-06T22:26:22.922703+00:00",
+    "expected_names": [
+      "Wolf Blass Yellow Label Shiraz 750ml"
+    ],
+    "existing": false,
+    "rank": 100
+  }
+]

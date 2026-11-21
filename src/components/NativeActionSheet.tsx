@@ -1,68 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { MotionSurface } from './MotionSurface';
+import { SmoothModal as Modal } from './SmoothModal';
+import { useEffect, useRef } from 'react';
+import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useReducedMotion } from '../lib/motionPreferences';
 import { colors, fonts } from '../theme';
 
 export type NativeSheetAction = { label: string; detail?: string; icon: keyof typeof Ionicons.glyphMap; destructive?: boolean; onPress: () => void };
 
 export function NativeActionSheet({ visible, title, message, actions, onClose }: { visible: boolean; title: string; message?: string; actions: NativeSheetAction[]; onClose: () => void }) {
   const insets = useSafeAreaInsets();
-  const reduced = useReducedMotion();
-  const [presented, setPresented] = useState(visible);
-  const lift = useRef(new Animated.Value(0)).current;
-  const dim = useRef(new Animated.Value(0)).current;
   const pending = useRef<(() => void) | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closing = useRef(false);
-  const sheetMotion = useMemo(() => ({ opacity: lift, transform: [{ translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [36, 0] }) }] }), [lift]);
   const content = useRef({ title, message, actions });
   if (visible) content.current = { title, message, actions };
   const finish = () => {
-    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     const action = pending.current; pending.current = null; closing.current = false;
     action?.();
   };
-  const finishRef = useRef(finish); finishRef.current = finish;
-  useEffect(() => {
-    lift.stopAnimation(); dim.stopAnimation();
-    if (visible) {
-      if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-      closing.current = false;
-      setPresented(true);
-      const enter = Animated.parallel([
-        Animated.timing(lift, { toValue: 1, duration: reduced ? 0 : 280, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(dim, { toValue: 1, duration: reduced ? 0 : 180, useNativeDriver: true }),
-      ]);
-      enter.start();
-      return () => enter.stop();
-    }
-    if (!presented) return;
-    const exit = Animated.parallel([
-      Animated.timing(lift, { toValue: 0, duration: reduced ? 0 : 180, easing: Easing.in(Easing.quad), useNativeDriver: true }),
-      Animated.timing(dim, { toValue: 0, duration: reduced ? 0 : 180, useNativeDriver: true }),
-    ]);
-    exit.start(({ finished }) => {
-      if (!finished) return;
-      setPresented(false);
-      // The modal itself has no animation. iOS acknowledges dismissal via onDismiss;
-      // Android is ready on the next turn after its visibility update is committed.
-      if (Platform.OS !== 'ios') timer.current = setTimeout(() => finishRef.current(), 0);
-    });
-    return () => exit.stop();
-  }, [dim, lift, reduced, visible]);
-  useEffect(() => () => { lift.stopAnimation(); dim.stopAnimation(); if (timer.current) clearTimeout(timer.current); pending.current = null; }, [dim, lift]);
+  useEffect(() => { if (visible) { closing.current = false; pending.current = null; } }, [visible]);
   const close = (action?: () => void) => {
     if (closing.current) return;
     closing.current = true; pending.current = action ?? null;
     onClose();
   };
-  return <Modal visible={presented} transparent animationType="none" statusBarTranslucent onRequestClose={() => close()} onDismiss={finish}>
-    <View style={styles.root}>
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.scrim, { opacity: dim }]} />
+  return <Modal visible={visible} transparent animationType="none" statusBarTranslucent onRequestClose={() => close()} onDismiss={finish}>
+    <View style={[styles.root, styles.scrim]}>
       <Pressable accessibilityLabel="Dismiss actions" accessibilityRole="button" onPress={() => close()} style={StyleSheet.absoluteFill} />
-      <Animated.View accessibilityViewIsModal style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }, sheetMotion]}>
+      <MotionSurface accessibilityViewIsModal style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
         <View accessible={false} style={styles.handle} />
         <View style={styles.header}><View style={styles.copy}><Text accessibilityRole="header" style={styles.title}>{content.current.title}</Text>{content.current.message ? <Text style={styles.message}>{content.current.message}</Text> : null}</View><Pressable accessibilityLabel="Close actions" accessibilityRole="button" hitSlop={10} onPress={() => close()} style={styles.close}><Ionicons name="close" size={19} color={colors.muted} /></Pressable></View>
         <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
@@ -72,7 +37,7 @@ export function NativeActionSheet({ visible, title, message, actions, onClose }:
             <Ionicons name="chevron-forward" size={15} color={colors.faint} />
           </Pressable>)}
         </ScrollView>
-      </Animated.View>
+      </MotionSurface>
     </View>
   </Modal>;
 }

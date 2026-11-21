@@ -1,4 +1,3 @@
-import './src/lib/outingLocation';
 import { registerRootComponent } from 'expo';
 
 import App from './App';

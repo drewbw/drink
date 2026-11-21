@@ -11,12 +11,14 @@ export type Profile = {
   favourite_drink: string | null;
   is_elite: boolean;
   profile_visibility: ProfileVisibility;
+  message_access?: MessageAccess;
   allow_friend_requests: boolean;
   friend_request_alerts: boolean;
   created_at: string;
   updated_at: string;
 };
 
+export type MessageAccess = 'on' | 'friends' | 'off';
 export type ProfileVisibility = 'everyone' | 'friends' | 'private';
 
 export type PublicProfileEvent = { event_id: string | null; title: string; starts_at: string | null; visibility: 'public' | 'private' };
@@ -52,6 +54,7 @@ export async function getProfileActivity(profileId: string, activityType: Profil
 
 export type ProfileSettings = {
   profile_visibility: ProfileVisibility;
+  message_access?: MessageAccess;
   allow_friend_requests: boolean;
   friend_request_alerts: boolean;
 };

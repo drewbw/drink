@@ -1,3 +1,4 @@
+import type { ScrollViewInstance } from 'react-native';
 import { useEffect, useMemo, useRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -35,7 +36,7 @@ export function OptionDrum({ index, items, onConfirm, onIndex, onPin, pins = [] 
   const snap = card + GAP;
   const side = Math.round((width - card) / 2);
 
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
   const offset = useRef(new Animated.Value(index * snap)).current;
   const settled = useRef(index);
   const layout = useRef({ keys: items.map((item) => item.key).join('|'), snap });
@@ -105,8 +106,8 @@ export function OptionDrum({ index, items, onConfirm, onIndex, onPin, pins = [] 
                 {/* Over a poured colour the icon always stays ink; only the bare outline flips. */}
                 {item.icon ? <Ionicons color={colors.ink} name={item.icon} size={18} /> : null}
               </View>
-              <Text numberOfLines={2} style={[styles.label, on && styles.labelOn]}>{item.label}</Text>
-              <Text numberOfLines={1} style={[styles.note, on && styles.noteOn]}>{item.note}</Text>
+              <Text style={[styles.label, on && styles.labelOn]}>{item.label}</Text>
+              <Text style={[styles.note, on && styles.noteOn]}>{item.note}</Text>
               {pins.includes(item.key) ? <Ionicons color={colors.ink} name="bookmark" size={12} style={{ position: 'absolute', right: 12, top: 12 }} /> : null}
             </Pressable>
           </Animated.View>
@@ -119,7 +120,7 @@ export function OptionDrum({ index, items, onConfirm, onIndex, onPin, pins = [] 
 const styles = StyleSheet.create({
   drum: { flexGrow: 0 },
   track: { alignItems: 'center', paddingVertical: 4 },
-  card: { height: 108, borderRadius: 23, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 16, justifyContent: 'center' },
+  card: { minHeight: 108, paddingVertical: 12, borderRadius: 23, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 16, justifyContent: 'center' },
   cardOn: { backgroundColor: colors.surface, borderColor: colors.ink },
   swatch: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   swatchEmpty: { borderWidth: 1, borderColor: colors.line, borderStyle: 'dashed' },

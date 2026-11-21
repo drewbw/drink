@@ -1,0 +1,98 @@
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Reanimated, { Easing, FadeInDown, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import { CocktailArtwork } from './DrinkArtwork';
+import { CoffeeCup } from './CoffeeMenu';
+import type { DrinkRequest } from '../lib/drinks';
+import { useReducedMotion } from '../lib/motionPreferences';
+import { colors, fonts } from '../theme';
+
+const STEPS = ['Ordered', 'Being made', 'Ready'];
+
+const waitLabel = (iso: string) => {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  return minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)}h ${minutes % 60}m ago`;
+};
+
+/** One clean card per order: what it is, where it's up to, and the one thing you can do next. */
+export function GuestOrderCard({ request, index, onCancel, onPickup }: { request: DrinkRequest; index: number; onCancel: () => void; onPickup: () => Promise<void> }) {
+  const reduced = useReducedMotion();
+  const done = request.request_status === 'completed';
+  const pickup = request.fulfilment_mode === 'pickup';
+  const coffee = !request.alcohol && !request.mixer && /(?:^|\n)Coffee: /.test(request.notes ?? '');
+  const coffeeSpec = request.notes?.match(/(?:^|\n)Coffee: ([^\n]+)/)?.[1];
+  const spec = coffee ? coffeeSpec : [request.alcohol, request.mixer].filter(Boolean).join(' · ');
+  const [collecting, setCollecting] = useState(false);
+  const busy = useRef(false);
+
+  // Progress: ordered → being made → ready/delivered, with a gentle breathing glow while it's being made.
+  const progress = useSharedValue(done ? 1 : .5);
+  const breathe = useSharedValue(0);
+  useEffect(() => { progress.value = withTiming(done ? 1 : .5, { duration: reduced ? 0 : 700, easing: Easing.bezier(.22, 1, .36, 1) }); }, [done, progress, reduced]);
+  useEffect(() => {
+    if (done || reduced) { breathe.value = 0; return; }
+    breathe.value = withRepeat(withSequence(withTiming(1, { duration: 900 }), withTiming(0, { duration: 900 })), -1);
+  }, [breathe, done, reduced]);
+  const fill = useAnimatedStyle(() => ({ width: `${progress.value * 100}%`, opacity: interpolate(breathe.value, [0, 1], [1, .55]) }));
+  const pop = useSharedValue(1);
+  useEffect(() => { if (done && !reduced) pop.value = withSequence(withTiming(1.12, { duration: 140 }), withSpring(1, { damping: 9, stiffness: 240 })); }, [done, pop, reduced]);
+  const pill = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
+
+  const status = done ? (pickup ? 'Ready to collect' : 'Delivered') : 'Being made';
+  const by = request.assigned_bartender_name && request.assigned_bartender_name !== 'Event bar' ? request.assigned_bartender_name : null;
+
+  return <Reanimated.View entering={reduced ? undefined : FadeInDown.delay(Math.min(index * 70, 280)).duration(420).springify().damping(18)} style={s.card}>
+    <View style={s.top}>
+      <View style={s.art}>{coffee
+        ? <CoffeeCup liquid="#C9A27E" shape={/iced/i.test(request.drink_name) ? 'glass' : /espresso|macchiato|piccolo|cortado/i.test(request.drink_name) ? 'small' : 'cup'} milky={!/black|espresso|americano/i.test(request.drink_name)} height={74} />
+        : <CocktailArtwork name={request.drink_name} tint="#C69A59" height={74} ice={!/beer|wine|cider/i.test(request.drink_name)} />}</View>
+      <View style={s.copy}>
+        <Reanimated.View style={[s.status, done && s.statusDone, pill]}>
+          {done ? <Ionicons name="checkmark" size={12} color={colors.inverse} /> : <View style={s.dot} />}
+          <Text style={[s.statusText, done && s.statusTextDone]}>{status}</Text>
+        </Reanimated.View>
+        <Text style={s.name}>{request.drink_name}</Text>
+        {spec ? <Text numberOfLines={2} style={s.spec}>{spec}</Text> : null}
+      </View>
+    </View>
+
+    <View style={s.track}><Reanimated.View style={[s.fill, done && s.fillDone, fill]} /></View>
+    <View style={s.steps}>{STEPS.map((step, i) => <Text key={step} style={[s.step, (i === 0 || (i === 1) || done) && s.stepOn]}>{i === 2 ? (pickup ? 'Ready' : 'Delivered') : step}</Text>)}</View>
+
+    <View style={s.footer}>
+      <Text numberOfLines={1} style={s.meta}>{[waitLabel(request.created_at), by ? `by ${by}` : null, pickup ? 'Pick up' : 'Delivery'].filter(Boolean).join('  ·  ')}</Text>
+      {pickup && done ? <Pressable accessibilityRole="button" disabled={collecting} onPress={() => { if (busy.current) return; busy.current = true; setCollecting(true); void onPickup().finally(() => { busy.current = false; setCollecting(false); }); }} style={({ pressed }) => [s.primary, pressed && s.pressed]}>
+        {collecting ? <ActivityIndicator size="small" color={colors.inverse} /> : <><Ionicons name="hand-left-outline" size={15} color={colors.inverse} /><Text style={s.primaryText}>Got it</Text></>}
+      </Pressable> : null}
+      {!done ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel this order" onPress={onCancel} style={({ pressed }) => [s.secondary, pressed && s.pressed]}><Text style={s.secondaryText}>Cancel</Text></Pressable> : null}
+    </View>
+  </Reanimated.View>;
+}
+
+const s = StyleSheet.create({
+  card: { borderRadius: 22, backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.line, padding: 16 },
+  top: { flexDirection: 'row', gap: 14, alignItems: 'center' },
+  art: { width: 82, height: 92, borderRadius: 20, backgroundColor: '#F4F3EE', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  copy: { flex: 1, minWidth: 0 },
+  status: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, height: 24, paddingHorizontal: 10, borderRadius: 999, backgroundColor: '#F1EFE8' },
+  statusDone: { backgroundColor: colors.ink },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#E39B3B' },
+  statusText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
+  statusTextDone: { color: colors.inverse },
+  name: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 19, lineHeight: 25, letterSpacing: -.5, marginTop: 8 },
+  spec: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, marginTop: 3 },
+  track: { height: 5, borderRadius: 3, backgroundColor: '#EFEDE6', marginTop: 16, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 3, backgroundColor: '#E39B3B' },
+  fillDone: { backgroundColor: colors.ink },
+  steps: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 7 },
+  step: { color: colors.faint, fontFamily: fonts.medium, fontSize: 10 },
+  stepOn: { color: colors.ink },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },
+  meta: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 11 },
+  primary: { height: 38, paddingHorizontal: 16, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.ink },
+  primaryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
+  secondary: { height: 38, paddingHorizontal: 16, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  secondaryText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
+  pressed: { opacity: .8, transform: [{ scale: .97 }] },
+});
