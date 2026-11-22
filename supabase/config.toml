@@ -8,3 +8,6 @@ verify_jwt = false
 [auth]
 # Guests join an event with a name and nothing else.
 enable_anonymous_sign_ins = true
+
+[functions.mirror-google-avatar]
+verify_jwt = false

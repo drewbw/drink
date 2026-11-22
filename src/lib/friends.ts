@@ -8,7 +8,7 @@ export type FriendProfile = {
   handle: string;
   avatar_url: string | null;
   bio: string | null;
-  rank: 'Rookie' | 'Shaker' | 'Mixer' | 'Pour Pro' | 'Headliner' | 'Elite';
+  rank: 'Rookie' | 'Apprentice' | 'Pro' | 'Champion' | 'Master' | 'Mythic' | 'Elite';
   friend_count: number;
 };
 

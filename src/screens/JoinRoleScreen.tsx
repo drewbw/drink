@@ -7,8 +7,8 @@ import * as Haptics from 'expo-haptics';
 import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
-import { ROLE_LABELS, type EventRole } from '../lib/events';
+import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
+import { CRASH_PAD, ROLE_LABELS, type EventRole } from '../lib/events';
 import { joinEventWithRole, previewEventJoin, type EventJoinPreview } from '../lib/invites';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -47,7 +47,8 @@ export function JoinRoleScreen({ navigation, route }: Props) {
         const joined = await withTimeout(joinEventWithRole({ token, code, role: result.invited_role }));
         if (!active) return;
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        navigation.replace('EventDetails', { eventId: joined.event_id });
+        // A Stayover opens its own screen; every other event opens the event dashboard.
+        if (joined.event_type === CRASH_PAD) navigation.replace('CrashPad', { eventId: joined.event_id }); else navigation.replace('EventDetails', { eventId: joined.event_id });
       }
     }).catch(() => {
       if (active) setLoadError(true);
@@ -62,14 +63,14 @@ export function JoinRoleScreen({ navigation, route }: Props) {
       try {
         const access = await getMyEventAccess(eventId);
         if (!active) return;
-        if (access.role && !access.removed) navigation.replace('EventDetails', { eventId });
+        if (access.role && !access.removed) { if (preview.event_type === CRASH_PAD) navigation.replace('CrashPad', { eventId }); else navigation.replace('EventDetails', { eventId }); }
         else setPreview((current) => current ? { ...current, access } : current);
       } catch { /* Keep the request screen available while offline. */ }
     };
     const timer = setInterval(() => { if (AppState.currentState === 'active') void refresh(); }, 10_000);
     const listener = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
     return () => { active = false; clearInterval(timer); listener.remove(); };
-  }, [navigation, preview?.event_id, preview?.access.removed]);
+  }, [navigation, preview?.event_id, preview?.event_type, preview?.access.removed]);
 
   const join = async () => {
     if (!selectedRole || joinBusy.current) return;
@@ -78,7 +79,7 @@ export function JoinRoleScreen({ navigation, route }: Props) {
     try {
       const result = await joinEventWithRole({ token, code, role: selectedRole });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      if (mounted.current) navigation.replace('EventDetails', { eventId: result.event_id });
+      if (mounted.current) { if (result.event_type === CRASH_PAD) navigation.replace('CrashPad', { eventId: result.event_id }); else navigation.replace('EventDetails', { eventId: result.event_id }); }
     } catch (error) {
       if (mounted.current) Alert.alert('Could not join', errorText(error));
     } finally {
@@ -110,10 +111,12 @@ export function JoinRoleScreen({ navigation, route }: Props) {
         <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
         <Text style={styles.wordmark}>JOIN EVENT</Text><View style={styles.headerButton} />
       </View>
+      {/* The invitation arrives as one reveal from the spinner (a still fade if it was slow). */}
+      <Entrance distance={8} style={styles.body}>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.eyebrow}>YOU’RE INVITED</Text>
         <Text accessibilityRole="header" style={styles.title}>{preview?.title ?? 'Event'}</Text>
-        <Text style={styles.intro}>Choose how you’re showing up. You’ll stay connected to this event, even after it ends.</Text>
+        <Text style={styles.intro}>{preview?.event_type === CRASH_PAD ? 'You’re invited to stay the night. Join to see the Wi-Fi, address, where you’re sleeping and the house notes.' : 'Choose how you’re showing up. You’ll stay connected to this event, even after it ends.'}</Text>
         <View style={styles.roles}>{ROLES.filter((item) => item.role === preview?.invited_role).map(({ role, icon, caption }) => {
           const selected = selectedRole === role;
           return (
@@ -125,15 +128,16 @@ export function JoinRoleScreen({ navigation, route }: Props) {
           );
         })}</View>
         <SpringPressable disabled={!selectedRole || joining} onPress={() => void join()} style={[styles.joinButton, (!selectedRole || joining) && styles.joinDisabled]}>
-          <Text style={styles.joinText}>{joining ? 'Joining' : 'Enter event'}</Text>{joining ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
+          <Text style={styles.joinText}>{joining ? 'Joining' : preview?.event_type === CRASH_PAD ? 'Enter Stayover' : 'Enter event'}</Text>{joining ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
         </SpringPressable>
       </ScrollView>
+      </Entrance>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas }, screen: { flex: 1, backgroundColor: colors.canvas },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas }, body: { flex: 1 }, screen: { flex: 1, backgroundColor: colors.canvas },
   header: { minHeight: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }, wordmark: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 11, letterSpacing: 2.2 },
   content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 38, paddingBottom: 24 }, eyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.5 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 42, lineHeight: 58, letterSpacing: -1.9, marginTop: 13 }, intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, marginTop: 12, maxWidth: 320 },
   roles: { gap: 10, marginTop: 30 }, roleCard: { minHeight: 82, borderRadius: 23, backgroundColor: colors.surface, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' }, roleCardSelected: { backgroundColor: colors.ink }, roleIcon: { width: 50, height: 50, borderRadius: 17, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, roleIconSelected: { backgroundColor: colors.inverse }, roleCopy: { flex: 1, marginLeft: 14 }, roleTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 }, roleTitleSelected: { color: colors.inverse }, roleCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, marginTop: 3 }, roleCaptionSelected: { color: '#A9AAA5' },

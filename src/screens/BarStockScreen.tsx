@@ -16,7 +16,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  Switch,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,6 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Bottle, GhostBottle } from '../components/Bottle';
 import { StockPresets } from '../components/StockPresets';
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
+import { LiquidToggle } from '../components/LiquidSwitch';
 import {
   buildBarMenu,
   CATALOGS,
@@ -322,7 +322,6 @@ export function BarStockScreen({ navigation, route }: Props) {
     } },
   ]);
 
-  if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
   if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
@@ -333,20 +332,19 @@ export function BarStockScreen({ navigation, route }: Props) {
         <View style={styles.headerButton} />
       </View>
 
+      {/* The header holds still while stock loads; the shelves then arrive as one reveal. */}
+      {loading ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : <Entrance distance={8} style={styles.body}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text accessibilityRole="header" style={styles.title}>Stock the bar.</Text>
         <StockPresets eventId={eventId} stock={items} onApplied={() => { void load(); }} />
 
         <View style={styles.fullMenuRow}>
           <Text style={styles.fullMenuLabel}>Let guests order anything</Text>
-          <Switch
+          <LiquidToggle
             accessibilityLabel="Let guests order anything"
-            accessibilityRole="switch"
-            accessibilityState={{ checked: fullMenu, disabled: savingFullMenu }}
             disabled={savingFullMenu}
-            onValueChange={(enabled) => void toggleFullMenu(enabled)}
-            thumbColor={colors.inverse}
-            trackColor={{ false: colors.line, true: colors.ink }}
+            onChange={(enabled) => void toggleFullMenu(enabled)}
+            offColor={colors.line}
             value={fullMenu}
           />
         </View>
@@ -412,6 +410,7 @@ export function BarStockScreen({ navigation, route }: Props) {
             </View>
           ))}
       </ScrollView>
+      </Entrance>}
 
       <Modal animationType="fade" onRequestClose={() => setAdding(false)} transparent visible={adding}>
         <Pressable onPress={() => setAdding(false)} style={styles.sheetBackdrop}>
@@ -491,7 +490,7 @@ function chunk(lines: Line[], size: number, withAddSlot: boolean) {
 }
 
 const styles = StyleSheet.create({
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas }, body: { flex: 1 },
   screen: { flex: 1, backgroundColor: colors.canvas },
   header: { minHeight: 58, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },

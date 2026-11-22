@@ -8,8 +8,8 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': 
 export function signupEmailPayload(job: Job, from: string, to: string) {
   const name = job.display_name.replace(/[\x00-\x1f\x7f]/g, ' ').trim() || 'New user';
   const test = job.kind === 'test';
-  const subject = test ? '[TEST] DRINK2 — new signup alert' : `DRINK2 — new signup: ${name}`;
-  const lines = [test ? 'DRINK2 signup notification — TEST' : 'Someone just signed up to DRINK2.', '',
+  const subject = test ? '[TEST] drink2 — new signup alert' : `drink2 — new signup: ${name}`;
+  const lines = [test ? 'drink2 signup notification — TEST' : 'Someone just signed up to drink2.', '',
     `Name: ${name}`, `Email: ${job.email || 'Not provided'}`, ...(job.handle ? [`Handle: @${job.handle}`] : []),
     `Total registered users: ${job.total_users}`, `Time: ${new Intl.DateTimeFormat('en-NZ', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Pacific/Auckland' }).format(new Date(job.occurred_at))} (New Zealand time)`, '',
     'Anonymous guest sessions are excluded from this count.',

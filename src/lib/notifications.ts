@@ -39,13 +39,28 @@ function duplicateNotification(key: string) {
   return false;
 }
 
+/** Direct-message pushes carry `notificationKind: 'direct-message'` and `screen: 'Chat'` (direct_messages insert trigger). */
+const DIRECT_MESSAGE_KINDS = new Set(['direct-message']);
+function isDirectMessagePush(kind: unknown, screen: unknown) {
+  return (typeof kind === 'string' && DIRECT_MESSAGE_KINDS.has(kind)) || screen === 'Chat';
+}
+
 export function configureNotificationPresentation() {
   if (!Notifications) return;
+  // Pushes name their Android channel. If it does not exist yet (fresh install, signed out,
+  // registration not reached) Android falls back to a default-importance channel: no heads-up
+  // banner and no custom sound. Create the channels at launch, independent of sign-in.
+  void configureNotificationChannels().catch(() => undefined);
   Notifications.setNotificationHandler({
     handleNotification: async (notification) => {
       const data = notification.request.content.data ?? {};
       const kind = data.notificationKind ?? 'new-order';
       const key = `${kind}:${(kind === 'new-order' || kind === 'drink-ready' ? data.requestId : data.notificationId) ?? notification.request.identifier}`;
+      // While drink2 is open, chats never banner or chime: the inbox, unread badges and an open thread
+      // already update live over realtime. Every other kind is unchanged.
+      if (isDirectMessagePush(kind, data.screen) && AppState.currentState !== 'background') {
+        return { shouldPlaySound: false, shouldSetBadge: false, shouldShowBanner: false, shouldShowList: false };
+      }
       const show = notificationEnabled(kind) && !duplicateNotification(key);
       if (kind === 'direct-message' && show) playMessageSound(data.messageId);
       const audible = kind !== 'direct-message' && (kind !== 'price-drop' || data.alertMode === 'ringtone');
@@ -59,11 +74,25 @@ export async function configureNotificationChannels() {
   await Promise.all([
     Notifications.setNotificationCategoryAsync?.('bartender-round', [{ identifier: 'order-drink', buttonTitle: 'Order drink', options: { opensAppToForeground: true } }]),
     Notifications.setNotificationChannelAsync('drink-chat-bird-v1', { name: 'Chat messages', importance: Notifications.AndroidImportance.HIGH, sound: 'bird.wav' }),
-    Notifications.setNotificationChannelAsync(BELL_CHANNEL, { name: 'Drink2 bell', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 80, 60, 100] }),
-    Notifications.setNotificationChannelAsync(SILENT_CHANNEL, { name: 'Drink2 silent alerts', importance: Notifications.AndroidImportance.HIGH, sound: null, enableVibrate: false }),
+    Notifications.setNotificationChannelAsync(BELL_CHANNEL, { name: 'drink2 bell', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 80, 60, 100] }),
+    Notifications.setNotificationChannelAsync('moment-reaction-v1', { name: 'Moment reactions', importance: Notifications.AndroidImportance.HIGH, sound: 'clink.wav', vibrationPattern: [0, 40, 50, 40] }),
+    Notifications.setNotificationChannelAsync(SILENT_CHANNEL, { name: 'drink2 silent alerts', importance: Notifications.AndroidImportance.HIGH, sound: null, enableVibrate: false }),
     Notifications.setNotificationChannelAsync('drink-price-ring-v1', { name: 'Price monitor ringtone', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 120, 80, 120] }),
     Notifications.setNotificationChannelAsync('drink-price-notification-v1', { name: 'Price monitor notifications', importance: Notifications.AndroidImportance.DEFAULT, sound: null, enableVibrate: false }),
   ]);
+}
+
+/**
+ * Whether this phone lets drink2 show notifications. 'blocked' means the system won't ask again, so the
+ * person has to turn it on in phone settings; 'off' means we can still ask; 'unsupported' covers Expo Go/web.
+ */
+export async function getNotificationAccess(): Promise<'on' | 'off' | 'blocked' | 'unsupported'> {
+  if (!Notifications) return 'unsupported';
+  try {
+    const current = await Notifications.getPermissionsAsync();
+    if (current.granted) return 'on';
+    return current.canAskAgain === false ? 'blocked' : 'off';
+  } catch { return 'unsupported'; }
 }
 
 export function registerPushNotifications(requestPermission = false) {
@@ -132,11 +161,11 @@ export async function previewNotificationBell() {
   if (!Notifications) { playSound('bell'); return; }
   await configureNotificationChannels();
   await Notifications.scheduleNotificationAsync({
-    content: { title: 'DRINK2', body: 'Your drink was delivered.', sound: getPreferences().notification_sound ? 'bell.wav' : false, data: { notificationKind: 'drink-ready' } },
+    content: { title: 'drink2', body: 'Your drink was delivered.', sound: getPreferences().notification_sound ? 'bell.wav' : false, data: { notificationKind: 'drink-ready' } },
     trigger: Platform.OS === 'android' ? { channelId: getPreferences().notification_sound ? BELL_CHANNEL : SILENT_CHANNEL } : null,
   });
 }
-/** Rings the notification bell once for each new DRINK2 update this phone finds. */
+/** Rings the notification bell once for each new drink2 update this phone finds. */
 export async function showUpdateNotification(key: string, message: string) {
   const storageKey = `drink2:update-alerted:${key}`;
   if (await AsyncStorage.getItem(storageKey).catch(() => null)) return;
@@ -145,7 +174,7 @@ export async function showUpdateNotification(key: string, message: string) {
   else {
     await configureNotificationChannels();
     await Notifications.scheduleNotificationAsync({
-      content: { title: 'DRINK2 update available', body: message, sound: audible ? 'bell.wav' : false, data: { notificationKind: 'app-update' } },
+      content: { title: 'drink2 update available', body: message, sound: audible ? 'bell.wav' : false, data: { notificationKind: 'app-update' } },
       trigger: Platform.OS === 'android' ? { channelId: audible ? BELL_CHANNEL : SILENT_CHANNEL } : null,
     });
   }

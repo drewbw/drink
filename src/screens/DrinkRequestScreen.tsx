@@ -8,13 +8,13 @@ import { AppAlert as Alert } from '../lib/dialogs';
 import { CocktailArtwork } from '../components/DrinkArtwork';
 import { CocktailTile, IngredientTile } from '../components/DrinkMenu';
 import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
-import { ContentTransition } from '../components/ContentTransition';
+import { TabSwap } from '../components/LiquidPager';
 import { ORDER_SENT_MS, OrderSentMoment } from '../components/OrderSentMoment';
 import { CoffeeBuilder, coffeeAvailable, coffeeFor, coffeeMenuOpen, defaultCoffee, describeCoffee, fitCoffee, type CoffeeState } from '../components/CoffeeMenu';
 import { DrinkOptionsSheet } from '../components/DrinkOptionsSheet';
-import { IconButton, WiggleIcon } from '../components/Motion';
+import { Entrance, IconButton, WiggleIcon } from '../components/Motion';
 import { LoadFailure } from '../components/LoadFailure';
-import { buildBarMenu, coffeeStock, getCachedEventBar, getEventBar, ICE, inStock, isReorderable, nameBuiltDrink, tintFor, TOP_POUR_KEYS, type BarItem } from '../lib/bar';
+import { buildBarMenu, coffeeStock, getCachedEventBar, getEventBar, ICE, inStock, drinkSpec, isReorderable, nameBuiltDrink, tintFor, TOP_POUR_KEYS, type BarItem } from '../lib/bar';
 import { createDrinkRequest, getMyRecentDrinks, getSavedDrinks, newOrderKey, saveDrink, type DrinkStrength, type FulfilmentMode } from '../lib/drinks';
 import { getGuestFullMenu } from '../lib/events';
 import { supabase } from '../lib/supabase';
@@ -30,12 +30,15 @@ import { percentForStrength, ratioForPercent } from '../lib/drinkStrength';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DrinkRequest'>;
 type Mode = 'build' | 'cocktails' | 'coffee' | 'recent';
-type Recipe = { name: string; alcohol: string | null; mixer: string | null; strength: DrinkStrength };
+const MENU_TABS = [{ value: 'build', label: 'Your mix' }, { value: 'cocktails', label: 'Cocktails' }, { value: 'coffee', label: 'Coffee' }, { value: 'recent', label: 'Recent' }] as const;
+type Recipe = { name: string; alcohol: string | null; mixer: string | null; mixer2?: string | null; strength: DrinkStrength };
+/** A drink takes up to two mixers; a third tap swaps out the oldest pick. */
+const MAX_MIXERS = 2;
 const POUR_RANK = new Map<string, number>(TOP_POUR_KEYS.map((key, index) => [key, index]));
 // Guests reach for these first, so the mixer shelf runs left to right in this order.
 const MIXER_ORDER = ['coke', 'lemonade', 'still-water', 'diet-coke', 'tonic-water', 'sparkling-water', 'soda-water', 'ginger-beer', 'ginger-ale', 'orange-juice', 'apple-juice', 'cranberry-juice', 'pineapple-juice'];
 const MIXER_RANK = new Map<string, number>(MIXER_ORDER.map((key, index) => [key, index]));
-export const recipeKey = (item: Recipe) => JSON.stringify([item.name, item.alcohol, item.mixer, item.strength]);
+export const recipeKey = (item: Recipe) => JSON.stringify([item.name, item.alcohol, item.mixer, item.strength, ...(item.mixer2 ? [item.mixer2] : [])]);
 
 export function DrinkRequestScreen({ navigation, route }: Props) {
   const { eventId, eventTitle } = route.params;
@@ -48,7 +51,11 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
   const [saved, setSaved] = useState<Recipe[]>([]);
   const [mode, setMode] = useState<Mode>('build');
   const [baseKey, setBaseKey] = useState<string | null>(null);
-  const [mixerKey, setMixerKey] = useState<string | null>(null);
+  /** null until the default lands; [] means spirit only. Oldest pick first. */
+  const [mixerPicks, setMixerPicks] = useState<string[] | null>(null);
+  const [mixerHint, setMixerHint] = useState(false);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (hintTimer.current) clearTimeout(hintTimer.current); }, []);
   const [strength, setStrength] = useState<DrinkStrength>('standard');
   const [ice, setIce] = useState(true);
   const [fulfilment, setFulfilment] = useState<FulfilmentMode>('delivery');
@@ -77,8 +84,8 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
       setStock(bar); setFullMenu(unrestricted); setLoading(false);
       const [history, kept] = await Promise.allSettled([getMyRecentDrinks(20, eventId), getSavedDrinks()]);
       if (epoch !== version.current) return;
-      if (history.status === 'fulfilled') setRecent(history.value.map((item) => ({ name: item.drink_name, alcohol: item.alcohol, mixer: item.mixer, strength: item.strength })));
-      if (kept.status === 'fulfilled') setSaved(kept.value);
+      if (history.status === 'fulfilled') setRecent(history.value.map((item) => ({ name: item.drink_name, alcohol: item.alcohol, mixer: item.mixer, mixer2: item.mixer_2 ?? null, strength: item.strength })));
+      if (kept.status === 'fulfilled') setSaved(kept.value.map((item) => ({ name: item.name, alcohol: item.alcohol, mixer: item.mixer, mixer2: item.mixer_2 ?? null, strength: item.strength })));
     } catch { if (epoch === version.current) setFailed(true); }
     finally { if (epoch === version.current) setLoading(false); }
   }, [eventId]);
@@ -108,15 +115,36 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     .map((item, index) => ({ item, index }))
     .sort((a, b) => (MIXER_RANK.get(a.item.item_key) ?? 100 + a.index) - (MIXER_RANK.get(b.item.item_key) ?? 100 + b.index))
     .map(({ item }) => item), [menu]);
-  const mixer = mixerKey === 'neat' && base ? null : mixers.find((item) => item.item_key === mixerKey) ?? mixers.find((item) => item.item_key === 'coke' && inStock(item)) ?? mixers.find(inStock) ?? null;
+  const fallbackMixer = mixers.find((item) => item.item_key === 'coke' && inStock(item)) ?? mixers.find(inStock) ?? null;
+  const pickedMixers = (mixerPicks ?? []).map((key) => mixers.find((item) => item.item_key === key)).filter((item): item is BarItem => Boolean(item)).slice(0, MAX_MIXERS);
+  // Alcohol free always needs something in the glass, so it falls back to the house mixer.
+  const chosenMixers = mixerPicks === null || (!base && !pickedMixers.length) ? (fallbackMixer ? [fallbackMixer] : []) : pickedMixers;
+  const mixer = chosenMixers[0] ?? null;
+  const mixer2 = chosenMixers[1] ?? null;
   const baseItemKey = base?.item_key;
   const mixerItemKey = mixer?.item_key;
   useEffect(() => {
     if (loading) return;
     if (baseItemKey) setBaseKey((key) => key ?? baseItemKey);
-    if (mixerItemKey) setMixerKey((key) => key ?? mixerItemKey);
+    if (mixerItemKey) setMixerPicks((keys) => keys ?? [mixerItemKey]);
   }, [loading, baseItemKey, mixerItemKey]);
-  const built: Recipe | null = base || mixer ? { name: beer ? base!.name : base && !mixer && ice ? `${base.name}, on the rocks` : nameBuiltDrink(base?.name ?? null, mixer?.name ?? null, mixer?.item_key), alcohol: base?.name ?? null, mixer: beer ? null : mixer?.name ?? null, strength: base ? (beer ? 'standard' : strength) : 'none' } : null;
+  const toggleMixer = (key: string) => {
+    const current = chosenMixers.map((item) => item.item_key);
+    let next: string[];
+    if (current.includes(key)) {
+      next = current.filter((item) => item !== key);
+      // Without a base the glass needs at least one mixer, so the last one stays put.
+      if (!next.length && !base) { void Haptics.selectionAsync(); return; }
+    } else if (current.length >= MAX_MIXERS) {
+      next = [...current.slice(current.length - MAX_MIXERS + 1), key];
+      if (hintTimer.current) clearTimeout(hintTimer.current);
+      setMixerHint(true);
+      hintTimer.current = setTimeout(() => setMixerHint(false), 1800);
+    } else next = [...current, key];
+    setMixerPicks(next);
+    void Haptics.selectionAsync();
+  };
+  const built: Recipe | null = base || mixer ? { name: beer ? base!.name : base && !mixer && ice ? `${base.name}, on the rocks` : nameBuiltDrink(base?.name ?? null, mixer?.name ?? null, mixer?.item_key, mixer2?.name ?? null), alcohol: base?.name ?? null, mixer: beer ? null : mixer?.name ?? null, mixer2: beer ? null : mixer2?.name ?? null, strength: base ? (beer ? 'standard' : strength) : 'none' } : null;
   const coffeeShelf = useMemo(() => coffeeStock(stock, fullMenu), [stock, fullMenu]);
   // Keep the coffee choice valid whenever stock changes (a milk runs out, syrups go on).
   useEffect(() => { setCoffee((current) => fitCoffee(current, coffeeShelf)); }, [coffeeShelf]);
@@ -124,7 +152,7 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
   const coffeeOrder = useMemo(() => describeCoffee(coffee), [coffee]);
   // Coffee is made to order and never draws on bar stock.
   const order: Recipe | null = mode === 'coffee' ? !coffeeReady ? null : { name: coffeeOrder.name, alcohol: null, mixer: null, strength: 'none' } : mode === 'build' ? built : selected;
-  const canMake = (recipe: Recipe) => isReorderable({ drink_name: recipe.name, alcohol: recipe.alcohol, mixer: recipe.mixer }, menu);
+  const canMake = (recipe: Recipe) => isReorderable({ drink_name: recipe.name, alcohol: recipe.alcohol, mixer: recipe.mixer, mixer_2: recipe.mixer2 }, menu);
   const outOfStock = mode !== 'coffee' && Boolean(order && !canMake(order));
   const available = Boolean(order && !outOfStock && (!roundId || (round?.event_id === eventId && roundIsOpen(round))));
   const currentOrder = useRef({ order, available });
@@ -135,13 +163,13 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     return [...recent, ...saved].filter((item) => { if (!item.alcohol && !item.mixer) return false; const key = recipeKey(item); if (seen.has(key)) return false; seen.add(key); return true; });
   }, [recent, saved]);
   const query = search.trim().toLowerCase();
-  const listed = (mode === 'cocktails' ? menu.cocktails : choices).filter((item) => [item.name, item.alcohol, item.mixer].join(' ').toLowerCase().includes(query));
+  const listed = (mode === 'cocktails' ? menu.cocktails : choices).filter((item) => [item.name, item.alcohol, item.mixer, (item as Recipe).mixer2].join(' ').toLowerCase().includes(query));
   const orderBeer = order?.alcohol?.toLowerCase() === 'beer' && !order.mixer;
   const isCoffee = mode === 'coffee';
   const orderGlass = mode === 'build' ? 'rocks' : 'auto';
   const recipeTint = (recipe: Recipe) => menu.cocktails.find((item) => recipeKey(item) === recipeKey(recipe))?.tint
     ?? tintFor([...mixers, ...menu.pours].find((item) => item.name === (recipe.mixer || recipe.alcohol))?.item_key ?? 'bourbon');
-  const isSelected = (item: Recipe) => Boolean(selected && selected.name === item.name && selected.alcohol === item.alcohol && selected.mixer === item.mixer);
+  const isSelected = (item: Recipe) => Boolean(selected && selected.name === item.name && selected.alcohol === item.alcohol && selected.mixer === item.mixer && (selected.mixer2 ?? null) === (item.mixer2 ?? null));
   const send = async (confirmed = false) => {
     if (!active.current || !order || !available || submitting.current) return;
     if (confirmed && (!currentOrder.current.available || !currentOrder.current.order || recipeKey(currentOrder.current.order) !== recipeKey(order))) return;
@@ -183,11 +211,10 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
       <View style={styles.intro}><Text accessibilityRole="header" style={styles.title}>Request a drink</Text></View>
       {roundId ? <Text accessibilityLiveRegion="polite" style={[styles.meta, { marginHorizontal: 24, marginBottom: 12 }]}>{roundError ? 'Round status unavailable. Retrying…' : !round ? 'Checking round…' : roundIsOpen(round) ? `Bartender round · ${round.max_drinks - round.ordered_drinks} drinks left · one per person` : 'This bartender round has finished.'}</Text> : null}
       <View style={styles.tabs}>
-        <LiquidSegmentedControl accessibilityLabel="Drink menu" height={44} fontSize={11}
-          options={[{ value: 'build', label: 'Your mix' }, { value: 'cocktails', label: 'Cocktails' }, { value: 'coffee', label: 'Coffee' }, { value: 'recent', label: 'Recent' }] as const}
-          value={mode} onChange={(next) => { if (next === mode) return; setMode(next); setSearch(''); setSelected(null); void Haptics.selectionAsync(); }} />
+        <LiquidSegmentedControl accessibilityLabel="Drink menu" height={44} fontSize={11} options={MENU_TABS}
+          value={mode} onChange={(next) => { if (next === mode) return; setMode(next); setSearch(''); setSelected(null); }} />
       </View>
-      {loading ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : <ContentTransition transitionKey={mode}><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+      {loading ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : <Entrance distance={8} style={styles.menuReveal}><TabSwap fill index={MENU_TABS.findIndex((tab) => tab.value === mode)}><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
         {mode === 'coffee' ? <CoffeeBuilder value={coffee} onChange={setCoffee} stock={coffeeShelf} /> : mode === 'build' ? <>
           <View style={styles.preview}>
             <View style={styles.previewCopy}><Text style={styles.previewLabel}>YOUR MIX</Text><Text style={styles.drinkName}>{order?.name ?? 'Start with a favourite'}</Text><Text style={styles.meta}>{beer ? 'Served on its own' : `${ice ? 'Over ice' : 'No ice'} · Whiskey glass`}</Text></View>
@@ -199,10 +226,10 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
             <IngredientTile label="Alcohol free" itemKey="soft" tint="#D8D8CF" selected={!base} onPress={() => { setBaseKey('soft'); void Haptics.selectionAsync(); }} />
           </ScrollView>
           {!beer ? <>
-            <SectionHeading title="Add a mixer" detail={mixer?.name ?? 'Spirit only'} />
+            <SectionHeading title="Add a mixer" detail={mixerHint ? 'Up to 2 mixers' : mixer ? [mixer.name, mixer2?.name].filter(Boolean).join(' & ') : 'Spirit only · pick up to 2'} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
-              {base ? <IngredientTile compact label="No mixer" itemKey={ice ? 'ice' : 'neat'} tint={tintFor(base.item_key)} selected={!mixer} onPress={() => { setMixerKey('neat'); void Haptics.selectionAsync(); }} /> : null}
-              {mixers.map((item) => <IngredientTile compact key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={mixer?.item_key === item.item_key} outOfStock={!inStock(item)} onPress={() => { setMixerKey(item.item_key); void Haptics.selectionAsync(); }} />)}
+              {base ? <IngredientTile compact label="No mixer" itemKey={ice ? 'ice' : 'neat'} tint={tintFor(base.item_key)} selected={!mixer} onPress={() => { setMixerPicks([]); void Haptics.selectionAsync(); }} /> : null}
+              {mixers.map((item) => { const pick = chosenMixers.findIndex((chosen) => chosen.item_key === item.item_key); return <IngredientTile compact multi key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={pick >= 0} order={mixer2 && pick >= 0 ? pick + 1 : undefined} outOfStock={!inStock(item)} onPress={() => toggleMixer(item.item_key)} />; })}
             </ScrollView>
           </> : null}
         </> : <>
@@ -210,7 +237,7 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
           <SectionHeading title={mode === 'recent' ? 'Your recently ordered' : 'The cocktail menu'} detail={`${listed.length} ${listed.length === 1 ? 'drink' : 'drinks'}`} />
           {mode === 'cocktails' ? <View style={styles.cocktailGrid}>{listed.map((item) => <CocktailTile key={recipeKey(item)} name={item.name} alcohol={item.alcohol} mixer={item.mixer} tint={recipeTint(item)} selected={isSelected(item)} outOfStock={!canMake(item)} onPress={() => { setSelected(item); void Haptics.selectionAsync(); }} />)}</View>
             : listed.map((item) => <Pressable accessibilityRole="radio" accessibilityLabel={canMake(item) ? item.name : `${item.name}, out of stock`} disabled={!canMake(item)} accessibilityState={{ selected: isSelected(item), checked: isSelected(item), disabled: !canMake(item) }} key={recipeKey(item)} onPress={() => { setSelected(item); void Haptics.selectionAsync(); }} style={styles.recipe}>
-              <View style={styles.recentArt}><CocktailArtwork name={item.name} tint={recipeTint(item)} height={64} /></View><View style={styles.recipeCopy}><Text style={styles.recipeName}>{item.name}</Text><Text style={styles.meta}>{canMake(item) ? [item.alcohol, item.mixer].filter(Boolean).join(' · ') : 'Out of stock'}</Text></View><View style={[styles.radio, isSelected(item) && styles.radioOn]} />
+              <View style={styles.recentArt}><CocktailArtwork name={item.name} tint={recipeTint(item)} height={64} /></View><View style={styles.recipeCopy}><Text style={styles.recipeName}>{item.name}</Text><Text style={styles.meta}>{canMake(item) ? drinkSpec({ alcohol: item.alcohol, mixer: item.mixer, mixer_2: (item as Recipe).mixer2 }) : 'Out of stock'}</Text></View><View style={[styles.radio, isSelected(item) && styles.radioOn]} />
             </Pressable>)}
           {!listed.length ? <View style={styles.empty}><Text style={styles.recipeName}>{query ? 'No matching drinks' : mode === 'recent' ? 'Find your new usual.' : 'No cocktails available yet'}</Text><Text style={styles.meta}>{mode === 'recent' ? 'Your recent orders and saved drinks will be here.' : 'Choose Your mix to see what’s behind the bar.'}</Text></View> : null}
         </>}
@@ -221,7 +248,7 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
           {sending ? <ActivityIndicator color={colors.ink} /> : outOfStock ? null : <View style={styles.sendArrow}><WiggleIcon name="arrow-forward" size={20} color={colors.ink} /></View>}
         </Pressable>
       </View>
-      </ScrollView></ContentTransition>}
+      </ScrollView></TabSwap></Entrance>}
       <DrinkOptionsSheet visible={detailsOpen} onClose={() => setDetailsOpen(false)} beer={orderBeer || isCoffee} alcoholic={Boolean(order?.alcohol)} ice={ice} onIce={setIce} strength={order?.strength ?? 'standard'} onStrength={(next) => { if (mode === 'build') setStrength(next); else setSelected((current) => current ? { ...current, strength: next } : current); }} fulfilment={fulfilment} onFulfilment={setFulfilment} notes={notes} onNotes={setNotes} />
     </KeyboardAvoidingView>
     {sent ? <OrderSentMoment name={sent.name} detail={sent.detail} /> : null}
@@ -235,7 +262,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas }, header: { minHeight: 54, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 }, iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }, event: { flex: 1, textAlign: 'center', fontFamily: fonts.medium, fontSize: 11, color: colors.muted, paddingHorizontal: 10 },
   intro: { paddingHorizontal: 24, paddingTop: 7, paddingBottom: 18 }, title: { color: colors.ink, fontFamily: fonts.medium, fontSize: 30, lineHeight: 42, letterSpacing: -1.3 }, subtitle: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, marginTop: 4 },
   tabs: { marginHorizontal: 24, marginBottom: 2 }, tab: { minHeight: 43, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent', marginBottom: -1, paddingHorizontal: 1 }, tabOn: { borderBottomColor: colors.ink }, tabText: { fontFamily: fonts.medium, color: colors.muted, fontSize: 12 }, tabTextOn: { color: colors.ink, fontFamily: fonts.bold },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' }, content: { paddingHorizontal: 24, paddingTop: 18, paddingBottom: 20 },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' }, menuReveal: { flex: 1 }, content: { paddingHorizontal: 24, paddingTop: 18, paddingBottom: 20 },
   preview: { minHeight: 145, flexDirection: 'row', alignItems: 'center', backgroundColor: '#F2F1E9', borderRadius: 22, paddingHorizontal: 20, overflow: 'hidden', gap: 2 }, previewCopy: { flex: 1, paddingVertical: 16 }, previewLabel: { fontFamily: fonts.semibold, color: '#727567', fontSize: 8, letterSpacing: 1.5, marginBottom: 8 }, drinkName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 23, letterSpacing: -.9, lineHeight: 32 }, meta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 16, marginTop: 5 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 23, marginBottom: 12 }, sectionTitle: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 13, letterSpacing: -.2 }, sectionDetail: { fontFamily: fonts.regular, color: colors.muted, fontSize: 9 }, shelfViewport: { marginHorizontal: -24 }, shelf: { paddingHorizontal: 24, gap: 9, paddingBottom: 2 },
   searchRow: { flexDirection: 'row', gap: 9, alignItems: 'center', minHeight: 46, borderRadius: 13, backgroundColor: colors.surface, paddingHorizontal: 13 }, search: { flex: 1, minHeight: 46, fontFamily: fonts.regular, fontSize: 11, color: colors.ink, paddingVertical: 0 }, cocktailGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, justifyContent: 'space-between' },

@@ -2,16 +2,19 @@ import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely } from '../navigation/actions';
 import { useEffect, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { LiquidToggle } from '../components/LiquidSwitch';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { IconButton, SpringPressable } from '../components/Motion';
+import { Entrance, IconButton, SpringPressable } from '../components/Motion';
 import { LoadFailure } from '../components/LoadFailure';
 import { getMyProfile, updateProfileSettings } from '../lib/profile';
 import type { MessageAccess } from '../lib/profile';
 import { DEFAULT_PREFERENCES, loadPreferences, savePreferences, type NotificationPreferences } from '../lib/preferences';
-import { previewNotificationBell, registerPushNotifications } from '../lib/notifications';
+import { getNotificationAccess, previewNotificationBell, registerPushNotifications } from '../lib/notifications';
 import { playSound } from '../lib/sounds';
 import { withTimeout } from '../lib/network';
+import { setShowPresence } from '../lib/presence';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
@@ -30,12 +33,32 @@ export function SettingsScreen({ navigation }: Props) {
   const [preferences, setPreferences] = useState<NotificationPreferences>(DEFAULT_PREFERENCES);
   const [messageAccess, setMessageAccess] = useState<MessageAccess>('on');
   const [allowRequests, setAllowRequests] = useState(true);
+  const [showPresence, setShowPresenceValue] = useState(true);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [registering, setRegistering] = useState(false);
   const [deviceStatus, setDeviceStatus] = useState('Enable notifications on this phone.');
+  // Phone-level notification access, re-checked when returning from phone settings.
+  const [access, setAccess] = useState<'on' | 'off' | 'blocked' | 'unsupported' | null>(null);
+  useEffect(() => {
+    const check = () => { void getNotificationAccess().then(setAccess); };
+    check();
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') check(); });
+    return () => sub.remove();
+  }, []);
+  const turnOnNotifications = async () => {
+    if (access === 'blocked') { void Linking.openSettings(); return; }
+    setRegistering(true);
+    try {
+      const result = await registerPushNotifications(true);
+      const next = await getNotificationAccess();
+      setAccess(next);
+      if (next === 'on') { setPreferences((previous) => ({ ...previous, push_enabled: true })); setDeviceStatus(result.registered ? 'This phone is registered for notifications.' : result.reason ?? 'Notifications are on.'); }
+      else if (next === 'blocked') Alert.alert('Notifications are off', 'Turn on notifications for drink2 in your phone settings.', [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } }]);
+    } finally { setRegistering(false); }
+  };
 
   useEffect(() => {
     let active = true;
@@ -45,6 +68,7 @@ export function SettingsScreen({ navigation }: Props) {
       if (error || !profile) throw error ?? new Error('Profile unavailable');
       setAllowRequests(profile.allow_friend_requests);
       setMessageAccess(profile.message_access ?? 'on');
+      setShowPresenceValue((profile as { show_presence?: boolean }).show_presence !== false);
       setPreferences(next);
     }).catch(() => { if (active) setLoadError(true); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -63,6 +87,7 @@ export function SettingsScreen({ navigation }: Props) {
     setSaving(true);
     try {
       await withTimeout(updateProfileSettings({ profile_visibility: 'everyone', allow_friend_requests: allowRequests, message_access: messageAccess, friend_request_alerts: preferences.friend_requests }));
+      await withTimeout(setShowPresence(showPresence));
       await savePreferences(preferences);
       playSound('success');
       if (preferences.push_enabled) {
@@ -74,12 +99,23 @@ export function SettingsScreen({ navigation }: Props) {
     finally { setSaving(false); }
   };
 
-  if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
   if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => setAttempt((value) => value + 1)} />;
   const change = (key: keyof NotificationPreferences, value: boolean) => setPreferences((previous) => ({ ...previous, [key]: value }));
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <View style={styles.header}><IconButton accessibilityLabel="Go back" name="arrow-back" color={colors.ink} onPress={() => goBackSafely(navigation)} style={styles.headerButton} /><Text style={styles.wordmark}>SETTINGS</Text><View style={styles.headerButton} /></View>
+    {/* The header stays put while settings load; the list then rises (or fades, if slow) into the same frame. */}
+    {loading ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : <Entrance distance={8} style={styles.body}>
     <ScrollView contentContainerStyle={styles.content}>
+      {access === 'off' || access === 'blocked' ? <View style={styles.enableCard}>
+        <View style={styles.enableIcon}><Ionicons name="notifications-outline" size={22} color={colors.ink} /></View>
+        <View style={styles.enableCopy}>
+          <Text style={styles.enableTitle}>Turn on notifications</Text>
+          <Text style={styles.enableBody}>Know when your drink is ready, when someone messages you, and when your host posts an update.</Text>
+          <SpringPressable accessibilityRole="button" disabled={registering} onPress={() => void turnOnNotifications()} style={styles.enableButton}>
+            {registering ? <ActivityIndicator color={colors.inverse} size="small" /> : <Text style={styles.enableButtonText}>{access === 'blocked' ? 'Open phone settings' : 'Enable notifications'}</Text>}
+          </SpringPressable>
+        </View>
+      </View> : null}
       <Text style={styles.section}>ORDERING & EVENTS</Text>
       <View style={styles.group}>
         <SettingSwitch label="Runner mode by default" detail="Return to the drink picker after each order." value={preferences.runner_mode} onChange={(value) => change('runner_mode', value)} disabled={saving} />
@@ -100,7 +136,7 @@ export function SettingsScreen({ navigation }: Props) {
       </View>
       <Text style={styles.section}>NOTIFICATIONS</Text>
       <View style={styles.group}>
-        <SettingSwitch label="Push notifications" detail="Alerts on this phone, even when DRINK2 is closed." value={preferences.push_enabled} onChange={(value) => change('push_enabled', value)} disabled={saving} />
+        <SettingSwitch label="Push notifications" detail="Alerts on this phone, even when drink2 is closed." value={preferences.push_enabled} onChange={(value) => change('push_enabled', value)} disabled={saving} />
         {CATEGORIES.map(({ key, label, detail }) => <SettingSwitch key={key} label={label} detail={detail} value={preferences[key]} onChange={(value) => change(key, value)} disabled={saving || !preferences.push_enabled} />)}
         <SettingSwitch label="Notification bell" detail="A soft glass bell. Turn off for silent alerts." value={preferences.notification_sound} onChange={(value) => change('notification_sound', value)} disabled={saving || !preferences.push_enabled} />
       </View>
@@ -112,22 +148,31 @@ export function SettingsScreen({ navigation }: Props) {
       <Text style={styles.section}>SOUND & PROFILE</Text>
       <View style={styles.group}>
         <SettingSwitch label="App sound effects" detail="Soft taps, transitions, and pour confirmations." value={preferences.sound_effects} onChange={(value) => change('sound_effects', value)} disabled={saving} />
-        <SettingSwitch label="Allow friend requests" detail="Your profile and statistics are visible to everyone in DRINK2." value={allowRequests} onChange={setAllowRequests} disabled={saving} />
+        <SettingSwitch label="Allow friend requests" detail="Your profile and statistics are visible to everyone in drink2." value={allowRequests} onChange={setAllowRequests} disabled={saving} />
+        <SettingSwitch label="Show when I'm online" detail="People you chat with see Online or Last seen. Turn off to hide yours; you won't see theirs either." value={showPresence} onChange={setShowPresenceValue} disabled={saving} />
       </View>
       <SpringPressable onPress={() => void previewNotificationBell().catch(() => Alert.alert('Enable notifications', 'Allow notifications in your phone settings first.'))} style={styles.preview}><Text style={styles.smallText}>Preview saved notification sound</Text></SpringPressable>
       <SpringPressable disabled={saving} onPress={() => void save()} style={styles.save}>{saving ? <ActivityIndicator color={colors.inverse} /> : <Text style={styles.saveText}>Save settings</Text>}</SpringPressable>
     </ScrollView>
+    </Entrance>}
   </SafeAreaView>;
 }
 
 function SettingSwitch({ label, detail, value, onChange, disabled }: { label: string; detail: string; value: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
-  return <View style={[styles.row, disabled && styles.dimmed]}><View style={styles.copy}><Text style={styles.label}>{label}</Text><Text style={styles.detail}>{detail}</Text></View><Switch accessibilityLabel={label} disabled={disabled} value={value} onValueChange={onChange} trackColor={{ false: colors.line, true: colors.ink }} thumbColor={colors.inverse} /></View>;
+  return <View style={[styles.row, disabled && styles.dimmed]}><View style={styles.copy}><Text style={styles.label}>{label}</Text><Text style={styles.detail}>{detail}</Text></View><LiquidToggle accessibilityLabel={label} disabled={disabled} value={value} onChange={onChange} offColor={colors.line} /></View>;
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.canvas }, loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
+  screen: { flex: 1, backgroundColor: colors.canvas }, loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas }, body: { flex: 1 },
   header: { minHeight: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, headerButton: { width: 40, height: 40, justifyContent: 'center' }, wordmark: { fontFamily: fonts.semibold, flexShrink: 1, fontSize: 10, letterSpacing: 2.3, color: colors.ink },
   content: { paddingHorizontal: 24, paddingBottom: 28 }, section: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4, marginTop: 28, marginBottom: 14 }, group: { backgroundColor: colors.surface, borderRadius: 22, paddingHorizontal: 18 },
   row: { minHeight: 82, flexDirection: 'row', alignItems: 'center', paddingVertical: 14 }, copy: { flex: 1, paddingRight: 14 }, label: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 }, detail: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 16, marginTop: 4 },
   status: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, marginTop: 16 }, actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 }, smallButton: { paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: colors.surface }, smallText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11 }, preview: { alignItems: 'center', padding: 18, marginVertical: 8 },
+  enableCard: { flexDirection: 'row', gap: 14, marginTop: 8, padding: 18, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.canvas },
+  enableIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  enableCopy: { flex: 1 },
+  enableTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 15 },
+  enableBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18, marginTop: 4 },
+  enableButton: { alignSelf: 'flex-start', minHeight: 40, marginTop: 12, paddingHorizontal: 16, borderRadius: 20, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  enableButtonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12.5 },
   save: { minHeight: 56, borderRadius: 18, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginTop: 10 }, saveText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 14 }, dimmed: { opacity: .45 },
 });

@@ -53,9 +53,9 @@ export function MomentAudience({ friends, settings, selected, audience = 'friend
   return <MomentSheet title="Share with" close={close} scroll={false}>
     <View style={s.audienceModes}>
       <Pressable accessibilityRole="radio" accessibilityLabel="Selected friends only" accessibilityState={{ checked: audience === 'friends' }} onPress={() => onAudience('friends')} style={[s.audienceMode, audience === 'friends' && s.audienceModeActive]}><Ionicons name="people-outline" size={20} color={audience === 'friends' ? '#FFFFFF' : colors.ink} /><Text style={[s.name, audience === 'friends' && { color: '#FFFFFF' }]}>Friends</Text></Pressable>
-      <Pressable accessibilityRole="radio" accessibilityLabel="Everyone on DRINK2" accessibilityState={{ checked: audience === 'everyone' }} onPress={() => onAudience('everyone')} style={[s.audienceMode, audience === 'everyone' && s.audienceModeActive]}><Ionicons name="globe-outline" size={20} color={audience === 'everyone' ? '#FFFFFF' : colors.ink} /><Text style={[s.name, audience === 'everyone' && { color: '#FFFFFF' }]}>Everyone</Text></Pressable>
+      <Pressable accessibilityRole="radio" accessibilityLabel="Everyone on drink2" accessibilityState={{ checked: audience === 'everyone' }} onPress={() => onAudience('everyone')} style={[s.audienceMode, audience === 'everyone' && s.audienceModeActive]}><Ionicons name="globe-outline" size={20} color={audience === 'everyone' ? '#FFFFFF' : colors.ink} /><Text style={[s.name, audience === 'everyone' && { color: '#FFFFFF' }]}>Everyone</Text></Pressable>
     </View>
-    {audience === 'everyone' ? <><Text style={s.body}>Visible to everyone on DRINK2 for 7 days.</Text><Pressable accessibilityRole="button" onPress={done} style={s.primary}><Text style={s.primaryText}>Done</Text><Ionicons name="checkmark" size={18} color="#FFFFFF" /></Pressable></> : <>
+    {audience === 'everyone' ? <><Text style={s.body}>Visible to everyone on drink2 for 7 days.</Text><Pressable accessibilityRole="button" onPress={done} style={s.primary}><Text style={s.primaryText}>Done</Text><Ionicons name="checkmark" size={18} color="#FFFFFF" /></Pressable></> : <>
     <FlatList data={filtered} keyExtractor={(friend) => friend.profile_id} style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 6 }} ListHeaderComponent={<>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.circles} contentContainerStyle={{ gap: 8 }}>
       <Pressable accessibilityRole="button" onPress={() => onSelected(all ? [] : available.map((friend) => friend.profile_id))} style={[s.chip, all && s.chipActive]}><Text style={[s.chipText, all && s.chipTextActive]}>All friends</Text></Pressable>
@@ -74,6 +74,18 @@ export function MomentAudience({ friends, settings, selected, audience = 'friend
   </MomentSheet>;
 }
 
+// Reactions first (newest reaction on top), then everyone else who viewed (newest view on top).
+function sortActivity(people: MomentActivity[]) {
+  const time = (value: string | null) => (value ? Date.parse(value) || 0 : 0);
+  return people
+    .filter((person) => Boolean(person.seen_at || person.reaction))
+    .sort((a, b) => {
+      if (Boolean(a.reaction) !== Boolean(b.reaction)) return a.reaction ? -1 : 1;
+      if (a.reaction && b.reaction) return time(b.reacted_at ?? b.seen_at) - time(a.reacted_at ?? a.seen_at);
+      return time(b.seen_at) - time(a.seen_at);
+    });
+}
+
 export function MomentActivitySheet({ post, close }: { post: Moment; close: () => void }) {
   const [people, setPeople] = useState<MomentActivity[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -83,7 +95,7 @@ export function MomentActivitySheet({ post, close }: { post: Moment; close: () =
     return () => { active = false; };
   }, [post.id]);
   return <MomentSheet title="Activity" close={close} scroll={false}>
-    {failed ? <Text style={s.empty}>Couldn’t load activity. Close and try again.</Text> : people ? <FlatList data={people.filter(person => Boolean(person.seen_at))} keyExtractor={(person) => person.id} style={{ maxHeight: 380 }} renderItem={({ item }) => <View style={s.person}><ProfileAvatar name={item.name} uri={item.avatar_url} size={38} /><View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 }}><Text style={[s.name, { flexShrink: 1 }]}>{item.name}</Text>{item.reaction ? <Text accessibilityLabel={`Reaction: ${item.reaction}`} style={s.reaction}>{item.reaction}</Text> : null}</View></View>} ListEmptyComponent={<Text style={s.empty}>No views yet</Text>} /> : <ActivityIndicator color={colors.ink} style={{ margin: 30 }} />}
+    {failed ? <Text style={s.empty}>Couldn’t load activity. Close and try again.</Text> : people ? <FlatList data={sortActivity(people)} keyExtractor={(person) => person.id} style={{ maxHeight: 380 }} renderItem={({ item }) => <View style={s.person}><ProfileAvatar name={item.name} uri={item.avatar_url} size={38} /><View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 }}><Text style={[s.name, { flexShrink: 1 }]}>{item.name}</Text>{item.reaction ? <Text accessibilityLabel={`Reaction: ${item.reaction}`} style={s.reaction}>{item.reaction}</Text> : null}</View></View>} ListEmptyComponent={<Text style={s.empty}>No views yet</Text>} /> : <ActivityIndicator color={colors.ink} style={{ margin: 30 }} />}
   </MomentSheet>;
 }
 

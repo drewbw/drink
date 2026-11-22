@@ -47,7 +47,7 @@ const DEFAULT_LINES: Array<[BarKind, string, string]> = [
 ];
 export const DEFAULT_STOCK_PRESET: StockPreset = {
   id: 'drink2-default',
-  name: 'DRINK2 default',
+  name: 'drink2 default',
   // 10 is a full meter on the stock screen, so a new bar never starts out flagged as low.
   items: DEFAULT_LINES.map(([kind, item_key, name]) => ({ kind, item_key, name, detail: null, custom: false, quantity: 10 })),
 };

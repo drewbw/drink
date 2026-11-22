@@ -27,7 +27,7 @@ export type BottlePriceHistory = {
 };
 
 export async function getBottlePriceHistory(productId: string, options: { period?: PriceHistoryPeriod; offerId?: string | null; cursor?: HistoryCursor | null; asOf?: string | null } = {}): Promise<BottlePriceHistory> {
-  if (!supabase) throw new Error('Connect to DRINK2 to load price history.');
+  if (!supabase) throw new Error('Connect to drink2 to load price history.');
   const { data, error } = await withTimeout(supabase.rpc('get_bottle_price_history', {
     bottle: productId, period: options.period ?? 'all', retailer_offer: options.offerId ?? null,
     before_at: options.cursor?.at ?? null, before_offer: options.cursor?.offer_id ?? null, as_of: options.asOf ?? null,
@@ -44,7 +44,7 @@ export async function getHomePriceMarket(): Promise<HomePriceMarket> {
 }
 
 export async function getPriceMarket(): Promise<MarketSnapshot> {
-  if (!supabase) throw new Error('Connect to DRINK2 to load prices.');
+  if (!supabase) throw new Error('Connect to drink2 to load prices.');
   const { data, error } = await withTimeout(supabase.rpc('get_price_market', { market_country: 'NZ' }), 15000);
   if (error) throw new Error(error.code === 'PGRST202' ? 'Price tracking is being connected. Please try again shortly.' : 'Could not refresh prices. Pull down to try again.');
   if (!data || !Array.isArray(data.products) || !Array.isArray(data.watches)) throw new Error('Your market session could not be restored. Please sign in again.');
@@ -52,7 +52,7 @@ export async function getPriceMarket(): Promise<MarketSnapshot> {
 }
 
 export async function getPriceCatalogue(): Promise<MarketProduct[]> {
-  if (!supabase) throw new Error('Connect to DRINK2 to search drinks.');
+  if (!supabase) throw new Error('Connect to drink2 to search drinks.');
   const { data, error } = await withTimeout(supabase.rpc('get_price_catalogue'), 15000);
   if (error || !Array.isArray(data)) throw new Error('Could not load drinks. Please try again.');
   return data as MarketProduct[];

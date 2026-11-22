@@ -45,6 +45,9 @@ export const saveMomentCircle = (name: string, members: string[]) => momentActio
 export const deleteMomentCircle = (name: string) => momentAction<MomentSettings>('circle-delete', { name });
 export const setMomentRelation = (target: string, patch: { hidden?: boolean; muted?: boolean; blocked?: boolean }) => momentAction<MomentSettings>('relation', { target, ...patch });
 export const reportMoment = (id: string, reason: string) => momentAction('report', { id, reason });
+/** Same limit the server enforces on publish and caption edits (raw length; stored trimmed). */
+export const MOMENT_CAPTION_MAX = 120;
+export const updateMomentCaption = (id: string, caption: string) => momentAction<{ id: string; caption: string }>('caption', { id, caption });
 export async function saveMomentPreferences(patch: { notify_posts?: boolean; notify_reactions?: boolean; timezone?: string }) {
   const settings = await momentAction<MomentSettings>('preferences', patch);
   const { loadPreferences } = await import('./preferences');
@@ -121,7 +124,7 @@ export async function deleteMoment(id: string) {
 export async function downloadMoment(post: Moment) {
   if (Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) < 33)) {
     const permission = await MediaLibrary.requestPermissionsAsync(true, []);
-    if (!permission.granted) throw new Error('Allow DRINK2 to save this moment in Settings.');
+    if (!permission.granted) throw new Error('Allow drink2 to save this moment in Settings.');
   }
   const { data, error } = await client().storage.from('moments').createSignedUrl(post.media_path, 60);
   if (error || !data?.signedUrl) throw new Error('This moment is no longer available.');

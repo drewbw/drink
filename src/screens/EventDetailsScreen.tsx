@@ -23,7 +23,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Animated, AppState, BackHandler, Easing, FlatList, PanResponder, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, AppState, BackHandler, Dimensions, Easing, FlatList, PanResponder, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -40,13 +40,15 @@ import { RollingCounter } from '../components/RollingCounter';
 import { EventStatsSheet } from '../components/EventStatsSheet';
 import { useOrderMemory } from '../lib/orderMemory';
 import { useReducedMotion } from '../lib/motionPreferences';
-import { ORDER_COLLAPSE_CURVE, ORDER_COLLAPSE_DURATION, ORDER_DETAIL_FADE_STOPS, ORDER_DETAIL_FADE_VALUES, ORDER_TICKET_GAP, ORDER_UNDO_DURATION } from '../lib/orderCollapseMotion';
+import { ORDER_COLLAPSE_CURVE, ORDER_COLLAPSE_DURATION, ORDER_COLLAPSE_SPRING, ORDER_DETAIL_FADE_STOPS, ORDER_DETAIL_FADE_VALUES, ORDER_TICKET_GAP, ORDER_UNDO_DURATION } from '../lib/orderCollapseMotion';
 import { createCoalescedRefresh, mergeHeldTickets } from '../lib/refresh';
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
+import { SuccessTick } from '../components/SuccessTick';
 import { errorSays, errorText } from '../lib/errors';
-import { bottleCountsReady, buildBarMenu, getEventBar, ICE, inStock, setBarQuantity, tintFor, TOP_POUR_KEYS, type BarItem, type BarMenu } from '../lib/bar';
+import { bottleCountsReady, buildBarMenu, drinkSpec, getEventBar, ICE, inStock, setBarQuantity, tintFor, TOP_POUR_KEYS, type BarItem, type BarMenu } from '../lib/bar';
 import { cancelDrinkRequest, completeDrinkRequest, getEventDrinkRequests, getGuestDrinkUpdates, markDrinkPickedUp, manualServeDetails, nudgeDrinkRequest, reopenDrinkRequest, type DrinkRequest } from '../lib/drinks';
-import { endEvent, EVENT_TYPES, getEvent, getEventDashboard, getEventServerCounts, leaveEvent, ROLE_LABELS, type DrinkEvent, type EventDashboard, type EventPerson, type EventRole } from '../lib/events';
+import { endEvent, EVENT_TYPES, getEvent, getEventDashboard, getEventServerCounts, isCrashPad, leaveEvent, ROLE_LABELS, type DrinkEvent, type EventDashboard, type EventPerson, type EventRole } from '../lib/events';
+import { rememberCrashPad } from '../lib/crashPadIds';
 import { getMyEventAccess, kickEventPerson, requestRoleChange } from '../lib/eventAccess';
 import { exportEventGallery, getEventPhotos, type EventPhoto } from '../lib/gallery';
 import { copyInviteLink, createInviteUrl, getEventInvites, type EventInvite } from '../lib/invites';
@@ -59,7 +61,9 @@ import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EventDetails'>;
-const EVENT_EXIT_CURVE = [.32, 0, .28, 1] as const;
+// Accelerates away and is still moving at speed as it crosses the bottom edge: an ease-in-out decelerated into
+// the edge and read as the page stalling there before the pop.
+const EVENT_EXIT_CURVE = [.4, 0, .9, .45] as const;
 const EventExitSurface = nativeMotionAvailable
   ? (require('../components/EventExitSurfaceNative') as typeof import('../components/EventExitSurfaceNative')).EventExitSurfaceNative
   : EventExitSurfaceFallback;
@@ -202,6 +206,8 @@ export function EventDetailsScreen({ navigation, route }: Props) {
         getEventDrinkRequests(route.params.eventId),
       ]));
       if (version !== loadVersion.current) return;
+      // A Stayover has no bar, orders or stock: it lives on its own screen.
+      if (isCrashPad(eventResult.event)) { rememberCrashPad(eventResult.event.id); navigation.replace('CrashPad', { eventId: eventResult.event.id }); return; }
       const recent = stats.viewer_role === 'guest' && eventResult.currentUserId
         ? await getGuestDrinkUpdates(route.params.eventId, eventResult.currentUserId, route.params.notificationRequestId)
         : [];
@@ -594,7 +600,8 @@ export function EventDetailsScreen({ navigation, route }: Props) {
     try { await load(); } finally { setRefreshing(false); }
   };
 
-  const surfaceProps = { exiting, height, duration: reduced ? 0 : 390, curve: EVENT_EXIT_CURVE, onExited: finishExit };
+  // The whole screen (edge to edge, the window can be shorter) plus a margin, so nothing is left at the bottom.
+  const surfaceProps = { exiting, height: Math.max(height, Dimensions.get('screen').height) + 24, duration: reduced ? 0 : 290, curve: EVENT_EXIT_CURVE, onExited: finishExit };
   if (loading) return <EventExitSurface {...surfaceProps}><SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView></EventExitSurface>;
   if (!event || !dashboard) return <EventExitSurface {...surfaceProps}><LoadFailure message={loadError ? 'This event could not be loaded. Check your connection or event access.' : undefined} onBack={returnHome} onRetry={() => { setLoading(true); void load(); }} /></EventExitSurface>;
 
@@ -636,6 +643,8 @@ export function EventDetailsScreen({ navigation, route }: Props) {
         ...(event.status !== 'completed' && event.status !== 'cancelled' ? [{ label: 'Change role', detail: 'Choose how you take part in this event', icon: 'swap-horizontal-outline' as const, onPress: () => setRoleActions(true) }] : []),
       ]} />
       <NativeActionSheet visible={roleActions} title="Change your role" message={dashboard.viewer_role === 'guest' ? 'The bar team approves requests to become a host or bartender.' : 'Choose how you want to take part.'} onClose={() => setRoleActions(false)} actions={ROLES.filter((role) => role !== dashboard.viewer_role).map((role) => ({ label: ROLE_LABELS[role].singular, icon: role === 'host' ? 'key-outline' : role === 'bartender' ? 'wine-outline' : 'person-outline', onPress: () => changeRole(role) }))} />
+      {/* The page fades up from the spinner as one piece (a still fade if the data was slower than the slide). */}
+      <Entrance distance={0} style={styles.loadedPage}>
       <OrdersTab showOrders={tab === 'orders'} header={<View style={styles.eventTop}>
       <View style={styles.header}>
         <View style={{flexDirection:'row',alignItems:'center'}}><IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={returnHome} size={21} style={styles.headerButton} />
@@ -663,6 +672,7 @@ export function EventDetailsScreen({ navigation, route }: Props) {
         {tab === 'stock' ? <StockTab eventId={event.id} settings={stockSettings} onSettings={setStockSettings} bar={bar} menu={menu} onCommit={commitBottles} onEdit={openBar} unrestricted={event.guests_can_order_anything} /> : null}
         </Entrance>
       </OrdersTab>
+      </Entrance>
       <ModalPresence>{statsOpen ? <EventStatsSheet eventId={event.id} total={dashboard.total_drinks} onClose={() => setStatsOpen(false)} /> : null}</ModalPresence>
     </SafeAreaView>
     </EventExitSurface>
@@ -725,7 +735,7 @@ function LandedTick() {
       transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 2.3] }) }],
     }]} />
     <Animated.View style={[styles.landedTick, { transform: [{ scale: pop }] }]}>
-      <Ionicons color={colors.inverse} name="checkmark" size={30} />
+      <SuccessTick disc={false} size={30} tickColor={colors.inverse} delay={140} />
     </Animated.View>
   </View>;
 }
@@ -836,7 +846,8 @@ function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, can
     {peek.length ? <>
       <View style={styles.blockHead}><Text style={styles.sectionTitle}>Tonight</Text><WigglePressable onPress={onGallery} style={styles.linkRow}><Text style={styles.linkText}>All photos</Text><WiggleIcon color={colors.ink} name="arrow-forward" size={13} /></WigglePressable></View>
       <View style={styles.peekRow}>{peek.map((photo, index) => <Entrance delay={index * 55} key={photo.id} style={styles.peekWrap}>
-        <Image accessibilityLabel={`Event photo ${index + 1}`} cachePolicy="none" contentFit="cover" recyclingKey={`${photo.id}-${photo.signed_url}`} source={{ uri: photo.signed_url }} style={styles.peekPhoto} transition={220} />
+        {/* Keyed by photo, not by its signed URL (which changes on every refresh), and held in memory only, so a refresh never blanks and re-fades the peek. */}
+        <Image accessibilityLabel={`Event photo ${index + 1}`} cachePolicy="memory" contentFit="cover" recyclingKey={photo.id} source={{ uri: photo.signed_url, cacheKey: `event-photo-${photo.id}` }} style={styles.peekPhoto} transition={220} />
       </Entrance>)}</View>
     </> : null}
 
@@ -997,9 +1008,13 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
   const [phase, setPhase] = useState<'idle' | 'serving' | 'held' | 'undoing'>('idle');
   const reduced = useReducedMotion();
   const [collapsing, setCollapsing] = useState(false);
+  // Once the ink has flooded the card, the card's own frame (white fill + pale hairline) turns ink too,
+  // so nothing light is left to rim the card when it shrinks and fades away.
+  const [inked, setInked] = useState(false);
   const [collecting, setCollecting] = useState(false);
   const collectingRef = useRef(false);
   const height = useRef(0);
+  const [box, setBox] = useState({ w: 0, h: 0 });
   const [cel] = useState(createCelebration);
   const finish = useRef(onServeEnd);
   finish.current = onServeEnd;
@@ -1009,7 +1024,7 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
   useEffect(() => { active.current = true; return () => {
     active.current = false;
     if (heldTimer.current) clearTimeout(heldTimer.current);
-    for (const value of [cel.wash, cel.tick, cel.ring, cel.label, cel.fade, cel.collapse, cel.hold]) value.stopAnimation();
+    for (const value of [cel.wash, cel.tick, cel.ring, cel.label, cel.fade, cel.collapse, cel.hold, cel.squish]) value.stopAnimation();
     if (working.current) finish.current();
   }; }, [cel]);
 
@@ -1017,8 +1032,8 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
     if (!collapsing || NativeOrderCollapse) return;
     Animated.parallel([
       // Height cannot ride the native driver, so it lives on its own view away from the fade.
-      Animated.timing(cel.collapse, { toValue: 1, duration: reduced ? 0 : ORDER_COLLAPSE_DURATION, easing: Easing.bezier(...ORDER_COLLAPSE_CURVE), useNativeDriver: false, isInteraction: false }),
-      Animated.timing(cel.fade, { toValue: 1, duration: reduced ? 0 : ORDER_COLLAPSE_DURATION, easing: Easing.bezier(...ORDER_COLLAPSE_CURVE), useNativeDriver: true, isInteraction: false }),
+      reduced ? Animated.timing(cel.collapse, { toValue: 1, duration: 0, useNativeDriver: false, isInteraction: false }) : Animated.spring(cel.collapse, { toValue: 1, ...ORDER_COLLAPSE_SPRING, useNativeDriver: false, isInteraction: false }),
+      reduced ? Animated.timing(cel.fade, { toValue: 1, duration: 0, useNativeDriver: true, isInteraction: false }) : Animated.spring(cel.fade, { toValue: 1, ...ORDER_COLLAPSE_SPRING, useNativeDriver: true, isInteraction: false }),
     ]).start(({ finished }) => { if (finished) { working.current = false; finish.current(); } });
   }, [cel, collapsing, reduced]);
 
@@ -1042,11 +1057,18 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
       easing, useNativeDriver: true, isInteraction: false,
     });
     Animated.parallel([
-      timing(cel.wash, 0, 360),
-      reduced ? timing(cel.tick, 0, 0) : Animated.spring(cel.tick, { toValue: 1, delay: 120, damping: 10, stiffness: 210, mass: .6, useNativeDriver: true, isInteraction: false }),
-      timing(cel.label, 220, 380),
+      // Squish, then a gooey settle while the ink floods out of the button like a drop spreading.
+      // `timing` always targets 1; the squish must rest at 0 or the card stays squashed.
+      reduced ? Animated.timing(cel.squish, { toValue: 0, duration: 0, useNativeDriver: true, isInteraction: false }) : Animated.sequence([
+        Animated.timing(cel.squish, { toValue: 1, duration: 90, easing: Easing.out(Easing.quad), useNativeDriver: true, isInteraction: false }),
+        Animated.spring(cel.squish, { toValue: 0, damping: 7, stiffness: 260, mass: .6, useNativeDriver: true, isInteraction: false }),
+      ]),
+      timing(cel.label, 320, 380),
       Animated.timing(cel.hold, { toValue: 1, duration: ORDER_UNDO_DURATION, easing: Easing.linear, useNativeDriver: true, isInteraction: false }),
     ]).start();
+    timing(cel.wash, 40, 420, Easing.bezier(.25, .9, .3, 1)).start(({ finished }) => {
+      if (finished && active.current) setInked(true);
+    });
     heldTimer.current = setTimeout(() => {
       if (!active.current) return;
       onCollapseStart();
@@ -1060,6 +1082,10 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
     if (heldTimer.current) clearTimeout(heldTimer.current);
     cel.hold.stopAnimation();
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (!reduced) Animated.sequence([
+      Animated.timing(cel.squish, { toValue: -1, duration: 80, easing: Easing.out(Easing.quad), useNativeDriver: true, isInteraction: false }),
+      Animated.spring(cel.squish, { toValue: 0, damping: 9, stiffness: 260, mass: .6, useNativeDriver: true, isInteraction: false }),
+    ]).start();
     const reverted = await onUndo();
     if (!active.current) return;
     if (!reverted) {
@@ -1067,9 +1093,10 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
       setCollapsing(true);
       return;
     }
+    // Hand the white frame back before the ink drains, so the retreating drop reveals the ticket.
+    setInked(false);
     Animated.parallel([
       Animated.timing(cel.wash, { toValue: 0, duration: reduced ? 0 : 240, easing: Easing.in(Easing.cubic), useNativeDriver: true, isInteraction: false }),
-      Animated.timing(cel.tick, { toValue: .4, duration: reduced ? 0 : 180, easing: Easing.in(Easing.quad), useNativeDriver: true, isInteraction: false }),
       Animated.timing(cel.label, { toValue: 0, duration: reduced ? 0 : 160, useNativeDriver: true, isInteraction: false }),
       Animated.timing(cel.hold, { toValue: 0, duration: reduced ? 0 : 160, useNativeDriver: true, isInteraction: false }),
     ]).start(() => {
@@ -1081,7 +1108,7 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
   };
 
   // A zero-proof order has no pour to call out, so 'none' never reaches the ticket.
-  const spec = [request.alcohol, request.mixer].filter(Boolean).join('  ·  ');
+  const spec = drinkSpec(request, '  ·  ');
   const service = manualServeDetails(request.notes);
   const pickup = request.fulfilment_mode === 'pickup';
   const pickupPill = pickup ? <View style={styles.pickupPill}><Text style={styles.pickupPillText}>PICK UP</Text></View> : null;
@@ -1091,8 +1118,15 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
 
   return <Entrance delay={Math.min(index * 60, 240)}>
     <OrderCollapse collapsing={collapsing} radius={compact ? 19 : 28} progress={cel.collapse} height={height.current} onCollapsed={() => { working.current = false; finish.current(); }}>
-      <Animated.View style={NativeOrderCollapse || reduced ? undefined : cel.fadeStyle}>
-        <View onLayout={(event) => { height.current = event.nativeEvent.layout.height; }} style={[styles.orderCard, compact && styles.orderCardCompact]}>
+      {/* Android fades each child separately unless the layer is flattened; that let the white card
+          fill bleed through the ink mid-fade. Composite the whole card offscreen while it collapses. */}
+      <Animated.View needsOffscreenAlphaCompositing={collapsing} renderToHardwareTextureAndroid={collapsing} style={NativeOrderCollapse || reduced ? undefined : cel.fadeStyle}>
+        <Animated.View style={cel.squishStyle}>
+        <View onLayout={(event) => {
+          const { width, height: h } = event.nativeEvent.layout;
+          height.current = h;
+          if (Math.abs(width - box.w) > 1 || Math.abs(h - box.h) > 1) setBox({ w: width, h });
+        }} style={[styles.orderCard, compact && styles.orderCardCompact, (inked || collapsing) && styles.orderCardInked]}>
           <View style={styles.orderHeader}>
             <View style={styles.orderWho}>
               {!compact ? <Avatar name={orderFor(request)} size={44} /> : null}
@@ -1114,10 +1148,10 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
             {phase === 'serving' ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="checkmark" size={compact ? 14 : 18} />}
           </SpringPressable> : null}
 
-          <Animated.View pointerEvents="none" style={[styles.orderWash, cel.washStyle]} />
+          <Animated.View pointerEvents="none" style={box.w ? washDrop(box, compact, cel.wash) : [styles.orderWash, cel.washStyle]} />
           <Animated.View pointerEvents={phase === 'held' && !collapsing ? 'auto' : 'none'} accessibilityElementsHidden={phase === 'idle' || phase === 'serving'} importantForAccessibility={phase === 'idle' || phase === 'serving' ? 'no-hide-descendants' : 'auto'} style={[styles.orderServed, cel.servedStyle]}>
             <View style={styles.orderServedMark}>
-              <Animated.View style={[styles.orderServedTick, cel.tickStyle]}><Ionicons color={colors.ink} name="checkmark" size={23} /></Animated.View>
+              {phase === 'held' || phase === 'undoing' ? <SuccessTick size={44} delay={140} /> : null}
             </View>
             <Animated.View style={cel.labelStyle}><Text accessibilityLiveRegion="polite" style={styles.orderServedText}>{pickup ? 'Ready' : 'Delivered'}</Text></Animated.View>
             <Animated.View style={[styles.undoWrap, cel.labelStyle]}>
@@ -1128,6 +1162,7 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
             </Animated.View>
           </Animated.View>
         </View>
+        </Animated.View>
       </Animated.View>
     </OrderCollapse>
   </Entrance>;
@@ -1142,6 +1177,20 @@ function ServiceSpec({ serve }: { serve: NonNullable<ReturnType<typeof manualSer
   </View>;
 }
 
+/**
+ * The ink for "Delivered" spreads out of the button like a drop: a circle centred on the button that
+ * grows past the card's far corner. The card's rounded, clipped frame trims it to shape.
+ */
+function washDrop(box: { w: number; h: number }, compact: boolean, wash: Animated.Value) {
+  const cx = box.w / 2, cy = box.h - (compact ? 32 : 40);
+  const radius = Math.hypot(Math.max(cx, box.w - cx), Math.max(cy, box.h - cy)) + 4;
+  return {
+    position: 'absolute' as const, left: cx - radius, top: cy - radius, width: radius * 2, height: radius * 2, borderRadius: radius, backgroundColor: colors.ink,
+    opacity: wash.interpolate({ inputRange: [0, .08, 1], outputRange: [0, 1, 1] }),
+    transform: [{ scale: wash.interpolate({ inputRange: [0, 1], outputRange: [.04, 1] }) }],
+  };
+}
+
 function createCelebration() {
   const wash = new Animated.Value(0);
   const tick = new Animated.Value(.4);
@@ -1150,8 +1199,14 @@ function createCelebration() {
   const fade = new Animated.Value(0);
   const collapse = new Animated.Value(0);
   const hold = new Animated.Value(0);
+  const squish = new Animated.Value(0);
   return {
-    wash, tick, ring, label, fade, collapse, hold,
+    wash, tick, ring, label, fade, collapse, hold, squish,
+    // The card gives like a jelly when the order lands: a little wider and shorter, then it wobbles back.
+    squishStyle: { transform: [
+      { scaleX: squish.interpolate({ inputRange: [-1, 0, 1], outputRange: [.985, 1, 1.022] }) },
+      { scaleY: squish.interpolate({ inputRange: [-1, 0, 1], outputRange: [1.02, 1, .955] }) },
+    ] },
     // Uniform fade and scale: squashing vertically distorted the card's rounded corners.
     washStyle: { opacity: wash, transform: [{ scale: wash.interpolate({ inputRange: [0, 1], outputRange: [.97, 1] }) }] },
     servedStyle: { opacity: wash },
@@ -1489,6 +1544,7 @@ const styles = StyleSheet.create({
   title: { color: colors.ink, fontFamily: fonts.medium, flexShrink: 1, fontSize: 28, lineHeight: 39, letterSpacing: -1.2, marginTop: 8 },
   content: { paddingHorizontal: 23, paddingTop: 24, paddingBottom: 12 },
   landed: { alignItems: 'center', paddingTop: 18, paddingBottom: 30 },
+  loadedPage: { flex: 1 },
   landedStage: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center' },
   landedRing: { position: 'absolute', width: 72, height: 72, borderRadius: 36, borderWidth: 1, borderColor: colors.ink },
   landedTick: { width: 72, height: 72, borderRadius: 36, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
@@ -1602,6 +1658,7 @@ const styles = StyleSheet.create({
   moreOrders: { minHeight: 48, marginTop: 14, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   moreOrdersText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
   orderCard: { borderRadius: 28, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 15, paddingTop: 13, paddingBottom: 13, overflow: 'hidden' },
+  orderCardInked: { backgroundColor: colors.ink, borderColor: colors.ink },
   orderCardCompact: { borderRadius: 19, paddingHorizontal: 10, paddingTop: 10, paddingBottom: 10, minHeight: 146 },
   orderHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   orderWho: { flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 12 },

@@ -72,7 +72,12 @@ export function notificationEnabled(kind: unknown) {
     case 'event-ended': return current.event_ended;
     case 'event-access':
     case 'event-update':
-    case 'order-cancelled': return current.important_activity;
+    case 'order-cancelled':
+    case 'stay-room':
+    case 'stay-announcement':
+    case 'stay-amenity-request':
+    case 'stay-amenity-on-the-way':
+    case 'stay-amenity-delivered': return current.important_activity;
     case 'stock-empty':
     case 'limited-drink':
     case 'bartender-round':

@@ -42,7 +42,7 @@ export function AppUpdatePrompt({ enabled, onVisibleChange }: { enabled: boolean
       const play = await checkPlayUpdate().catch(() => null);
       if (play) {
         checked = true;
-        if (play.available) next = { key: `store-android-${play.build}`, kind: 'store', critical: false, message: 'A new DRINK2 is available on Google Play.', url: PLAY_STORE_URL };
+        if (play.available) next = { key: `store-android-${play.build}`, kind: 'store', critical: false, message: 'A new drink2 is available on Google Play.', url: PLAY_STORE_URL };
       }
       if (supabase) {
         const { data, error } = await withTimeout(supabase.from('app_release_policy').select('latest_build,minimum_build,version,store_url,message').eq('platform', Platform.OS).maybeSingle(), 8_000).catch(() => ({ data: null, error: true }));
@@ -53,7 +53,7 @@ export function AppUpdatePrompt({ enabled, onVisibleChange }: { enabled: boolean
         }
       }
       if (!next && Updates.isEnabled) {
-        if (pending.current) { next = { key: `ota-${pendingId.current ?? 'downloaded'}`, kind: 'ota', critical: false, message: 'A new DRINK2 is downloaded and ready. Restart to apply it.' }; checked = true; }
+        if (pending.current) { next = { key: `ota-${pendingId.current ?? 'downloaded'}`, kind: 'ota', critical: false, message: 'A new drink2 is downloaded and ready. Restart to apply it.' }; checked = true; }
         else {
           const update = await withTimeout(Updates.checkForUpdateAsync(), 12_000);
           checked = true;

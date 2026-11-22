@@ -8,7 +8,7 @@ const bridge = (): Bridge | undefined => Platform.OS === 'android' ? NativeModul
 
 export const shareToMomentsAvailable = () => Boolean(bridge());
 
-/** The newest photo/video shared into DRINK2 from another app, handed out once. */
+/** The newest photo/video shared into drink2 from another app, handed out once. */
 export async function takeSharedMoment(): Promise<SharedMoment | null> {
   const native = bridge();
   if (!native) return null;
@@ -16,7 +16,7 @@ export async function takeSharedMoment(): Promise<SharedMoment | null> {
   return shared && (shared.kind === 'photo' || shared.kind === 'video') && shared.uri ? shared : null;
 }
 
-/** Fires when something is shared to DRINK2 while it is already running. */
+/** Fires when something is shared to drink2 while it is already running. */
 export function onSharedMoment(listener: () => void) {
   const native = bridge();
   if (!native) return () => undefined;

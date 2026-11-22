@@ -7,24 +7,24 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, { Easing as ReEasing, interpolate, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
 import { chatClient, useLiveRows, type ChatPerson } from '../lib/chat';
+import { usePostSocial } from '../lib/eventPostSocial';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { colors, fonts } from '../theme';
-import { ProfileAvatar } from './ProfileAvatar';
+import { EventPostItem } from './EventPostItem';
 import { SmoothModal } from './SmoothModal';
 import { SuccessTick } from './SuccessTick';
 import { useKeyboardInset } from './useKeyboardInset';
 
-type Post = { id: string; body: string; created_at: string; author: ChatPerson | null };
-const pageSize = 12;
+export type Post = { id: string; body: string; created_at: string; author: ChatPerson | null };
+export const pageSize = 12;
 const LIMIT = 1000;
-const SENT_HOLD_MS = 1450;
-const timestamp = (value: string) => new Date(value).toLocaleString([], {
-  day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
-});
+export const SENT_HOLD_MS = 1450;
 
-async function fetchPosts(eventId: string, before?: Post) {
+export async function fetchPosts(eventId: string, before?: Post) {
   let query = chatClient().from('event_posts')
-    .select('id,body,created_at,author:profiles(id,display_name,handle,avatar_url)')
+    // Name the author link explicitly: reactions and read receipts also join posts to profiles,
+    // which makes a bare `profiles(...)` embed ambiguous and fails the whole query.
+    .select('id,body,created_at,author:profiles!event_posts_author_id_fkey(id,display_name,handle,avatar_url)')
     .eq('event_id', eventId);
   if (before) query = query.or(`created_at.lt.${before.created_at},and(created_at.eq.${before.created_at},id.lt.${before.id})`);
   const { data, error } = await query.order('created_at', { ascending: false })
@@ -108,23 +108,29 @@ export function EventPosts({ eventId, viewerId, composing, onClose }: { eventId:
     animation.start();
     return () => animation.stop();
   }, [publishedId, reveal, revealed]);
-  const display = [...posts, ...older.filter((row) => !posts.some(({ id }) => id === row.id))];
+  const display = useMemo(() => [...posts, ...older.filter((row) => !posts.some(({ id }) => id === row.id))], [older, posts]);
+  const social = usePostSocial(eventId, display, viewerId, () => Alert.alert('Couldn’t react', 'Check your connection and try again.'));
+  const remove = (post: Post) => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    Alert.alert('Delete this announcement?', 'It disappears for everyone in the event.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void (async () => {
+        const { error } = await chatClient().from('event_posts').delete().eq('id', post.id);
+        if (error) { Alert.alert('Couldn’t delete', 'Try again in a moment.'); return; }
+        setOlder((current) => current.filter((row) => row.id !== post.id));
+        setPosts((current) => current.filter((row) => row.id !== post.id));
+        void refresh();
+      })() },
+    ]);
+  };
 
   return <View style={(display.length || failed) ? s.feed : undefined}>
     {failed ? <Text accessibilityRole="button" onPress={() => void refresh()} style={s.detail}>Couldn’t load announcements. Tap to retry.</Text> : null}
-    {display.map(({ id, author, body, created_at }) => <Animated.View key={id} style={[s.row, id === publishedId && {
+    {display.map((post, index) => <Animated.View key={post.id} style={post.id === publishedId ? {
       opacity: reveal,
       transform: [{ translateY: reveal.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] }) }],
-    }]}>
-      <ProfileAvatar name={author?.display_name} uri={author?.avatar_url} size={38} />
-      <View style={s.copy}>
-        <View style={s.byline}>
-          <Text style={s.name}>{author?.display_name ?? 'Event member'}</Text>
-          {author ? <Text style={s.detail}>@{author.handle}</Text> : null}
-        </View>
-        <Text style={s.detail}>{timestamp(created_at)}</Text>
-        <Text selectable style={s.body}>{body}</Text>
-      </View>
+    } : undefined}>
+      <EventPostItem first={index === 0} onDelete={() => remove(post)} onReact={(emoji) => social.react(post.id, emoji)} post={post} reactions={social.reactionsFor(post.id)} reads={social.readsFor(post.id)} viewerId={viewerId} />
     </Animated.View>)}
     {more && posts.length === pageSize ? <Pressable accessibilityRole="button" disabled={loadingMore} onPress={() => void loadEarlier()} style={s.earlier}>
       <Text style={s.detail}>{loadingMore ? 'Loading…' : 'Earlier announcements'}</Text>
@@ -142,9 +148,10 @@ export function EventPosts({ eventId, viewerId, composing, onClose }: { eventId:
 }
 
 /** Slide-up composer. On send, the message lifts away and the button settles into a tick. */
-function AnnouncementSheet({ open, draft, posting, sent, onChange, onSend, onClose }: {
+export function AnnouncementSheet({ open, draft, posting, sent, onChange, onSend, onClose, hint = 'Shared with everyone in this event.', placeholder = 'Share an update with the group…', successBody = 'Everyone in the event can see it now.' }: {
   open: boolean; draft: string; posting: boolean; sent: boolean;
   onChange: (value: string) => void; onSend: () => void; onClose: () => void;
+  hint?: string; placeholder?: string; successBody?: string;
 }) {
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardInset();
@@ -173,7 +180,7 @@ function AnnouncementSheet({ open, draft, posting, sent, onChange, onSend, onClo
         <View style={s.sheetHead}>
           <View style={s.headCopy}>
             <Text accessibilityRole="header" style={s.sheetTitle}>New announcement</Text>
-            <Text style={s.sheetHint}>Shared with everyone in this event.</Text>
+            <Text style={s.sheetHint}>{hint}</Text>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Close announcement composer" disabled={posting} onPress={onClose} style={s.closeButton}>
             <Ionicons name="close" size={20} color={colors.ink} />
@@ -182,7 +189,7 @@ function AnnouncementSheet({ open, draft, posting, sent, onChange, onSend, onClo
         <View style={s.field}>
           <Reanimated.View style={message}>
             <TextInput accessibilityLabel="Announcement" autoFocus multiline maxLength={LIMIT} value={draft}
-              onChangeText={onChange} placeholder="Share an update with the group…" placeholderTextColor={colors.muted}
+              onChangeText={onChange} placeholder={placeholder} placeholderTextColor={colors.muted}
               selectionColor={colors.ink} style={s.input} />
           </Reanimated.View>
         </View>
@@ -195,14 +202,14 @@ function AnnouncementSheet({ open, draft, posting, sent, onChange, onSend, onClo
                 : <Reanimated.View style={[s.sendInner, label]}><Text style={s.sendText}>Post</Text><Ionicons name="paper-plane" size={16} color={colors.inverse} /></Reanimated.View>}
           </Pressable>
         </View>
-        {sent ? <PostedSuccess /> : null}
+        {sent ? <PostedSuccess body={successBody} /> : null}
       </View>
     </View>
   </SmoothModal>;
 }
 
 /** The sheet becomes the same ink-and-white "Delivered" moment used across the app. */
-function PostedSuccess() {
+function PostedSuccess({ body }: { body: string }) {
   const veil = useSharedValue(0);
   const copy = useSharedValue(0);
   useEffect(() => {
@@ -215,7 +222,7 @@ function PostedSuccess() {
     <SuccessTick size={76} delay={100} />
     <Reanimated.View style={[s.successCopy, text]}>
       <Text style={s.successTitle}>Announcement posted</Text>
-      <Text style={s.successBody}>Everyone in the event can see it now.</Text>
+      <Text style={s.successBody}>{body}</Text>
     </Reanimated.View>
   </Reanimated.View>;
 }
@@ -244,11 +251,6 @@ const s = StyleSheet.create({
   sendText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
   pressed: { transform: [{ scale: .97 }] },
   disabled: { opacity: .38 },
-  row: { flexDirection: 'row', gap: 10, paddingVertical: 13, borderTopColor: '#d5d6d9', borderTopWidth: StyleSheet.hairlineWidth },
-  copy: { flex: 1, gap: 3 },
-  byline: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 6 },
-  name: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 14 },
   detail: { fontFamily: fonts.regular, color: colors.muted, fontSize: 11 },
-  body: { fontFamily: fonts.regular, color: colors.ink, fontSize: 15, lineHeight: 22, marginTop: 2 },
   earlier: { minHeight: 44, justifyContent: 'center' },
 });

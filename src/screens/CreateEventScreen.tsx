@@ -24,7 +24,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import { EventCode } from '../components/EventCode';
-import { addRegisteredEventPerson, createEvent, getEvent, removeEventPerson, EVENT_TYPES, ROLE_LABELS, type DraftPerson, type DrinkEvent, type EventRole, type EventType } from '../lib/events';
+import { addRegisteredEventPerson, createEvent, getEvent, removeEventPerson, CRASH_PAD, EVENT_TYPES, ROLE_LABELS, type DraftPerson, type DrinkEvent, type EventRole, type EventType } from '../lib/events';
+import { CRASH_PAD_TAGLINE, defaultStayDraft, saveStayDetails, type StayDraft } from '../lib/crashPad';
+import { CrashPadForm } from '../components/CrashPadForm';
+import { RoomEditorSheet, RoomPicker, useMyRooms } from '../components/CrashPadRooms';
+import { setCrashPadRooms } from '../lib/crashPadRooms';
 import { getFriends, type FriendProfile } from '../lib/friends';
 import { copyInviteLink, createInviteUrl, getEventInvites, requestBartender, type EventInvite } from '../lib/invites';
 import { supabase } from '../lib/supabase';
@@ -38,6 +42,8 @@ type Props = NativeStackScreenProps<RootStackParamList, 'CreateEvent'>;
 type Schedule = 'now' | 'tonight' | 'custom';
 
 const ROLES: EventRole[] = ['host', 'bartender', 'guest'];
+// Nobody pours drinks at a sleepover: a Stayover only has hosts and guests.
+const CRASH_PAD_ROLES: EventRole[] = ['host', 'guest'];
 /** Three ways to answer "when": right now, later tonight, or pick a day. */
 const SCHEDULES: Array<{ value: Schedule; label: string; caption: string }> = [
   { value: 'now', label: 'Now', caption: 'Start live' },
@@ -85,6 +91,11 @@ export function CreateEventScreen({ navigation }: Props) {
   const stocked = useRef(false);
   const stockFailed = useRef(false);
   const [eventType, setEventType] = useState<EventType | null>(null);
+  const crashPad = eventType === CRASH_PAD;
+  const [stayDraft, setStayDraft] = useState<StayDraft>(() => defaultStayDraft());
+  const [stayRoomIds, setStayRoomIds] = useState<string[]>([]);
+  const [newStayRoom, setNewStayRoom] = useState(false);
+  const stayRooms = useMyRooms(crashPad);
   const [schedule, setSchedule] = useState<Schedule>('now');
   const [selectedDate, setSelectedDate] = useState(tomorrowAtSix);
   const [ownRole, setOwnRole] = useState<EventRole>('host');
@@ -132,16 +143,17 @@ export function CreateEventScreen({ navigation }: Props) {
     let event = savedEvent.current;
     if (!event) {
       event = await createEvent({
-        title,
-        visibility,
+        title: crashPad && !title.trim() ? 'Stayover' : title,
+        // Overnight stays are always private (the database enforces this too).
+        visibility: crashPad ? 'private' : visibility,
         eventType,
-        startsAt: scheduleDate(schedule, selectedDate),
+        startsAt: crashPad && stayDraft.check_in_at ? stayDraft.check_in_at : scheduleDate(schedule, selectedDate),
         ownRole,
         people: people.filter((person) => person.role !== 'bartender'),
       });
       // Store the ID before invitations: retries must never create another event.
       savedEvent.current = event;
-      if (autoStock && !stocked.current) {
+      if (autoStock && !crashPad && !stocked.current) {
         // A stocking hiccup never blocks the event; the bar team can apply the preset from Stock.
         try { await applyStockPreset(event.id, DEFAULT_STOCK_PRESET.items); stocked.current = true; }
         catch { stockFailed.current = true; }
@@ -149,9 +161,9 @@ export function CreateEventScreen({ navigation }: Props) {
       syncedPeople.current = people.filter((person) => person.role !== 'bartender');
     } else {
       if (!supabase) throw new Error('Supabase is not configured.');
-      const startsAt = scheduleDate(schedule, selectedDate);
+      const startsAt = crashPad && stayDraft.check_in_at ? stayDraft.check_in_at : scheduleDate(schedule, selectedDate);
       const { data, error } = await supabase.from('events').update({
-        title: title.trim() || 'Untitled event', visibility, event_type: eventType ?? 'other',
+        title: title.trim() || (crashPad ? 'Stayover' : 'Untitled event'), visibility: crashPad ? 'private' : visibility, event_type: eventType ?? 'other',
         starts_at: startsAt, status: new Date(startsAt).getTime() > Date.now() ? 'upcoming' : 'live',
       }).eq('id', event.id).select('*').single();
       if (error) throw error;
@@ -177,6 +189,12 @@ export function CreateEventScreen({ navigation }: Props) {
       }
     }
     const eventId = event.id;
+    // Saved on every submit, so a retry after a dropped connection still lands the stay details.
+    if (crashPad) {
+      await saveStayDetails(eventId, stayDraft);
+      // Rooms never block opening the Stayover: they can be re-picked from its screen.
+      try { await setCrashPadRooms(eventId, stayRooms.rooms.map((room) => room.id).filter((id) => stayRoomIds.includes(id))); } catch { /* Re-pick from Stay details. */ }
+    }
     const bartenderResults = await Promise.allSettled(
         people.filter((person) => person.role === 'bartender' && person.handle && !syncedPeople.current.some((previous) => previous.id === person.id))
           .map(async (person) => {
@@ -189,7 +207,11 @@ export function CreateEventScreen({ navigation }: Props) {
 
   const submit = async (qrRole?: EventRole) => {
     if (submitting.current) return;
-    if (schedule !== 'now' && selectedDate.getTime() <= Date.now()) {
+    if (crashPad && stayDraft.check_in_at && stayDraft.check_out_at && new Date(stayDraft.check_out_at) <= new Date(stayDraft.check_in_at)) {
+      Alert.alert('Check the times', 'Check-out needs to be after check-in.');
+      return;
+    }
+    if (!crashPad && schedule !== 'now' && selectedDate.getTime() <= Date.now()) {
       Alert.alert('Choose a future time', 'Scheduled events need to start after the current time.');
       return;
     }
@@ -201,9 +223,10 @@ export function CreateEventScreen({ navigation }: Props) {
       if (qrRole) {
         setInvites(await getEventInvites(event.id));
         setQrPreviewRole(qrRole);
-      } else navigation.replace('EventDetails', { eventId: event.id });
+      } else if (event.event_type === CRASH_PAD) navigation.replace('CrashPad', { eventId: event.id });
+      else navigation.replace('EventDetails', { eventId: event.id });
       if (failed) Alert.alert('Event created', `${failed} bartender invitation${failed === 1 ? '' : 's'} could not be sent.`);
-      else if (stockFailed.current) { stockFailed.current = false; Alert.alert('Event created', 'The bar couldn’t be stocked automatically. Apply the DRINK2 default preset from Stock.'); }
+      else if (stockFailed.current) { stockFailed.current = false; Alert.alert('Event created', 'The bar couldn’t be stocked automatically. Apply the drink2 default preset from Stock.'); }
     } catch (error) {
       Alert.alert(savedEvent.current ? 'Could not finish setup' : 'Could not create event', errorText(error, 'Check your connection and try again.'));
     } finally {
@@ -253,14 +276,14 @@ export function CreateEventScreen({ navigation }: Props) {
         <ScrollView pointerEvents={saving ? 'none' : 'auto'} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Entrance delay={60}><Text style={styles.eyebrow}>THE OCCASION</Text><Text accessibilityRole="header" style={styles.title}>Make it yours.</Text></Entrance>
 
-          <Entrance delay={105}><Text style={styles.label}>EVENT NAME</Text><TextInput maxLength={80} onChangeText={setTitle} placeholder="Untitled event" placeholderTextColor={colors.faint} style={styles.titleInput} value={title} /></Entrance>
-          <SpringPressable accessibilityLabel="Change event visibility" onPress={() => setVisibility((value) => value === 'private' ? 'public' : 'private')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 20 }}><WiggleIcon name={visibility === 'private' ? 'lock-closed-outline' : 'globe-outline'} color={colors.ink} size={20} /><Text style={{ color: colors.ink, fontFamily: fonts.medium }}>{visibility === 'private' ? 'Private event' : 'Public event'}</Text></SpringPressable>
-          <View style={styles.autoStock}>
+          <Entrance delay={105}><Text style={styles.label}>EVENT NAME</Text><TextInput maxLength={80} onChangeText={setTitle} placeholder={crashPad ? 'Stayover' : 'Untitled event'} placeholderTextColor={colors.faint} style={styles.titleInput} value={title} /></Entrance>
+          {crashPad ? <View accessible accessibilityLabel="Private stay. Only people you invite can see it." style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 20 }}><Ionicons name="lock-closed-outline" color={colors.ink} size={20} /><Text style={{ color: colors.ink, fontFamily: fonts.medium }}>Private stay</Text></View> : <SpringPressable accessibilityLabel="Change event visibility" onPress={() => setVisibility((value) => value === 'private' ? 'public' : 'private')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 20 }}><WiggleIcon name={visibility === 'private' ? 'lock-closed-outline' : 'globe-outline'} color={colors.ink} size={20} /><Text style={{ color: colors.ink, fontFamily: fonts.medium }}>{visibility === 'private' ? 'Private event' : 'Public event'}</Text></SpringPressable>}
+          {crashPad ? null : <View style={styles.autoStock}>
             <LiquidSwitch label="Auto stock bar" icon="cube-outline" value={autoStock} onChange={(value) => setAutoStock(value)} />
-          </View>
+          </View>}
 
           <Entrance delay={145}><Text style={styles.label}>EVENT TYPE</Text><View style={styles.typeGrid}>
-            {EVENT_TYPES.map((type) => {
+            {EVENT_TYPES.filter((type) => type.value !== CRASH_PAD).map((type) => {
               const selected = eventType === type.value;
               return (
                 <SpringPressable accessibilityRole="radio" accessibilityState={{ selected }} containerStyle={styles.typeContainer} key={type.value} onPress={() => { void Haptics.selectionAsync(); setEventType(selected ? null : type.value); }} style={[styles.typeButton, selected && styles.typeButtonSelected]}>
@@ -269,8 +292,25 @@ export function CreateEventScreen({ navigation }: Props) {
                 </SpringPressable>
               );
             })}
-          </View></Entrance>
+          </View>
+          <SpringPressable accessibilityRole="radio" accessibilityState={{ selected: crashPad }} onPress={() => {
+            void Haptics.selectionAsync();
+            if (crashPad) { setEventType(null); return; }
+            setEventType(CRASH_PAD); setOwnRole('host');
+            setPeople((current) => current.filter((person) => person.role !== 'bartender'));
+          }} style={[styles.crashPadType, crashPad && styles.typeButtonSelected]}>
+            <View style={[styles.crashPadIcon, crashPad && styles.crashPadIconSelected]}><WiggleIcon color={crashPad ? colors.ink : colors.inverse} name="bed-outline" size={19} /></View>
+            <View style={styles.crashPadCopy}><Text style={[styles.crashPadTitle, crashPad && styles.typeTextSelected]}>Stayover</Text><Text style={[styles.crashPadCaption, crashPad && styles.choiceCaptionSelected]}>{CRASH_PAD_TAGLINE}: Wi-Fi, beds, house notes</Text></View>
+            <WiggleIcon color={crashPad ? colors.inverse : colors.faint} name={crashPad ? 'checkmark-circle' : 'ellipse-outline'} size={20} />
+          </SpringPressable></Entrance>
 
+          {crashPad ? <Entrance delay={170}>
+            <Text style={styles.label}>ROOMS GUESTS CAN USE</Text>
+            <Text style={styles.roomsHint}>Saved to your account, so next time it’s one tap. You can allocate guests once they join.</Text>
+            <RoomPicker loading={stayRooms.loading} onAdd={() => setNewStayRoom(true)} onToggle={(room) => setStayRoomIds((current) => current.includes(room.id) ? current.filter((id) => id !== room.id) : [...current, room.id])} rooms={stayRooms.rooms} selected={stayRoomIds} />
+            <RoomEditorSheet onClose={() => setNewStayRoom(false)} onSaved={(room) => { stayRooms.upsert(room); setStayRoomIds((current) => [...current, room.id]); setNewStayRoom(false); }} room={null} visible={newStayRoom} />
+            <CrashPadForm draft={stayDraft} onChange={setStayDraft} />
+          </Entrance> : <>
           <Entrance delay={190}>
             <Text style={styles.label}>WHEN</Text>
             <View style={styles.choiceGrid}>{SCHEDULES.map((option) => {
@@ -292,13 +332,14 @@ export function CreateEventScreen({ navigation }: Props) {
           </Entrance>
 
           <Entrance delay={235}><Text style={styles.label}>YOUR ROLE</Text><View style={styles.choiceGrid}>{ROLE_OPTIONS.map((role) => <ChoiceCard caption={role.caption} key={role.value} label={ROLE_LABELS[role.value].singular} onPress={() => setOwnRole(role.value)} selected={ownRole === role.value} />)}</View></Entrance>
+          </>}
 
           <View style={styles.peopleHeading}>
-            <Text style={styles.label}>YOUR PEOPLE</Text>
+            <Text style={styles.label}>{crashPad ? 'WHO’S STAYING' : 'YOUR PEOPLE'}</Text>
             <Text style={styles.peopleCount}>{people.length}</Text>
           </View>
 
-          {ROLES.map((role) => (
+          {(crashPad ? CRASH_PAD_ROLES : ROLES).map((role) => (
             <RolePeople
               key={role}
               onAdd={() => setActionRole(role)}
@@ -309,7 +350,7 @@ export function CreateEventScreen({ navigation }: Props) {
           ))}
 
           <SpringPressable disabled={saving} onPress={() => void submit()} style={[styles.createButton, saving && styles.pressed]}>
-            <Text style={styles.createText}>{saving ? 'Saving event' : savedEvent.current ? 'Save + open event' : 'Create event'}</Text>
+            <Text style={styles.createText}>{saving ? 'Saving event' : savedEvent.current ? (crashPad ? 'Save + open Stayover' : 'Save + open event') : crashPad ? 'Create Stayover' : 'Create event'}</Text>
             {saving ? <ActivityIndicator color={colors.inverse} /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />}
           </SpringPressable>
         </ScrollView>
@@ -478,6 +519,10 @@ const styles = StyleSheet.create({
   typeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   typeContainer: { width: '48.5%' },
   typeButton: { minHeight: 44, flexDirection: 'row', borderRadius: 18, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 7 },
+  roomsHint: { color: colors.faint, fontFamily: fonts.regular, fontSize: 10, lineHeight: 15, marginTop: -4, marginBottom: 10 },
+  crashPadType: { minHeight: 66, borderRadius: 20, backgroundColor: colors.surface, paddingLeft: 10, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8 },
+  crashPadIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, crashPadIconSelected: { backgroundColor: colors.inverse },
+  crashPadCopy: { flex: 1, minWidth: 0 }, crashPadTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, crashPadCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 3 },
   typeButtonSelected: { backgroundColor: colors.ink }, typeText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10 }, typeTextSelected: { color: colors.inverse },
   choiceGrid: { flexDirection: 'row', gap: 8 },
   choiceContainer: { flex: 1 },

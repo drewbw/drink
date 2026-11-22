@@ -31,7 +31,8 @@ import {
   type FriendSearchResult,
   type IncomingFriendRequest,
 } from '../lib/friends';
-import { IconButton, WiggleIcon, WigglePressable } from '../components/Motion';
+import { Entrance, IconButton, WiggleIcon, WigglePressable } from '../components/Motion';
+import { SmoothReveal } from '../components/ProfileReveal';
 import { PeopleSearchPanel } from '../components/PeopleSearchPanel';
 import { getSessionUser, supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
@@ -159,20 +160,20 @@ export function FriendsScreen({ navigation, route }: Props) {
   if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-      <View style={styles.header}>
-        <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
-        <View />
-        {!viewedProfileId ? <IconButton
-          accessibilityLabel={addMode ? 'Close add friends' : 'Add friends'}
-          color={colors.inverse}
-          name={addMode ? 'close' : 'add'}
-          onPress={() => { setAddMode((current) => !current); setQuery(''); setSearching(false); }}
-          size={20}
-          style={[styles.headerButton, styles.headerAdd]}
-        /> : <View style={styles.headerButton} />}
-      </View>
-
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <View style={styles.header}>
+          <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
+          <View />
+          {!viewedProfileId ? <IconButton
+            accessibilityLabel={addMode ? 'Close add friends' : 'Add friends'}
+            color={colors.inverse}
+            name={addMode ? 'close' : 'add'}
+            onPress={() => { setAddMode((current) => !current); setQuery(''); setSearching(false); }}
+            size={20}
+            style={[styles.headerButton, styles.headerAdd]}
+          /> : <View style={styles.headerButton} />}
+        </View>
+
         <Text accessibilityRole="header" style={styles.title}>{viewedProfileId ? `${route.params?.displayName}'s friends.` : 'Friends'}</Text>
 
         {addMode ? <PeopleSearchPanel showResults={Boolean(searchTerm)} search={<View style={styles.searchBox}>
@@ -212,7 +213,8 @@ export function FriendsScreen({ navigation, route }: Props) {
             }) : searching ? null : searchError ? <Pressable accessibilityRole="button" onPress={() => setSearchAttempt((current) => current + 1)} style={styles.searchRetry}><Text style={styles.emptyText}>Couldn’t search. Tap to retry.</Text></Pressable> : <Text style={styles.emptyText}>No matching profiles.</Text>}
         </PeopleSearchPanel> : null}
 
-        {requests.length ? (
+        {/* Requests glide open above the list instead of shoving it down when they arrive. */}
+        {requests.length ? <SmoothReveal>
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>FRIEND REQUESTS</Text>
             {requests.map((request) => (
@@ -225,10 +227,10 @@ export function FriendsScreen({ navigation, route }: Props) {
               </View>
             ))}
           </View>
-        ) : null}
+        </SmoothReveal> : null}
 
         <View style={styles.section}>
-          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : viewedProfileId ? publicFriends.length ? publicFriends.map((friend) => <PersonRow key={friend.item_id ?? friend.profile_id} profileId={friend.profile_id} avatarUrl={friend.avatar_url} handle={friend.handle ?? ''} name={friend.title} onProfilePress={() => { if (friend.profile_id) navigation.push('Profile', { profileId: friend.profile_id }); }} verified={Boolean(friend.profile_id && verifiedFriends?.has(friend.profile_id))} />) : <Text style={styles.emptyText}>No friends to show.</Text> : friends.length ? friends.map((friend) => (
+          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <Entrance distance={8}>{viewedProfileId ? publicFriends.length ? publicFriends.map((friend) => <PersonRow key={friend.item_id ?? friend.profile_id} profileId={friend.profile_id} avatarUrl={friend.avatar_url} handle={friend.handle ?? ''} name={friend.title} onProfilePress={() => { if (friend.profile_id) navigation.push('Profile', { profileId: friend.profile_id }); }} verified={Boolean(friend.profile_id && verifiedFriends?.has(friend.profile_id))} />) : <Text style={styles.emptyText}>No friends to show.</Text> : friends.length ? friends.map((friend) => (
             <PersonRow
               profileId={friend.profile_id}
               avatarUrl={friend.avatar_url}
@@ -238,7 +240,7 @@ export function FriendsScreen({ navigation, route }: Props) {
               onProfilePress={() => navigation.push('Profile', { profileId: friend.profile_id })}
               verified={verifiedFriends?.has(friend.profile_id)}
             />
-          )) : <Text style={styles.emptyText}>Add a friend and they will appear here.</Text>}
+          )) : <Text style={styles.emptyText}>Add a friend and they will appear here.</Text>}</Entrance>}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -290,7 +292,7 @@ function PersonRow({ actionDisabled, actionLabel, avatarUrl, detail, handle, loa
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
-  header: { height: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { height: 62, marginHorizontal: -24, marginTop: -25, marginBottom: 25, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   headerAdd: { borderRadius: 14, backgroundColor: colors.ink },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 2.2 },

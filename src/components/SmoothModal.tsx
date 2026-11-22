@@ -3,12 +3,17 @@ import { Animated, Dimensions, Easing, Modal, Platform, StyleSheet, View, useWin
 import { useReducedMotion } from '../lib/motionPreferences';
 import { setMotionModalPresented } from '../lib/motionActivity';
 import { nativeMotionAvailable } from '../lib/nativeMotion';
-import { MODAL_ENTER, MODAL_ENTER_CURVE, MODAL_EXIT, ModalTransitionContext, POPUP_EXIT_CURVE, POPUP_SCALE, POPUP_TRANSLATE, SHEET_ENTER_CURVE, SHEET_EXIT_CURVE, SHEET_FIRST_FRAME_DELAY } from '../lib/modalTransition';
+import { MotionWindow } from './ScreenMotion';
+import { MODAL_ENTER, MODAL_ENTER_CURVE, MODAL_EXIT, ModalTransitionContext, POPUP_EXIT_CURVE, POPUP_SCALE, POPUP_TRANSLATE, REDUCED_FADE, SHEET_ENTER_CURVE, SHEET_EXIT_CURVE, SHEET_FIRST_FRAME_DELAY } from '../lib/modalTransition';
 
 const NativeMotion = nativeMotionAvailable ? (require('./ModalMotionNative') as typeof import('./ModalMotionNative')).ModalMotionNative : null;
 const AuditStatus = typeof process !== 'undefined' && process.env.EXPO_PUBLIC_MOTION_AUDIT === '1' ? (require('./MotionAuditStatus') as typeof import('./MotionAuditStatus')).MotionAuditStatus : null;
 
-type Props = ModalProps & { motion?: 'sheet' | 'popup' | 'screen'; scrimColor?: string; onEntered?: () => void };
+type Props = ModalProps & {
+  motion?: 'sheet' | 'popup' | 'screen'; scrimColor?: string; onEntered?: () => void;
+  /** Sheets with onRequestClose follow a downward drag and close past a threshold. Pass false to opt out. */
+  dragToDismiss?: boolean;
+};
 const Presence = createContext<{ visible: boolean; onDismiss: () => void } | null>(null);
 
 /** Conditional sheet callers can clear their selection immediately without cutting off the exit. */
@@ -22,7 +27,7 @@ export function ModalPresence({ children }: { children: ReactNode }) {
 }
 
 /** Keep the surface mounted through its exit. The scrim never travels with the surface. */
-export function SmoothModal({ visible = true, children, onDismiss, onShow, onEntered, motion = 'sheet', scrimColor, transparent = true, animationType: _animation, presentationStyle: _presentation, ...props }: Props) {
+export function SmoothModal({ visible = true, children, onDismiss, onShow, onEntered, motion = 'sheet', scrimColor, transparent = true, dragToDismiss = true, animationType: _animation, presentationStyle: _presentation, ...props }: Props) {
   const presence = useContext(Presence);
   visible = visible && (presence?.visible ?? true);
   const reduced = useReducedMotion();
@@ -69,8 +74,8 @@ export function SmoothModal({ visible = true, children, onDismiss, onShow, onEnt
     dismissed.current = false;
     const delay = firstFrame && !popup && !reduced ? SHEET_FIRST_FRAME_DELAY : 0;
     Animated.parallel([
-      Animated.timing(progress, { toValue: 1, duration: reduced ? 0 : openDuration, delay, easing: popup ? Easing.bezier(...MODAL_ENTER_CURVE) : Easing.bezier(...SHEET_ENTER_CURVE), useNativeDriver: true, isInteraction: false }),
-      Animated.timing(scrim, { toValue: 1, duration: reduced ? 0 : MODAL_ENTER.scrim, delay, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(progress, { toValue: 1, duration: reduced ? REDUCED_FADE : openDuration, delay, easing: popup ? Easing.bezier(...MODAL_ENTER_CURVE) : Easing.bezier(...SHEET_ENTER_CURVE), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(scrim, { toValue: 1, duration: reduced ? REDUCED_FADE : MODAL_ENTER.scrim, delay, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false }),
     ]).start(({ finished }) => { if (finished) completeEntry(); });
   };
   useEffect(() => {
@@ -89,8 +94,8 @@ export function SmoothModal({ visible = true, children, onDismiss, onShow, onEnt
     }
     if (!presenting.current) return;
     const exit = Animated.parallel([
-      Animated.timing(progress, { toValue: 0, duration: reduced ? 0 : closeDuration, easing: popup ? Easing.bezier(...POPUP_EXIT_CURVE) : Easing.bezier(...SHEET_EXIT_CURVE), useNativeDriver: true, isInteraction: false }),
-      Animated.timing(scrim, { toValue: 0, duration: reduced ? 0 : MODAL_EXIT.scrim, easing: Easing.inOut(Easing.cubic), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(progress, { toValue: 0, duration: reduced ? REDUCED_FADE : closeDuration, easing: popup ? Easing.bezier(...POPUP_EXIT_CURVE) : Easing.bezier(...SHEET_EXIT_CURVE), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(scrim, { toValue: 0, duration: reduced ? REDUCED_FADE : MODAL_EXIT.scrim, easing: Easing.inOut(Easing.cubic), useNativeDriver: true, isInteraction: false }),
     ]);
     exit.start(({ finished }) => {
       if (!finished || latest.current.visible) return;
@@ -101,7 +106,7 @@ export function SmoothModal({ visible = true, children, onDismiss, onShow, onEnt
   useEffect(() => () => { progress.stopAnimation(); scrim.stopAnimation(); if (timer.current) clearTimeout(timer.current); }, [progress, scrim]);
   useEffect(() => { setMotionModalPresented(modalIdentity, presented); return () => setMotionModalPresented(modalIdentity, false); }, [modalIdentity, presented]);
   const surfaceMotion = useMemo(() => ({
-    opacity: popup ? progress : 1,
+    opacity: popup || reduced ? progress : 1,
     transform: [
       { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [reduced ? 0 : distance, 0] }) },
       { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [popup && !reduced ? POPUP_SCALE : 1, 1] }) },
@@ -121,13 +126,13 @@ export function SmoothModal({ visible = true, children, onDismiss, onShow, onEnt
     }
   }
   return <Modal {...props} hardwareAccelerated visible={presented} transparent={transparent} animationType="none" statusBarTranslucent navigationBarTranslucent onShow={(event) => { shown.current = true; if (latest.current.visible) { if (NativeMotion) setShowToken((token) => token + 1); else enter(true); } onShow?.(event); }} onDismiss={finish}>
-    <ModalTransitionContext.Provider value={transitioning}>
-    {NativeMotion ? <NativeMotion visible={visible} showToken={showToken} reduced={reduced} distance={distance} popup={popup} openDuration={openDuration} closeDuration={closeDuration} background={transparent ? background : 'transparent'} onEntered={completeEntry} onExited={completeExit}>{surface}</NativeMotion> : <View style={styles.fill} pointerEvents={visible ? 'auto' : 'none'} accessibilityElementsHidden={!visible} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
+    <ModalTransitionContext.Provider value={transitioning}><MotionWindow>
+    {NativeMotion ? <NativeMotion visible={visible} showToken={showToken} reduced={reduced} distance={distance} popup={popup} screen={motion === 'screen'} dragToDismiss={dragToDismiss && motion === 'sheet' && Boolean(props.onRequestClose)} onDragDismiss={() => props.onRequestClose?.({} as never)} openDuration={openDuration} closeDuration={closeDuration} background={transparent ? background : 'transparent'} onEntered={completeEntry} onExited={completeExit}>{surface}</NativeMotion> : <View style={styles.fill} pointerEvents={visible ? 'auto' : 'none'} accessibilityElementsHidden={!visible} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
       {transparent ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: background, opacity: scrim }]} /> : null}
       <Animated.View style={[styles.fill, surfaceMotion]}>{surface}</Animated.View>
     </View>}
     {AuditStatus ? <AuditStatus nativeDriver={Boolean(NativeMotion)} reduced={reduced} /> : null}
-    </ModalTransitionContext.Provider>
+    </MotionWindow></ModalTransitionContext.Provider>
   </Modal>;
 }
 const styles = StyleSheet.create({ fill: { flex: 1 } });

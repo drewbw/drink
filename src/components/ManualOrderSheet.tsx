@@ -1,4 +1,5 @@
-import { ContentTransition } from './ContentTransition';
+import { TabSwap } from './LiquidPager';
+import { SuccessTick } from './SuccessTick';
 import { MotionSurface } from './MotionSurface';
 import { AnimatedDisclosure } from './AnimatedDisclosure';
 import { ProfileAvatar } from './ProfileAvatar';
@@ -33,7 +34,7 @@ import { CocktailTile, IngredientTile } from './DrinkMenu';
 import { CoffeeClosed, CoffeeCup, CoffeeGrid, CoffeeOptions, coffeeFor, coffeeMenuOpen, defaultCoffee, describeCoffee, fitCoffee, type CoffeeState } from './CoffeeMenu';
 import { LiquidSegmentedControl } from './LiquidSegmentedControl';
 import { useKeyboardInset } from './useKeyboardInset';
-import { buildBarMenu, coffeeStock, getEventBar, ICE, isReorderable, nameBuiltDrink, tintFor, type BarItem, type MenuDrink } from '../lib/bar';
+import { buildBarMenu, coffeeStock, getEventBar, ICE, inStock, isReorderable, nameBuiltDrink, tintFor, type BarItem, type MenuDrink } from '../lib/bar';
 import { cancelDrinkRequest, createDrinkRequest, getMyRecentDrinks, newOrderKey, type DrinkRequest, type ManualServeDetails } from '../lib/drinks';
 import { RecentOrders, recentOrderKey, type RecentOrder } from './RecentOrders';
 import { FulfilmentPicker } from './FulfilmentPicker';
@@ -69,6 +70,10 @@ type Pending = {
   name: string;
   alcohol: string | null;
   mixer: string | null;
+  /** Optional second mixer; a built drink takes up to two. */
+  mixer2?: string | null;
+  /** Built from the base + mixer shelves, so its mixers can still be changed on this step. */
+  built?: boolean;
   strengthPercent: number;
   strengthAdjusted?: boolean;
   tint: string;
@@ -97,6 +102,7 @@ const GLASS_OPTIONS: Array<{ value: ManualServeDetails['glass']; label: string }
  * screen unmounting — reopening the sheet should never drop the bartender back on the wrong side.
  */
 let lastMode: Mode = 'booze';
+const MODE_OPTIONS = [{ value: 'booze', label: 'Build a drink' }, { value: 'cocktails', label: 'Cocktails' }, { value: 'coffee', label: 'Coffee' }] as const satisfies readonly { value: Mode; label: string }[];
 
 /**
  * A walk-up: base, top, name, done. The ticket goes to the whole bar rather than one bartender, and
@@ -201,7 +207,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
       ]);
       if (version !== loadVersion.current || !visibleRef.current) return;
       setStock(nextStock);
-      setRecent(rows.map((row) => ({ name: row.drink_name, alcohol: row.alcohol, mixer: row.mixer, strength: row.strength })));
+      setRecent(rows.map((row) => ({ name: row.drink_name, alcohol: row.alcohol, mixer: row.mixer, mixer2: row.mixer_2 ?? null, strength: row.strength })));
     } catch {
       if (version === loadVersion.current && visibleRef.current) setLoadError(true);
     } finally {
@@ -301,6 +307,8 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
       name: nameBuiltDrink(base?.name ?? null, item?.name ?? null, item?.item_key),
       alcohol: base?.name ?? null,
       mixer: item?.item_key === ICE ? null : item?.name ?? null,
+      mixer2: null,
+      built: Boolean(item && item.item_key !== ICE),
       strengthPercent: base ? DEFAULT_STRENGTH_PERCENT : 0,
       tint: base ? tintFor(base.item_key) : item ? tintFor(item.item_key) : colors.line,
       ice: !item ? 'none' : 'regular',
@@ -320,6 +328,33 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
     });
   };
 
+  // The review step's mixer shelf: the first pick (even a typed-in one) plus everything else behind the bar.
+  const mixerChoices = useMemo(() => {
+    const shelf = tops.filter((item) => item.item_key !== ICE && (unrestricted || inStock(item)));
+    const custom = [pending?.mixer, pending?.mixer2].filter((name): name is string => Boolean(name) && !shelf.some((item) => item.name.toLowerCase() === name!.toLowerCase()));
+    return [...custom.map((name) => ({ item_key: `custom-${name.toLowerCase()}`, name } as BarItem)), ...shelf];
+  }, [tops, unrestricted, pending?.mixer, pending?.mixer2]);
+  const [mixerHint, setMixerHint] = useState(false);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (hintTimer.current) clearTimeout(hintTimer.current); }, []);
+  /** Same rules as the guest builder: tap to add or remove, at most two, a third swaps out the oldest. */
+  const toggleMixer = (name: string) => {
+    if (!pending?.built) return;
+    const current = [pending.mixer, pending.mixer2].filter((value): value is string => Boolean(value));
+    let next: string[];
+    if (current.some((value) => value.toLowerCase() === name.toLowerCase())) {
+      next = current.filter((value) => value.toLowerCase() !== name.toLowerCase());
+      // A built drink keeps at least one mixer here; Back goes to Neat or On the rocks.
+      if (!next.length) { void Haptics.selectionAsync(); return; }
+    } else if (current.length >= 2) {
+      next = [current[1], name];
+      if (hintTimer.current) clearTimeout(hintTimer.current);
+      setMixerHint(true);
+      hintTimer.current = setTimeout(() => setMixerHint(false), 1800);
+    } else next = [...current, name];
+    void Haptics.selectionAsync();
+    setPending((draft) => draft ? { ...draft, mixer: next[0], mixer2: next[1] ?? null, name: nameBuiltDrink(draft.alcohol, next[0], undefined, next[1] ?? null) } : draft);
+  };
   const coffeeShelf = useMemo(() => coffeeStock(stock, unrestricted), [stock, unrestricted]);
   const pickCoffee = (key: string) => {
     const coffee = fitCoffee(defaultCoffee(key, coffeeShelf), coffeeShelf);
@@ -336,7 +371,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
     setSending(true);
     const generation = orderGeneration.current;
     try {
-      const { strengthPercent, strengthAdjusted, coffee, ...order } = pending;
+      const { strengthPercent, strengthAdjusted, coffee, built: _built, ...order } = pending;
       const coffeeNotes = coffee ? describeCoffee(coffee).notes : undefined;
       const ratio = pending.alcohol ? pending.mixer ? ratioForPercent(strengthPercent) : '1:0' : '0:1';
       const signature = JSON.stringify([pending, forName, fulfilment]);
@@ -356,7 +391,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
       // The ticket is already committed. A failed parent refresh must never offer to submit it again.
       try { onCreated(); } catch { /* The next realtime refresh will reconcile the queue. */ }
       if (generation !== orderGeneration.current || !visibleRef.current) return;
-      const last: RecentOrder = { name: pending.name, alcohol: pending.alcohol, mixer: pending.mixer, strength: pending.alcohol ? strengthForPercent(strengthPercent) : 'none' };
+      const last: RecentOrder = { name: pending.name, alcohol: pending.alcohol, mixer: pending.mixer, mixer2: pending.mixer2 ?? null, strength: pending.alcohol ? strengthForPercent(strengthPercent) : 'none' };
       setRecent((current) => [last, ...current.filter((item) => recentOrderKey(item) !== recentOrderKey(last))].slice(0, 8));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Keyboard.dismiss();
@@ -440,6 +475,12 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
               {people.length ? <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 10 }}>{people.map((person) => <Pressable key={person.user_id} accessibilityRole="button" accessibilityLabel={`Order for ${person.display_name}, @${person.handle}`} onPress={() => { setSelectedHandle('@' + person.handle); setGuestName('@' + person.handle); setPeople([]); Keyboard.dismiss(); }} style={styles.personCard}><ProfileAvatar name={person.display_name} uri={person.avatar_url} size={38} /><View><Text style={styles.personName}>{person.display_name}</Text><Text style={styles.personHandle}>@{person.handle}</Text></View></Pressable>)}</ScrollView> : null}
               <View style={{ marginTop: 12 }}><FulfilmentPicker value={fulfilment} onChange={setFulfilment} disabled={sending} /></View>
               {pending.coffee ? <View style={styles.coffeePanel}><CoffeeOptions value={pending.coffee} onChange={setCoffee} stock={coffeeShelf} /></View> : <>
+              {pending.built && pending.mixer ? <View style={styles.mixerBlock}>
+                <View style={styles.mixerHead}><Text style={styles.optionLabel}>MIXERS</Text><Text style={styles.mixerHint}>{mixerHint ? 'Up to 2 mixers' : pending.mixer2 ? `${pending.mixer} & ${pending.mixer2.toLowerCase()}` : 'Add a second, up to 2'}</Text></View>
+                <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mixerShelf}>
+                  {mixerChoices.map((item) => { const picks = [pending.mixer, pending.mixer2].filter(Boolean).map((name) => name!.toLowerCase()); const pick = picks.indexOf(item.name.toLowerCase()); return <IngredientTile compact multi key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={pick >= 0} order={pending.mixer2 && pick >= 0 ? pick + 1 : undefined} disabled={sending} onPress={() => toggleMixer(item.name)} />; })}
+                </ScrollView>
+              </View> : null}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Serving details"
@@ -479,14 +520,12 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
               </SpringPressable></MotionSurface>
             </ScrollView></Entrance> : limitedOpen ? <LimitedDrinkComposer eventId={eventId} menu={menu} onBack={() => setLimitedOpen(false)} onCreated={onCreated} /> : roundOpen ? <BartenderRoundComposer eventId={eventId} onBack={() => setRoundOpen(false)} onCreated={onCreated} /> : <>
               <View style={styles.modes}>
-                <ModeTile mode="booze" on={mode === 'booze'} onPress={() => swap('booze')} />
-                <ModeTile mode="cocktails" on={mode === 'cocktails'} onPress={() => swap('cocktails')} />
-                <ModeTile mode="coffee" on={mode === 'coffee'} onPress={() => swap('coffee')} />
-                <View style={{ flex: 1 }} /><IconButton accessibilityLabel="Close" color={colors.ink} name="close" onPress={dismissSheet} size={18} style={styles.close} />
+                <LiquidSegmentedControl accessibilityLabel="Order type" haptic={false} height={40} fontSize={11} style={{ flex: 1 }} options={MODE_OPTIONS} value={mode} onChange={swap} />
+                <IconButton accessibilityLabel="Close" color={colors.ink} name="close" onPress={dismissSheet} size={18} style={styles.close} />
               </View>
-              {!noCocktails && !loading && !loadError ? <RecentOrders orders={recent.filter((item) => (item.alcohol || item.mixer) && isReorderable({ drink_name: item.name, alcohol: item.alcohol, mixer: item.mixer }, menu))} onPick={(item) => changeOrderStep({ ...item, strengthPercent: percentForStrength(item.strength), tint: tintFor(bases.find((base) => base.name === item.alcohol)?.item_key ?? ''), ice: item.alcohol?.toLowerCase() === 'beer' ? 'none' : 'regular', glass: 'auto' })} /> : null}
+              {!noCocktails && !loading && !loadError ? <RecentOrders orders={recent.filter((item) => (item.alcohol || item.mixer) && isReorderable({ drink_name: item.name, alcohol: item.alcohol, mixer: item.mixer, mixer_2: item.mixer2 }, menu))} onPick={(item) => changeOrderStep({ ...item, strengthPercent: percentForStrength(item.strength), tint: tintFor(bases.find((base) => base.name === item.alcohol)?.item_key ?? ''), ice: item.alcohol?.toLowerCase() === 'beer' ? 'none' : 'regular', glass: 'auto' })} /> : null}
 
-              {loading ? <View style={[styles.menuFrame, { height: menuHeight }]}><ActivityIndicator color={colors.ink} style={styles.loader} /></View> : <MotionSurface style={[styles.menuFrame, { height: menuHeight }]}><ContentTransition transitionKey={mode}>
+              {loading ? <View style={[styles.menuFrame, { height: menuHeight }]}><ActivityIndicator color={colors.ink} style={styles.loader} /></View> : <MotionSurface style={[styles.menuFrame, { height: menuHeight }]}><TabSwap fill index={MODE_OPTIONS.findIndex((option) => option.value === mode)}>
                 {mode === 'booze' ? <View style={styles.fastColumns}>
                   <View style={styles.fastColumn}><Text style={styles.fastLabel}>BASE</Text><ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.fastShelf}>
                     {bases.map((item) => <IngredientTile row key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={baseKey === item.item_key} pinned={pins.includes(item.item_key)} onLongPress={memoryReady ? () => void togglePin(item.item_key).catch(() => Alert.alert('Could not save pin', 'Try again.')) : undefined} onPress={() => pickBase(item)} />)}
@@ -509,7 +548,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
                     <Pressable accessibilityRole="button" onPress={() => swap('booze')} style={styles.buildInstead}><Text style={styles.buildInsteadText}>Build a drink</Text><WiggleIcon name="arrow-forward" size={17} color={colors.ink} /></Pressable>
                   </View> : null}
                 </ScrollView>}
-              </ContentTransition></MotionSurface>}
+              </TabSwap></MotionSurface>}
               {!noCocktails ? <View style={styles.secondaryActions}>
                 {!runnerMode ? <SpringPressable accessibilityRole="button" accessibilityLabel="New bartender round" containerStyle={styles.secondarySlot} onPress={() => setRoundOpen(true)} style={styles.secondaryAction}>
                   <WiggleIcon color={colors.ink} name="people-outline" size={19} /><Text style={styles.secondaryText}>New bartender round</Text>
@@ -523,19 +562,11 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
 }
 
 function SuccessMoment({ animation, name, onUndo }: { animation: Animated.Value; name: string; onUndo: () => void }) {
-  const scale = animation.interpolate({ inputRange: [0, .55, 1], outputRange: [.7, 1.08, 1] });
   const copy = animation.interpolate({ inputRange: [0, .35, 1], outputRange: [0, 0, 1] });
   return <View style={styles.success}>
     <View style={styles.successStage}>
-      <Animated.View style={[styles.successHalo, { opacity: animation.interpolate({ inputRange: [0, .5, 1], outputRange: [0, .32, 0] }), transform: [{ scale: animation.interpolate({ inputRange: [0, 1], outputRange: [.4, 1.7] }) }] }]} />
-      {Array.from({ length: 8 }, (_, index) => <Animated.View
-        key={index}
-        style={[styles.successRay, {
-          opacity: animation.interpolate({ inputRange: [0, .4, 1], outputRange: [0, 1, 0] }),
-          transform: [{ rotate: `${index * 45}deg` }, { translateY: animation.interpolate({ inputRange: [0, 1], outputRange: [-25, -42] }) }, { scaleY: animation }],
-        }]}
-      />)}
-      <Animated.View style={[styles.successTick, { transform: [{ scale }] }]}><WiggleIcon color={colors.ink} name="checkmark" size={30} /></Animated.View>
+      {/* The shared drop-and-draw tick in the original New Order colours: white disc, hairline border, ink check. */}
+      <SuccessTick size={76} tickScale={30 / 76} color={colors.inverse} borderColor={colors.line} tickColor={colors.ink} />
     </View>
     <Animated.Text style={[styles.successName, { opacity: copy, transform: [{ translateY: copy.interpolate({ inputRange: [0, 1], outputRange: [9, 0] }) }] }]}>{name}</Animated.Text>
     <Animated.Text style={[styles.successCaption, { opacity: copy }]}>On the board</Animated.Text>
@@ -543,9 +574,6 @@ function SuccessMoment({ animation, name, onUndo }: { animation: Animated.Value;
   </View>;
 }
 
-function ModeTile({ mode, on, onPress }: { mode: Mode; on: boolean; onPress: () => void }) {
-  return <Pressable accessibilityRole="tab" accessibilityLabel={mode === 'booze' ? 'Build a drink' : mode === 'coffee' ? 'Coffee' : 'Cocktails'} accessibilityState={{ selected: on }} onPress={onPress} style={[styles.modeTab, on && styles.modeTabOn]}><Text style={[styles.modeTabText, on && styles.modeTabTextOn]}>{mode === 'booze' ? 'Build a drink' : mode === 'coffee' ? 'Coffee' : 'Cocktails'}</Text></Pressable>;
-}
 
 function OptionRow<T extends string>({ label, onChange, options, value }: { label: string; onChange: (value: T) => void; options: Array<{ value: T; label: string }>; value: T }) {
   return <View style={styles.optionBlock}>
@@ -575,10 +603,12 @@ const styles = StyleSheet.create({
 
   pendingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   coffeePanel: { marginTop: 4 },
+  mixerBlock: { marginTop: 14 }, mixerHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10 },
+  mixerHint: { flexShrink: 1, color: colors.muted, fontFamily: fonts.medium, fontSize: 11, textAlign: 'right' }, mixerShelf: { gap: 8, paddingTop: 8, paddingBottom: 2 },
   coffeeMenu: { padding: 12 },
   pendingName: { flex: 1, color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 41, letterSpacing: -1.3 },
 
-  modes: { flexDirection: 'row', alignItems: 'center', gap: 24, marginTop: 0 },
+  modes: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 0 },
   secondaryActions: { flexDirection: 'row', gap: 10, paddingTop: 14, paddingBottom: 4 }, secondarySlot: { flex: 1, minWidth: 0 }, secondaryAction: { minHeight: 58, paddingHorizontal: 10, paddingVertical: 12, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, secondaryText: { flexShrink: 1, fontFamily: fonts.semibold, fontSize: 11, lineHeight: 16, color: colors.ink, textAlign: 'center' },
   fastColumns: { flex: 1, flexDirection: 'row', gap: 10, paddingTop: 12 }, fastColumn: { flex: 1, minWidth: 0 }, fastLabel: { fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.3, color: colors.muted, marginBottom: 10 }, fastShelf: { gap: 6, paddingBottom: 4 },
   modeTab: { minHeight: 44, borderBottomWidth: 2, borderBottomColor: 'transparent', justifyContent: 'center', marginBottom: -1 }, modeTabOn: { borderBottomColor: colors.ink }, modeTabText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }, modeTabTextOn: { color: colors.ink, fontFamily: fonts.bold },

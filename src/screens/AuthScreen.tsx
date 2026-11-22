@@ -249,7 +249,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
                 size={21}
                 style={styles.backButton}
               />
-              <Text style={styles.wordmark}>DRINK2</Text>
+              <Text style={styles.wordmark}>drink2</Text>
               <View style={styles.headerBalance} />
             </View>
 

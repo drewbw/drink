@@ -15,6 +15,8 @@ export type DrinkOrder = {
   name: string;
   alcohol: string | null;
   mixer: string | null;
+  /** An optional second mixer ("Vodka, soda & lime"). Never the same as the first. */
+  mixer2?: string | null;
   strength: DrinkStrength;
   notes?: string | null;
   /** Reuse on retry so a response lost on the network cannot duplicate the order. */
@@ -38,6 +40,8 @@ export type DrinkRequest = {
   drink_name: string;
   alcohol: string | null;
   mixer: string | null;
+  /** The optional second mixer; null on single-mixer and older orders. */
+  mixer_2?: string | null;
   strength: DrinkStrength;
   notes: string | null;
   request_status: 'assigned' | 'completed' | 'cancelled';
@@ -55,7 +59,7 @@ export type DrinkRequest = {
 export type ProfileDivision = {
   profile_id: string;
   serves: number;
-  division_name: 'Rookie' | 'Shaker' | 'Mixer' | 'Pour Pro' | 'Headliner' | 'Elite';
+  division_name: 'Rookie' | 'Apprentice' | 'Pro' | 'Champion' | 'Master' | 'Mythic' | 'Elite';
   next_division: string;
   next_at: number;
 };
@@ -95,6 +99,8 @@ export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
     requested_fulfilment: order.fulfilmentMode ?? null,
     requested_ratio: order.serve?.ratio ?? null,
     requested_volume_ml: 250,
+    // Only sent when there is one, so a single-mixer order is the exact payload older builds send.
+    ...(order.mixer2?.trim() && order.mixer?.trim() ? { requested_mixer_2: order.mixer2.trim() } : {}),
   });
   if (error) throw error;
   const request = Array.isArray(data) ? data[0] : data;
@@ -189,6 +195,7 @@ export type SavedDrink = {
   name: string;
   alcohol: string | null;
   mixer: string | null;
+  mixer_2?: string | null;
   strength: DrinkStrength;
 };
 
@@ -199,7 +206,7 @@ export async function getSavedDrinks() {
   if (!userData.user) return [];
   const { data, error } = await client
     .from('drink_presets')
-    .select('id,name,alcohol,mixer,strength')
+    .select('id,name,alcohol,mixer,mixer_2,strength')
     .eq('owner_id', userData.user.id)
     .order('created_at', { ascending: false });
   if (error) throw error;
@@ -217,9 +224,10 @@ export async function saveDrink(order: DrinkOrder) {
       name: order.name.trim().slice(0, 60),
       alcohol: order.alcohol?.trim() || null,
       mixer: order.mixer?.trim() || null,
+      mixer_2: (order.mixer?.trim() && order.mixer2?.trim()) || null,
       strength: order.strength,
     }, { onConflict: 'owner_id,name' })
-    .select('id,name,alcohol,mixer,strength')
+    .select('id,name,alcohol,mixer,mixer_2,strength')
     .single();
   if (error) throw error;
   return data as SavedDrink;
@@ -238,14 +246,14 @@ export async function getMyRecentDrinks(limit = 8, eventId?: string) {
   if (eventId) {
     const { data, error } = await requireClient().rpc('get_recent_drink_orders', { target_event_id: eventId, result_limit: limit });
     if (error) throw error;
-    return (data ?? []) as Array<Pick<DrinkRequest, 'drink_name' | 'alcohol' | 'mixer' | 'strength'>>;
+    return (data ?? []) as Array<Pick<DrinkRequest, 'drink_name' | 'alcohol' | 'mixer' | 'mixer_2' | 'strength'>>;
   }
   const client = requireClient();
   const { data: userData } = await getSessionUser();
   if (!userData.user) return [];
   const { data, error } = await client
     .from('drink_requests')
-    .select('drink_name,alcohol,mixer,strength,created_at')
+    .select('drink_name,alcohol,mixer,mixer_2,strength,created_at')
     .eq('requester_id', userData.user.id)
     .neq('status', 'cancelled')
     .order('created_at', { ascending: false })
@@ -253,12 +261,12 @@ export async function getMyRecentDrinks(limit = 8, eventId?: string) {
   if (error) throw error;
 
   const seen = new Set<string>();
-  const usual: Array<Pick<DrinkRequest, 'drink_name' | 'alcohol' | 'mixer' | 'strength'>> = [];
+  const usual: Array<Pick<DrinkRequest, 'drink_name' | 'alcohol' | 'mixer' | 'mixer_2' | 'strength'>> = [];
   for (const row of data ?? []) {
     const key = row.drink_name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    usual.push(row as Pick<DrinkRequest, 'drink_name' | 'alcohol' | 'mixer' | 'strength'>);
+    usual.push(row as Pick<DrinkRequest, 'drink_name' | 'alcohol' | 'mixer' | 'mixer_2' | 'strength'>);
     if (usual.length === limit) break;
   }
   return usual;

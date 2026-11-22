@@ -1,16 +1,18 @@
 import { MotionSurface } from '../components/MotionSurface';
 import { SmoothModal as Modal } from '../components/SmoothModal';
 import { isVerifiedMember, VERIFIED_BADGE_SIZE } from '../components/VerifiedBadge';
-import { VerifiedCelebration } from '../components/VerifiedCelebration';
+import { EliteCelebration, VerifiedCelebration } from '../components/VerifiedCelebration';
 import { FlagImage, ProfileFlag } from '../components/ProfileFlag';
 import { LiquidSwitch } from '../components/CoffeeMenu';
-import { COUNTRIES, deviceCountry, rememberMyFlag, seedProfileFlag } from '../lib/flags';
+import { FLAG_RATIOS } from '../lib/flagAssets';
+import { COUNTRIES, deviceCountry, rememberMyDiamond, rememberMyFlag, seedProfileFlag } from '../lib/flags';
 import { SmoothReveal, useProgressFill, VerifiedBadgeReveal } from '../components/ProfileReveal';
+import { ELITE, EliteBadge, EliteDiamond, EliteDiamondReveal, EliteSheen } from '../components/EliteStatus';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { ProfileFriendButton } from '../components/ProfileFriendButton';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely, goHomeSafely } from '../navigation/actions';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CountUp } from '../components/CountUp';
 import { AVATAR_TEMPLATES, avatarTemplateUri } from '../lib/avatarTemplates';
 import { useFocusEffect } from '@react-navigation/native';
@@ -18,7 +20,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
-import Reanimated from 'react-native-reanimated';
+import Reanimated, { Easing as ReEasing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import {
   ActivityIndicator,
   FlatList,
@@ -33,11 +35,13 @@ import {
   Text,
   TextInput,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
+import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import { getMyProfile, getProfile, isGuestAccount, isHandleAvailable, isValidHandle, normalizeHandle, uploadProfilePhoto, type Profile } from '../lib/profile';
 import { getProfileActivity, getProfileStats, PROFILE_ACTIVITY_PAGE_SIZE, type ProfileActivityKind, type PublicProfileActivity } from '../lib/profile';
 import { getProfileDivision, type ProfileDivision } from '../lib/drinks';
@@ -75,6 +79,7 @@ export function ProfileScreen({ navigation, route }: Props) {
   const [location, setLocation] = useState('');
   const [showFlag, setShowFlag] = useState(false);
   const [country, setCountry] = useState(deviceCountry());
+  const [showEliteDiamond, setShowEliteDiamond] = useState(false);
   const [activeStat, setActiveStat] = useState<ProfileActivityKind | null>(null);
   const [activity, setActivity] = useState<PublicProfileActivity[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
@@ -91,8 +96,10 @@ export function ProfileScreen({ navigation, route }: Props) {
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
     activityCache.current.clear();
-    setStatsLoaded(false);
-    setDivision(null);
+    // Keep the last stats while refreshing (this screen only ever shows one person), so the
+    // verified tick and the name row never blink out and shift on reload.
+    // The division card also stays put while refreshing; clearing it made the card collapse and
+    // glide back open every time the page regained focus.
     setLoadError(null);
     try {
       const [{ profile: nextProfile, error }, guest] = await withTimeout(Promise.all([
@@ -114,6 +121,7 @@ export function ProfileScreen({ navigation, route }: Props) {
       const flagged = nextProfile as Profile & { show_flag?: boolean; country_code?: string | null };
       setShowFlag(flagged.show_flag === true);
       setCountry(flagged.country_code ?? deviceCountry());
+      setShowEliteDiamond(nextProfile.show_elite_badge === true);
       if (typeof flagged.show_flag === 'boolean') seedProfileFlag(nextProfile.id, flagged.show_flag, flagged.country_code);
       // Identity is the page. Decorative counts must never keep it behind a spinner.
       setLoading(false);
@@ -148,11 +156,37 @@ export function ProfileScreen({ navigation, route }: Props) {
     }
   }, [isOwnProfile, viewedProfileId]);
 
+  // Name icons (diamond, tick, flag) wait until the page has finished sliding in, then roll in.
+  // They replay every time the page is opened and on pull-to-refresh. 0 means "not yet".
+  const revealCount = useRef(0);
+  const [badgeReveal, setBadgeReveal] = useState(0);
+  // If stats are slow, show the name anyway after a moment rather than leaving a gap.
+  const [nameFallback, setNameFallback] = useState(false);
+  useEffect(() => {
+    if (!profile?.id) return;
+    const timer = setTimeout(() => setNameFallback(true), 1800);
+    return () => clearTimeout(timer);
+  }, [profile?.id]);
+  const replayBadges = useCallback(() => { revealCount.current += 1; setBadgeReveal(revealCount.current); }, []);
+
+  // The count-up and badge roll play when the page opens (and on pull-to-refresh). Coming back to
+  // it from Settings or Friends only refreshes the data quietly, so nothing replays or blinks.
+  const focusedOnce = useRef(false);
   useFocusEffect(useCallback(() => {
-    setStatsReplay((value) => value + 1);
+    let reveal: ReturnType<typeof setTimeout> | undefined;
+    if (!focusedOnce.current) {
+      focusedOnce.current = true;
+      setStatsReplay((value) => value + 1);
+      setBadgeReveal(0);
+      reveal = setTimeout(replayBadges, 420);
+    }
     void load();
-    return () => { loadVersion.current += 1; };
-  }, [load]));
+    return () => { if (reveal) clearTimeout(reveal); loadVersion.current += 1; };
+  }, [load, replayBadges]));
+
+  // Elite is awarded (is_elite) or earned at 1,000 serves; the server applies the same rule and
+  // forces show_elite_badge false for anyone else.
+  const canShowEliteDiamond = !!profile && (profile.is_elite || division?.division_name === 'Elite' || (statsLoaded && pouredCount >= 1000));
 
   const save = async () => {
     const cleanName = name.trim();
@@ -171,13 +205,16 @@ export function ProfileScreen({ navigation, route }: Props) {
       }
       const { data, error } = await supabase
         .from('profiles')
-        .update({ display_name: cleanName, handle: cleanHandle, avatar_url: avatarDraft, bio: bio.trim() || null, location: location.trim() || null, show_flag: showFlag, country_code: country, updated_at: new Date().toISOString() })
+        // Only send the avatar when it was changed here, so a stale draft never overwrites a
+        // Google photo the server imported after this screen loaded.
+        .update({ display_name: cleanName, handle: cleanHandle, ...(avatarDraft !== profile.avatar_url ? { avatar_url: avatarDraft } : {}), bio: bio.trim() || null, location: location.trim() || null, show_flag: showFlag, country_code: country, ...(canShowEliteDiamond ? { show_elite_badge: showEliteDiamond } : {}), updated_at: new Date().toISOString() })
         .eq('id', profile.id)
         .select()
         .single();
       if (error) throw error;
       setProfile(data as Profile);
       rememberMyFlag(profile.id, showFlag, country);
+      if (canShowEliteDiamond) rememberMyDiamond(profile.id, showEliteDiamond);
       setEditing(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
@@ -328,13 +365,21 @@ export function ProfileScreen({ navigation, route }: Props) {
   const displayName = profile?.display_name || 'Your profile';
   const visibleDivision = division ?? (statsLoaded ? divisionFromServes(profile.id, pouredCount, profile.is_elite) : null);
   const hasEliteRank = profile.is_elite || visibleDivision?.division_name === 'Elite';
+  // The server only keeps show_elite_badge on for Elite members, so it is known with the profile.
+  const showDiamond = profile.show_elite_badge === true && (!statsLoaded || hasEliteRank);
+  // The name and its icons appear together once the tick is known, so nothing shifts afterwards.
+  const nameReady = statsLoaded || nameFallback;
+  const flagProfile = profile as Profile & { show_flag?: boolean; country_code?: string | null };
+  const flagCode = flagProfile.show_flag && flagProfile.country_code ? flagProfile.country_code : null;
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+        {/* One reveal from the spinner: a rise if the profile came in with the push, a still fade if not. */}
+        <Entrance distance={10} style={styles.flex}>
         <ScrollView
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
-          refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.ink} onRefresh={() => { setRefreshing(true); void load(); }} />}
+          refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.ink} onRefresh={() => { setRefreshing(true); replayBadges(); void load(); }} />}
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.header}>
@@ -350,6 +395,7 @@ export function ProfileScreen({ navigation, route }: Props) {
                   const saved = profile as Profile & { show_flag?: boolean; country_code?: string | null };
                   setName(saved.display_name ?? ''); setHandle(saved.handle ?? ''); setBio(saved.bio ?? ''); setLocation(saved.location ?? '');
                   setAvatarDraft(saved.avatar_url); setShowFlag(saved.show_flag === true); setCountry(saved.country_code ?? deviceCountry());
+                  setShowEliteDiamond(saved.show_elite_badge === true);
                 }
                 setEditing((value) => !value);
               }} style={({ pressed }) => [styles.headerActionButton, pressed && styles.pressed]}>
@@ -394,6 +440,9 @@ export function ProfileScreen({ navigation, route }: Props) {
                     </Pressable>)}
                   </ScrollView> : null}
                 </View>
+                {canShowEliteDiamond ? <View style={styles.flagSetting}>
+                  <LiquidSwitch label="Show elite diamond beside name" icon="diamond-outline" value={showEliteDiamond} onChange={setShowEliteDiamond} />
+                </View> : null}
                 <SpringPressable disabled={saving} onPress={save} style={[styles.saveButton, saving && styles.pressed]}>
                   <Text style={styles.saveText}>{saving ? 'Saving' : 'Save profile'}</Text>
                   {saving ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={18} />}
@@ -401,12 +450,16 @@ export function ProfileScreen({ navigation, route }: Props) {
               </View>
             ) : (
               <>
-                <View style={styles.nameRow}>
+                {/* Name and icons are centred together and fade in as one once the tick is known, so the
+                    group never shifts after it appears. */}
+                <FadeWhen visible={nameReady} style={styles.nameRow}>
+                  {/* Mirrors the tick's width on the left so the name sits where it always has. */}
                   {verified ? <View style={styles.nameBadgeSpace} /> : null}
-                  <Text accessibilityRole="header" accessibilityLabel={verified ? `${displayName}, verified` : undefined} style={styles.name}>{displayName}</Text>
-                  {verified ? <View style={[styles.nameBadgeSpace, styles.nameBadgeOffset]}><VerifiedBadgeReveal /></View> : null}
-                  <View style={styles.nameBadgeOffset}><ProfileFlag profileId={profile.id} code={(profile as Profile & { show_flag?: boolean; country_code?: string | null }).show_flag ? (profile as Profile & { country_code?: string | null }).country_code ?? null : null} size={17} reveal delay={verified ? 320 : 180} /></View>
-                </View>
+                  {showDiamond ? <View key={`gem-${badgeReveal}`} style={[styles.nameBadgeOffset, styles.nameDiamond, { width: 18, height: 18 }]}>{badgeReveal && nameReady ? <EliteDiamondReveal delay={60} size={18} /> : null}</View> : null}
+                  <Text accessibilityRole="header" accessibilityLabel={verified || showDiamond ? [displayName, verified ? 'verified' : null, showDiamond ? 'Elite member' : null].filter(Boolean).join(', ') : undefined} style={styles.name}>{displayName}</Text>
+                  {verified ? <View key={`tick-${badgeReveal}`} style={[styles.nameBadgeSpace, styles.nameBadgeOffset, { height: VERIFIED_BADGE_SIZE }]}>{badgeReveal && nameReady ? <VerifiedBadgeReveal delay={showDiamond ? 200 : 60} /> : null}</View> : null}
+                  {flagCode ? <View key={`flag-${badgeReveal}`} style={[styles.nameBadgeOffset, { minWidth: Math.round(17 * (FLAG_RATIOS[flagCode] ?? 1.5)), height: 17 }]}>{badgeReveal && nameReady ? <ProfileFlag profileId={profile.id} code={flagCode} size={17} reveal hideDiamond delay={60 + (showDiamond ? 140 : 0) + (verified ? 140 : 0)} /> : null}</View> : null}
+                </FadeWhen>
                 <Text style={styles.handle}>@{profile?.handle || 'choose_handle'}</Text>
                 {!isOwnProfile ? <ProfileFriendButton profileId={profile.id} onSignIn={() => navigation.navigate('SignIn')} /> : null}
                 {hasEliteRank ? <SmoothReveal style={styles.eliteReveal}><View style={styles.eliteCenter}><EliteBadge /></View></SmoothReveal> : null}
@@ -427,7 +480,7 @@ export function ProfileScreen({ navigation, route }: Props) {
           </View>
 
           {loadError ? <SpringPressable onPress={() => void load()}><Text style={styles.errorMessage}>{loadError} Tap to retry.</Text></SpringPressable> : null}
-          {visibleDivision ? <SmoothReveal delay={60} style={styles.division}><DivisionCard division={visibleDivision} isElite={hasEliteRank} /></SmoothReveal> : null}
+          {visibleDivision ? <SmoothReveal delay={60} style={styles.division}><DivisionCard awarded={profile.is_elite} division={visibleDivision} isElite={hasEliteRank} /></SmoothReveal> : null}
 
           <View style={styles.menu}>
             {isOwnProfile ? <MenuRow label="Friends" onPress={() => navigation.navigate('Friends')} value={friendCount ? String(friendCount) : undefined} /> : null}
@@ -435,31 +488,52 @@ export function ProfileScreen({ navigation, route }: Props) {
           </View>
 
           {isOwnProfile ? <View style={styles.profileFooter}>
-            <SpringPressable
-              accessibilityRole="button"
-              accessibilityHint="Opens your email app"
-              onPress={() => void Linking.openURL('mailto:support.drink2@gmail.com').catch(() => {
-                Alert.alert('Could not open email', 'You can send your feature request to support.drink2@gmail.com.');
-              })}
-              style={styles.featureRequest}
-            >
-              <WiggleIcon name="bulb-outline" size={20} color={colors.inverse} />
-              <Text style={styles.featureText}>Feature request</Text>
-            </SpringPressable>
+            <View style={styles.footerRow}>
+              <SpringPressable
+                accessibilityRole="button"
+                accessibilityHint="Opens your email app"
+                onPress={() => void Linking.openURL('mailto:support.drink2@gmail.com').catch(() => {
+                  Alert.alert('Could not open email', 'You can send your feature request to support.drink2@gmail.com.');
+                })}
+                style={styles.featureRequest}
+              >
+                <WiggleIcon name="bulb-outline" size={19} color={colors.inverse} />
+                <Text numberOfLines={1} style={styles.featureText}>Feature request</Text>
+              </SpringPressable>
+              <SpringPressable
+                accessibilityRole="button"
+                accessibilityLabel="Donate to drink2"
+                onPress={() => {
+                  const url = 'https://drink2.co/donate';
+                  try {
+                    const destination = new URL(url);
+                    if (destination.protocol !== 'https:' || destination.hostname !== 'drink2.co' || destination.pathname !== '/donate') throw new Error('Invalid donation destination');
+                    void Linking.openURL(destination.toString()).catch(() => Alert.alert('Could not open donations', 'Please try again.'));
+                  } catch { Alert.alert('Donations are being set up', 'The donation checkout will be available soon.'); }
+                }}
+                style={styles.donateButton}
+              >
+                <WiggleIcon name="heart-outline" size={18} color={colors.ink} />
+                <Text numberOfLines={1} style={styles.donateText}>Donate</Text>
+              </SpringPressable>
+            </View>
             <View style={styles.accountActions}>
+              <SpringPressable
+                accessibilityRole="button"
+                accessibilityLabel="How drink2 works"
+                accessibilityHint="Opens the full guide to using drink2"
+                onPress={() => navigation.navigate('Guide')}
+                style={styles.guideButton}
+              >
+                <WiggleIcon name="information-circle-outline" size={22} color={colors.ink} />
+              </SpringPressable>
               <WigglePressable accessibilityRole="button" accessibilityLabel="Log out" onPress={logout} style={styles.accountAction}><Text style={styles.logoutText}>Log out</Text></WigglePressable>
-              <WigglePressable accessibilityRole="button" accessibilityLabel="Donate to DRINK2" onPress={() => {
-                const url = 'https://drink2.co/donate';
-                try {
-                  const destination = new URL(url);
-                  if (destination.protocol !== 'https:' || destination.hostname !== 'drink2.co' || destination.pathname !== '/donate') throw new Error('Invalid donation destination');
-                  void Linking.openURL(destination.toString()).catch(() => Alert.alert('Could not open donations', 'Please try again.'));
-                } catch { Alert.alert('Donations are being set up', 'The donation checkout will be available soon.'); }
-              }} style={styles.accountAction}><WiggleIcon name="cash-outline" size={17} color={colors.faint} /><Text style={styles.logoutText}>Donate</Text></WigglePressable>
             </View>
           </View> : null}
         </ScrollView>
+        </Entrance>
         {isOwnProfile ? <VerifiedCelebration userId={profile.id} events={statsLoaded ? eventCount : null} friends={statsLoaded ? friendCount : null} /> : null}
+      {isOwnProfile && statsLoaded ? <EliteCelebration userId={profile.id} elite={hasEliteRank} /> : null}
         <ProfileActivitySheet
           error={activityError}
           kind={activeStat}
@@ -545,26 +619,6 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
   </Modal>;
 }
 
-function EliteBadge() {
-  return (
-    <LinearGradient
-      accessibilityLabel="DRINK2 Elite member"
-      accessibilityRole="text"
-      colors={['#FFFFFFF0', '#F7F4EBE8', '#EDF4F3E8', '#FFFFFFF4']}
-      end={{ x: 1, y: 1 }}
-      start={{ x: 0, y: 0 }}
-      style={styles.eliteFrame}
-    >
-      <View style={styles.eliteInner}>
-        <View style={styles.eliteGem}>
-          <WiggleIcon color="#92753C" name="diamond-outline" size={9} />
-        </View>
-        <Text style={styles.eliteText}>ELITE</Text>
-      </View>
-    </LinearGradient>
-  );
-}
-
 function MenuRow({ label, onPress, value }: { label: string; onPress: () => void; value?: string }) {
   return <WigglePressable onPress={onPress} style={styles.menuRow}>
     <View style={styles.menuCopy}><Text style={styles.menuLabel}>{label}</Text></View>
@@ -573,23 +627,35 @@ function MenuRow({ label, onPress, value }: { label: string; onPress: () => void
   </WigglePressable>;
 }
 
-function DivisionCard({ division, isElite }: { division: ProfileDivision; isElite: boolean }) {
-  const previousAt = division.division_name === 'Headliner' ? 100 : division.division_name === 'Pour Pro' ? 50 : division.division_name === 'Mixer' ? 25 : division.division_name === 'Shaker' ? 10 : 0;
+const ELITE_SERVES = 1000;
+
+function DivisionCard({ division, isElite }: { division: ProfileDivision; isElite: boolean; awarded?: boolean }) {
+  const previousAt = division.division_name === 'Mythic' ? 250 : division.division_name === 'Master' ? 100 : division.division_name === 'Champion' ? 50 : division.division_name === 'Pro' ? 25 : division.division_name === 'Apprentice' ? 10 : 0;
   const elite = isElite || division.division_name === 'Elite';
   const progress = elite ? 1 : Math.max(0, Math.min(1, (division.serves - previousAt) / Math.max(1, division.next_at - previousAt)));
   const fill = useProgressFill(elite ? 1 : Math.max(.03, progress), 300);
   return <View>
     <View style={styles.divisionHead}>
-      <Text style={[styles.divisionName, elite && styles.divisionNameElite]}>{elite ? 'Elite' : division.division_name}</Text>
+      <View style={styles.divisionTitle}>
+        {elite ? <EliteDiamond size={13} /> : null}
+        <Text style={[styles.divisionName, elite && styles.divisionNameElite]}>{elite ? 'Elite' : division.division_name}</Text>
+      </View>
       <Text style={[styles.divisionCount, elite && styles.divisionCountElite]}>{elite ? 'ELITE STATUS' : `${division.serves} / ${division.next_at}`}</Text>
     </View>
     <View style={[styles.progressTrack, elite && styles.progressTrackElite]}>
       <Reanimated.View style={[styles.progressFillFrame, fill]}>
-        {elite ? <LinearGradient colors={['#B98A31', '#F7E8B2', '#C4E2E0', '#A77A25']} end={{ x: 1, y: 0 }} start={{ x: 0, y: 0 }} style={styles.progressFill} />
+        {elite ? <LinearGradient colors={['#9DB5D1', '#DCE7F2', '#B3C7DD', '#5E7FA6']} end={{ x: 1, y: 0 }} start={{ x: 0, y: 0 }} style={styles.progressFill} />
           : <View style={styles.progressFill} />}
       </Reanimated.View>
     </View>
   </View>;
+}
+/** Keeps its layout but stays invisible until `visible`, then fades in once. */
+function FadeWhen({ visible, style, children }: { visible: boolean; style?: StyleProp<ViewStyle>; children: ReactNode }) {
+  const opacity = useSharedValue(visible ? 1 : 0);
+  useEffect(() => { opacity.value = withTiming(visible ? 1 : 0, { duration: visible ? 280 : 0, easing: ReEasing.out(ReEasing.cubic) }); }, [opacity, visible]);
+  const animated = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return <Reanimated.View style={[style, animated]}>{children}</Reanimated.View>;
 }
 
 const PROFILE_LOAD_TIMEOUT_MS = 10_000;
@@ -628,6 +694,8 @@ const styles = StyleSheet.create({
   headerLeadingButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerActions: { width: 88, height: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 10 },
   headerActionsOther: { gap: 0 },
+  // Your own header carries the guide button too; both sides widen together so PROFILE stays centred.
+  headerSideOwn: { width: 104 },
   headerActionButton: { width: 28, height: 36, alignItems: 'center', justifyContent: 'center' },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 2.3 },
   identity: { alignItems: 'center', paddingTop: 36, paddingBottom: 8 },
@@ -637,58 +705,23 @@ const styles = StyleSheet.create({
   avatarInitial: { color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 47 },
   division: { marginTop: 34 },
   divisionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  divisionTitle: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   divisionName: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, letterSpacing: -.4 },
-  divisionNameElite: { color: '#80601F', fontFamily: fonts.semibold, letterSpacing: .4 },
+  divisionNameElite: { color: '#3F5F86', fontFamily: fonts.semibold, letterSpacing: .4 },
   divisionCount: { color: colors.faint, fontFamily: fonts.medium, fontSize: 10 },
-  divisionCountElite: { color: '#8D7137', fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.4 },
+  divisionCountElite: { color: '#5E7FA6', fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.4 },
   progressTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 12, overflow: 'hidden' },
-  progressTrackElite: { height: 4, borderRadius: 2, backgroundColor: '#EFE8D9', shadowColor: '#B98A31', shadowOpacity: .18, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
+  progressTrackElite: { height: 4, borderRadius: 2, backgroundColor: '#E6EDF5' },
   progressFill: { height: '100%', backgroundColor: colors.ink },
   progressFillFrame: { height: '100%', overflow: 'hidden' },
+  nameDiamond: { alignItems: 'center', justifyContent: 'center' },
   eliteReveal: { alignSelf: 'stretch' },
   eliteCenter: { alignItems: 'center' },
-  divisionCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 10 },
   nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, maxWidth: '100%', transform: [{ translateX: -1.5 }] },
   nameBadgeSpace: { width: VERIFIED_BADGE_SIZE },
   nameBadgeOffset: { transform: [{ translateY: 2 }] },
   name: { flexShrink: 1, color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 47, letterSpacing: -1.6, textAlign: 'center' },
   handle: { color: colors.faint, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, marginTop: 4 },
-  eliteFrame: {
-    borderRadius: 14,
-    padding: 1,
-    marginTop: 11,
-    borderWidth: 1,
-    borderColor: '#FFFFFFD9',
-    shadowColor: '#6E634B',
-    shadowOpacity: .08,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 1,
-  },
-  eliteInner: {
-    minWidth: 102,
-    minHeight: 27,
-    borderRadius: 12,
-    paddingHorizontal: 9,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderColor: '#D6CCB960',
-    backgroundColor: '#FFFFFF96',
-  },
-  eliteGem: {
-    width: 17,
-    height: 17,
-    borderRadius: 8.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#A88A4B38',
-    backgroundColor: '#FFFFFF64',
-  },
-  eliteText: { color: '#75633D', fontFamily: fonts.extraBold, fontSize: 8, letterSpacing: 1.9 },
   bio: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, textAlign: 'center', maxWidth: 280, marginTop: 14 },
   joined: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, lineHeight: 12, letterSpacing: 1.15, marginTop: 17 },
   editFields: { width: '100%', gap: 9 },
@@ -743,7 +776,11 @@ const styles = StyleSheet.create({
   
   profileFooter: { marginTop: 'auto', paddingTop: 22, gap: 12 },
   accountActions: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 28 },
-  featureRequest: { alignSelf: 'center', maxWidth: '100%', minHeight: 56, borderRadius: 999, backgroundColor: colors.ink, paddingVertical: 12, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  footerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, marginBottom: 6 },
+  guideButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  donateButton: { minHeight: 52, borderRadius: 999, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  donateText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14 },
+  featureRequest: { flexShrink: 1, minHeight: 52, borderRadius: 999, backgroundColor: colors.ink, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 9 },
   featureText: { flexShrink: 1, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
   accountAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   logoutText: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 11 },

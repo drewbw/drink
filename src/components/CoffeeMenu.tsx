@@ -1,10 +1,10 @@
-import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Boop } from './Motion';
 import * as Haptics from 'expo-haptics';
-import Reanimated, { interpolate, interpolateColor, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import Svg, { Ellipse, Path, Rect } from 'react-native-svg';
 import { LiquidSegmentedControl } from './LiquidSegmentedControl';
+import { LiquidSwitch } from './LiquidSwitch';
 import { colors, fonts } from '../theme';
 
 export type CoffeeSize = 'Small' | 'Regular' | 'Large';
@@ -149,7 +149,7 @@ function CoffeeTile({ coffee, selected, outOfStock, compact, onPress, style }: {
     onPress={() => { void Haptics.selectionAsync().catch(() => undefined); onPress(); }}
     style={({ pressed }) => [s.tile, selected && s.tileOn, outOfStock && s.tileOut, pressed && s.pressed, style]}>
     <View style={[s.stage, compact && s.stageCompact]}><CoffeeCup liquid={coffee.liquid} shape={coffee.shape} milky={coffee.milk} size="Regular" height={compact ? 76 : 96} /></View>
-    {!outOfStock ? <View style={[s.mark, selected && s.markOn]}><Ionicons name={selected ? 'checkmark' : 'add'} color={selected ? colors.inverse : colors.ink} size={15} /></View> : null}
+    {!outOfStock ? <View style={[s.mark, selected && s.markOn]}><Boop trigger={selected}><Ionicons name={selected ? 'checkmark' : 'add'} color={selected ? colors.inverse : colors.ink} size={15} /></Boop></View> : null}
     <Text style={s.tileName}>{coffee.name}</Text>
     <Text style={s.tileBlurb}>{outOfStock ? 'Out of stock' : coffee.blurb}</Text>
   </Pressable>;
@@ -200,26 +200,8 @@ export function CoffeeOptions({ value, onChange, stock = null }: { value: Coffee
   </>;
 }
 
-/** A switch whose thumb stretches as it travels, like a drop of liquid, then settles with a spring. */
-export function LiquidSwitch({ label, icon, value, onChange }: { label: string; icon?: keyof typeof Ionicons.glyphMap; value: boolean; onChange: (value: boolean) => void }) {
-  const on = useSharedValue(value ? 1 : 0);
-  const squish = useSharedValue(0);
-  useEffect(() => {
-    on.value = withSpring(value ? 1 : 0, { damping: 16, stiffness: 190, mass: .7 });
-    squish.value = 1;
-    squish.value = withSpring(0, { damping: 12, stiffness: 160 });
-  }, [on, squish, value]);
-  const track = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(on.value, [0, 1], ['#E2DFD6', colors.ink]) }));
-  const thumb = useAnimatedStyle(() => ({
-    width: 26 + squish.value * 9,
-    transform: [{ translateX: interpolate(on.value, [0, 1], [3, 51 - 26 - 3]) - squish.value * 9 * on.value }],
-  }));
-  return <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }} onPress={() => onChange(!value)} style={({ pressed }) => [s.switchRow, pressed && s.pressed]}>
-    {icon ? <Ionicons name={icon} size={18} color={colors.muted} /> : null}
-    <Text style={s.switchLabel}>{label}</Text>
-    <Reanimated.View style={[s.track, track]}><Reanimated.View style={[s.thumb, thumb]} /></Reanimated.View>
-  </Pressable>;
-}
+/** The liquid switch now lives in its own module; re-exported here so existing imports keep working. */
+export { LiquidSwitch } from './LiquidSwitch';
 
 function Heading({ title, detail }: { title: string; detail?: string }) {
   return <View style={s.heading}><Text accessibilityRole="header" style={s.headingTitle}>{title}</Text>{detail ? <Text style={s.headingDetail}>{detail}</Text> : null}</View>;
@@ -280,6 +262,9 @@ const s = StyleSheet.create({
   switches: { gap: 2, borderRadius: 18, backgroundColor: '#F6F5F0', paddingHorizontal: 14, paddingVertical: 4 },
   switchRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 11 },
   switchLabel: { flex: 1, fontFamily: fonts.medium, color: colors.ink, fontSize: 13 },
+  switchCopy: { flex: 1, minWidth: 0 },
+  switchLabelTight: { fontFamily: fonts.medium, color: colors.ink, fontSize: 13 },
+  switchDescription: { fontFamily: fonts.regular, color: colors.muted, fontSize: 11, marginTop: 2 },
   track: { width: 51, height: 31, borderRadius: 16, justifyContent: 'center' },
   thumb: { height: 26, borderRadius: 13, backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOpacity: .18, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
   closed: { width: '100%', flexGrow: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', paddingVertical: 40, paddingHorizontal: 24, gap: 8 },

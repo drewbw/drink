@@ -12,6 +12,24 @@ import { SpringPressable } from './Motion';
 import { SmoothModal } from './SmoothModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isVerifiedMember } from './VerifiedBadge';
+import { EliteDiamond } from './EliteStatus';
+
+type Variant = 'verified' | 'elite';
+const COPY: Record<Variant, { kicker: string; title: string; body: string; accent: string; halo: string; wash: string; confetti: string[] }> = {
+  verified: {
+    kicker: 'CONGRATULATIONS', title: 'You’re verified.',
+    body: 'More than five events and a friend to share them with. The blue tick now sits beside your name on your profile.',
+    accent: '#1673E6', halo: '#D8E8FF', wash: '#EAF3FF',
+    // Brand blue first, with gold and ink accents so it reads as celebratory but still on-brand.
+    confetti: ['#1673E6', '#5FA2F5', '#B9D7FF', '#E2B455', '#F3D88C', '#11110F', '#FF8FAB'],
+  },
+  elite: {
+    kicker: 'CONGRATULATIONS', title: 'You’re Elite.',
+    body: 'You’ve reached the highest rank on drink2. Show the diamond beside your name from Edit profile.',
+    accent: '#3F5F86', halo: '#E3EBF4', wash: '#EEF3F8',
+    confetti: ['#11110F', '#3F5F86', '#9DB5D1', '#C6D6E8', '#6F706B', '#DCE7F2'],
+  },
+};
 
 const BLUE = '#1673E6';
 const EASE = Easing.bezier(.16, 1, .3, 1);
@@ -22,33 +40,48 @@ const claimed = new Set<string>();
 
 /** Shows a one-time celebration the first time this member qualifies for the verified badge. */
 export function VerifiedCelebration({ userId, events, friends, onViewProfile }: { userId: string | null | undefined; events: number | null; friends: number | null; onViewProfile?: () => void }) {
-  const [open, setOpen] = useState(false);
   const qualifies = Boolean(userId) && events !== null && friends !== null && isVerifiedMember(events, friends);
+  return <Celebration variant="verified" userId={userId} qualifies={qualifies} onViewProfile={onViewProfile} />;
+}
+
+const eliteKey = (userId: string) => `drink2:elite-celebrated:${userId}`;
+const eliteClaimed = new Set<string>();
+
+/** Shows a one-time celebration the first time this member reaches Elite. */
+export function EliteCelebration({ userId, elite, onViewProfile }: { userId: string | null | undefined; elite: boolean; onViewProfile?: () => void }) {
+  return <Celebration variant="elite" userId={userId} qualifies={Boolean(userId) && elite} onViewProfile={onViewProfile} />;
+}
+
+function Celebration({ variant, userId, qualifies, onViewProfile }: { variant: Variant; userId: string | null | undefined; qualifies: boolean; onViewProfile?: () => void }) {
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (!qualifies || !userId || claimed.has(userId)) return;
+    const keyFor = variant === 'elite' ? eliteKey : storageKey;
+    const claimedSet = variant === 'elite' ? eliteClaimed : claimed;
+    if (!qualifies || !userId || claimedSet.has(userId)) return;
     let active = true;
-    void AsyncStorage.getItem(storageKey(userId)).then((seen) => {
-      if (!active || seen || claimed.has(userId)) return;
-      claimed.add(userId);
-      void AsyncStorage.setItem(storageKey(userId), new Date().toISOString()).catch(() => undefined);
+    void AsyncStorage.getItem(keyFor(userId)).then((seen) => {
+      if (!active || seen || claimedSet.has(userId)) return;
+      claimedSet.add(userId);
+      void AsyncStorage.setItem(keyFor(userId), new Date().toISOString()).catch(() => undefined);
       setOpen(true);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [qualifies, userId]);
+  }, [qualifies, userId, variant]);
 
   const close = () => setOpen(false);
   const [sheetTop, setSheetTop] = useState<number | null>(null);
   return <SmoothModal motion="sheet" scrimColor="#0B12204D" onRequestClose={close} statusBarTranslucent visible={open}>
     <View style={styles.backdrop}>
       <Pressable accessibilityLabel="Close" onPress={close} style={StyleSheet.absoluteFill} />
-      {open ? <View onLayout={(event) => setSheetTop(event.nativeEvent.layout.y)}><CelebrationCard onClose={close} onViewProfile={onViewProfile ? () => { close(); onViewProfile(); } : undefined} /></View> : null}
-      {open && sheetTop !== null ? <Confetti originY={sheetTop + 96} /> : null}
+      {open ? <View onLayout={(event) => setSheetTop(event.nativeEvent.layout.y)}><CelebrationCard variant={variant} onClose={close} onViewProfile={onViewProfile ? () => { close(); onViewProfile(); } : undefined} /></View> : null}
+      {open && sheetTop !== null ? <Confetti colors={COPY[variant].confetti} originY={sheetTop + 96} /> : null}
     </View>
   </SmoothModal>;
 }
 
-function CelebrationCard({ onClose, onViewProfile }: { onClose: () => void; onViewProfile?: () => void }) {
+function CelebrationCard({ variant, onClose, onViewProfile }: { variant: Variant; onClose: () => void; onViewProfile?: () => void }) {
+  const copyText = COPY[variant];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const roll = useSharedValue(reduced ? 0 : 1);
@@ -87,19 +120,19 @@ function CelebrationCard({ onClose, onViewProfile }: { onClose: () => void; onVi
 
   return <View style={[styles.card, { paddingBottom: Math.max(insets.bottom, 12) + 18 }]}>
     <View style={styles.grip} />
-    <LinearGradient colors={['#EAF3FF', '#FFFFFF00']} start={{ x: .5, y: 0 }} end={{ x: .5, y: .62 }} style={StyleSheet.absoluteFill} pointerEvents="none" />
+    <LinearGradient colors={[copyText.wash, '#FFFFFF00']} start={{ x: .5, y: 0 }} end={{ x: .5, y: .62 }} style={StyleSheet.absoluteFill} pointerEvents="none" />
     <View style={styles.stage}>
-      <Reanimated.View style={[styles.halo, haloStyle]} />
-      <Reanimated.View style={[styles.badgeShadow, badge]}>
-        <Svg width={BADGE} height={BADGE} viewBox="0 0 24 24">
+      <Reanimated.View style={[styles.halo, { backgroundColor: copyText.halo }, haloStyle]} />
+      <Reanimated.View style={[styles.badgeShadow, { shadowColor: copyText.accent }, variant === 'elite' && styles.eliteShadow, badge]}>
+        {variant === 'elite' ? <EliteDiamond size={BADGE} /> : <Svg width={BADGE} height={BADGE} viewBox="0 0 24 24">
           <Path fill={BLUE} d={BADGE_PATH} />
           <Path d="m7.85 12 2.72 2.73 5.57-5.59" fill="none" stroke="#FFFFFF" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} />
-        </Svg>
+        </Svg>}
       </Reanimated.View>
     </View>
-    <Reanimated.Text style={[styles.kicker, kicker]}>CONGRATULATIONS</Reanimated.Text>
-    <Reanimated.Text accessibilityRole="header" style={[styles.title, title]}>You’re verified.</Reanimated.Text>
-    <Reanimated.Text style={[styles.body, body]}>More than five events and a friend to share them with. The blue tick now sits beside your name on your profile.</Reanimated.Text>
+    <Reanimated.Text style={[styles.kicker, { color: copyText.accent }, kicker]}>{copyText.kicker}</Reanimated.Text>
+    <Reanimated.Text accessibilityRole="header" style={[styles.title, title]}>{copyText.title}</Reanimated.Text>
+    <Reanimated.Text style={[styles.body, body]}>{copyText.body}</Reanimated.Text>
     <Reanimated.View style={[styles.actions, actions]}>
       {onViewProfile ? <SpringPressable accessibilityRole="button" onPress={onViewProfile} containerStyle={styles.primarySlot} style={styles.primary}><Ionicons name="person-circle-outline" size={19} color={colors.inverse} /><Text style={styles.primaryText}>See my profile</Text></SpringPressable> : null}
       <SpringPressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} containerStyle={styles.closeSlot} style={styles.closePill}><Ionicons name="close" size={18} color={colors.ink} /><Text style={styles.closeText}>Close</Text></SpringPressable>
@@ -125,15 +158,13 @@ const styles = StyleSheet.create({
   closePill: { height: 52, borderRadius: 999, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: '#E7E7E1' },
   closeText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   piece: { position: 'absolute' },
+  eliteShadow: { shadowOpacity: .18 },
 });
-
-// Brand blue first, with gold and ink accents so it reads as celebratory but still on-brand.
-const CONFETTI_COLORS = ['#1673E6', '#5FA2F5', '#B9D7FF', '#E2B455', '#F3D88C', '#11110F', '#FF8FAB'];
 const PIECES = 46;
 const DURATION = 2600;
 
 /** Strip confetti that bursts up from behind the badge, then tumbles and drifts down. */
-function Confetti({ originY: badgeY }: { originY: number }) {
+export function Confetti({ originY: badgeY, colors: palette }: { originY: number; colors: string[] }) {
   const reduced = useReducedMotion();
   const { width, height } = useWindowDimensions();
   const t = useSharedValue(0);
@@ -149,7 +180,7 @@ function Confetti({ originY: badgeY }: { originY: number }) {
       w: 5 + Math.random() * 5,
       h: 9 + Math.random() * 8,
       round: Math.random() < .22,
-      color: CONFETTI_COLORS[index % CONFETTI_COLORS.length],
+      color: palette[index % palette.length],
       delay: Math.random() * .08,
     };
   }));

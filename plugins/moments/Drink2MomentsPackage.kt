@@ -7,23 +7,39 @@ import android.content.*
 import android.graphics.*
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.text.TextPaint
 import android.text.TextUtils
+import android.util.AtomicFile
 import android.util.Base64
-import android.view.View
 import android.view.WindowManager
 import android.widget.RemoteViews
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
+import androidx.work.PeriodicWorkRequest
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.*
 import com.facebook.react.uimanager.ViewManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -31,14 +47,60 @@ import javax.crypto.spec.GCMParameterSpec
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 
+/**
+ * Moments home-screen widget.
+ *
+ * Data flow: the JS app exchanges its Supabase session for a scoped, read-only
+ * widget token (bound to that auth session server-side) and hands it to
+ * [MomentsStore.configure]. From then on the widget is self-sufficient:
+ * WorkManager refreshes it in the background, fetches up to 5 of the newest
+ * valid moments from the moments-widget edge function, downloads and
+ * downscales each thumbnail into app-private files, and writes a snapshot
+ * atomically. Rendering only ever reads local files, never remote URLs, and
+ * drops expired moments by their own expiry, even when the app never opens.
+ * A failed fetch never wipes the last good snapshot.
+ */
 private object MomentsStore {
   val executor = Executors.newSingleThreadExecutor()
-  private const val PERIODIC = 270101
-  private const val IMMEDIATE = 270102
+  private val lock = Any()
+  const val EXPIRE = "__PACKAGE__.MOMENTS_EXPIRE"
   private const val KEY = "drink2-moments-widget"
-  fun hasWidgets(c: Context) = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c,MomentsWidgetReceiver::class.java)).isNotEmpty()
-  fun prefs(c: Context) = c.getSharedPreferences(KEY, Context.MODE_PRIVATE)
-  private fun image(c: Context) = File(c.noBackupFilesDir, "moment-widget.jpg")
+  private const val PERIODIC_WORK = "drink2-moments-widget-periodic"
+  private const val NOW_WORK = "drink2-moments-widget-now"
+  private const val LEGACY_PERIODIC = 270101
+  private const val LEGACY_IMMEDIATE = 270102
+  private const val MAX_POSTS = 5
+  private const val IMAGE_EDGE = 480
+  // ARGB tile bytes travel through Binder with every RemoteViews update; keep
+  // them far below the ~1 MB transaction limit (360^2 * 4 = ~518 KB).
+  private const val TILE_PX = 360
+  private const val TILE_PX_FALLBACK = 220
+  // Author chip avatar: a tiny circle-cropped PNG (~37 KB decoded), drawn into
+  // the tile itself, so it adds nothing to the RemoteViews bitmap budget.
+  private const val AVATAR_PX = 96
+  private val AVATAR_FILE = Regex("a-[0-9a-f]{32}\\.png")
+  private val HEX_COLOR = Regex("#[0-9A-Fa-f]{6}")
+  private val GOOGLE_HOST = Regex("lh[0-9]+\\.googleusercontent\\.com")
+  private val ID = Regex("[0-9a-fA-F-]{36}")
+  private val running = AtomicBoolean(false)
+  @Volatile private var again = false
+
+  fun widgetIds(c: Context): IntArray = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, MomentsWidgetReceiver::class.java)) ?: IntArray(0)
+  fun hasWidgets(c: Context) = widgetIds(c).isNotEmpty()
+  fun prefs(c: Context): SharedPreferences = c.getSharedPreferences(KEY, Context.MODE_PRIVATE)
+  private fun dir(c: Context) = File(c.noBackupFilesDir, "moments-widget").apply { mkdirs() }
+  private fun snapshotFile(c: Context) = AtomicFile(File(dir(c), "snapshot.json"))
+  private fun imageFile(c: Context, id: String) = File(dir(c), "m-${id.filter { it.isLetterOrDigit() || it == '-' }.take(64)}.jpg")
+  /** Cached per avatar URL (URLs carry a ?v= version), shared by all of one author's moments. */
+  private fun avatarFile(c: Context, url: String): File {
+    // Signed storage URLs get a new token every fetch; key those by path alone.
+    val key = if (url.contains("/storage/v1/object/sign/")) url.substringBefore('?') else url
+    val hash = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    return File(dir(c), "a-${hash.take(32)}.png")
+  }
+  /** JSON null reads as the string "null" through optString; treat it as absent. */
+  private fun JSONObject.text(name: String): String? = if (!has(name) || isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
+
   private fun key(): SecretKey {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     (store.getKey(KEY, null) as? SecretKey)?.let { return it }
@@ -56,152 +118,391 @@ private object MomentsStore {
     val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12))) }
     return String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
   }
-  @Synchronized fun configure(c: Context, endpoint: String, token: String, owner: String) {
+
+  /** True when a readable token is stored for [owner]. */
+  fun configuredFor(c: Context, owner: String): Boolean {
+    val p = prefs(c)
+    val sealed = p.getString("token", null) ?: return false
+    if (p.getString("owner", null) != owner) return false
+    // Shared preferences can be restored from a cloud backup onto a new phone
+    // whose Keystore lacks the key. Such a token can never be read again.
+    return try { unseal(sealed).length == 64 } catch (_: Exception) { dropToken(c, sealed); false }
+  }
+
+  fun configure(c: Context, endpoint: String, token: String, owner: String) {
     val uri = Uri.parse(endpoint)
     require(uri.scheme == "https" && uri.host == "aanlrvuwtmunkbmejoeg.supabase.co" && uri.path == "/functions/v1/moments-widget")
     require(token.matches(Regex("[0-9a-f]{64}")))
-    if (prefs(c).getString("owner", "") != owner) { prefs(c).edit().clear().commit(); image(c).delete() }
-    prefs(c).edit().putString("endpoint", endpoint).putString("token", seal(token)).putString("owner", owner).commit()
-    schedule(c)
+    synchronized(lock) {
+      val p = prefs(c)
+      if (p.getString("owner", "") != owner) { p.edit().clear().commit(); wipeFiles(c) }
+      p.edit().putString("endpoint", endpoint).putString("token", seal(token)).putString("owner", owner).remove("post").remove("expires").commit()
+    }
+    File(c.noBackupFilesDir, "moment-widget.jpg").delete() // pre-snapshot builds
+    schedule(c, immediate = false)
+    render(c)
   }
-  @Synchronized fun clear(c: Context) {
-    prefs(c).edit().clear().commit(); image(c).delete()
+  fun clear(c: Context) {
+    synchronized(lock) { prefs(c).edit().clear().commit(); wipeFiles(c) }
     cancel(c)
     render(c)
   }
+  private fun dropToken(c: Context, sealed: String) {
+    synchronized(lock) {
+      val p = prefs(c)
+      if (p.getString("token", null) == sealed) { p.edit().clear().commit(); wipeFiles(c) }
+    }
+  }
+  private fun wipeFiles(c: Context) {
+    dir(c).listFiles()?.forEach { it.delete() }
+    File(c.noBackupFilesDir, "moment-widget.jpg").delete()
+  }
+
+  private fun cancelLegacyJobs(c: Context) {
+    runCatching {
+      val scheduler = c.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+      scheduler.cancel(LEGACY_PERIODIC); scheduler.cancel(LEGACY_IMMEDIATE)
+    }
+  }
+  private fun expiryIntent(c: Context, flags: Int): PendingIntent? =
+    PendingIntent.getBroadcast(c, 2701, Intent(c, MomentsWidgetReceiver::class.java).setAction(EXPIRE), flags or PendingIntent.FLAG_IMMUTABLE)
   fun cancel(c: Context) {
-    val scheduler = c.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-    scheduler.cancel(PERIODIC); scheduler.cancel(IMMEDIATE)
+    cancelLegacyJobs(c)
+    runCatching { WorkManager.getInstance(c).cancelUniqueWork(PERIODIC_WORK); WorkManager.getInstance(c).cancelUniqueWork(NOW_WORK) }
+    expiryIntent(c, PendingIntent.FLAG_NO_CREATE)?.let { (c.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(it) }
   }
-  fun schedule(c: Context, immediate: Boolean = true) {
+  /** Background refresh every 15 minutes (WorkManager survives reboots), plus an optional one-off refresh now. */
+  fun schedule(c: Context, immediate: Boolean = true, replace: Boolean = false) {
+    cancelLegacyJobs(c)
     if (!prefs(c).contains("token") || !hasWidgets(c)) return
-    val scheduler = c.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-    val service = ComponentName(c, MomentsWidgetJob::class.java)
-    scheduler.schedule(JobInfo.Builder(PERIODIC, service).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-      .setPeriodic(15 * 60 * 1000L).setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
-    if (immediate) scheduler.schedule(JobInfo.Builder(IMMEDIATE, service).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(0).build())
+    runCatching {
+      val manager = WorkManager.getInstance(c)
+      val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+      manager.enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.KEEP,
+        PeriodicWorkRequest.Builder(MomentsWidgetWorker::class.java, 15, TimeUnit.MINUTES)
+          .setConstraints(online).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES).build())
+      if (immediate) manager.enqueueUniqueWork(NOW_WORK, if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+        OneTimeWorkRequest.Builder(MomentsWidgetWorker::class.java)
+          .setConstraints(online).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build())
+    }
   }
+
+  /** Refreshes the snapshot. Concurrent callers coalesce into one extra pass. False means "retry later". */
   fun refresh(c: Context): Boolean {
-    if (!hasWidgets(c)) return true
-    val encrypted = prefs(c).getString("token", null) ?: return false.also { render(c) }
-    val endpoint = prefs(c).getString("endpoint", null) ?: return false
+    var ok = true
+    while (true) {
+      if (!running.compareAndSet(false, true)) { again = true; return true }
+      try { again = false; ok = refreshOnce(c) } finally { running.set(false) }
+      if (!again) return ok
+    }
+  }
+
+  private fun refreshOnce(c: Context): Boolean {
+    val p = prefs(c)
+    val sealed = p.getString("token", null)
+    val endpoint = p.getString("endpoint", null)
+    if (sealed == null || endpoint == null || !hasWidgets(c)) { render(c); return true }
+    val owner = p.getString("owner", "") ?: ""
+    val token = try { unseal(sealed) } catch (_: Exception) { dropToken(c, sealed); render(c); return true }
     try {
       val connection = URL(endpoint).openConnection() as HttpURLConnection
-      connection.connectTimeout = 8_000; connection.readTimeout = 8_000
-      connection.requestMethod = "POST"; connection.doOutput = true
-      connection.setRequestProperty("Authorization", "Bearer ${unseal(encrypted)}")
-      connection.setRequestProperty("Content-Type", "application/json")
-      connection.outputStream.use { it.write("{}".toByteArray()) }
-      val response = try {
-        if (connection.responseCode == 401) {
-          synchronized(this) { if (prefs(c).getString("token", "") == encrypted) clear(c) }
-          return false
-        }
-        if (connection.responseCode != 200) throw IllegalStateException("Widget unavailable")
-        JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+      val response: Pair<Int, String?> = try {
+        connection.connectTimeout = 10_000; connection.readTimeout = 10_000
+        connection.requestMethod = "POST"; connection.doOutput = true; connection.useCaches = false
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.outputStream.use { it.write("{}".toByteArray()) }
+        val code = connection.responseCode
+        Pair(code, if (code == 200) connection.inputStream.use { String(it.readBytesLimited(256 * 1024), Charsets.UTF_8) } else null)
       } finally { connection.disconnect() }
-      val post = response.optJSONObject("post")
-      var bytes: ByteArray? = null
-      if (post != null) {
-        val url = Uri.parse(post.getString("image_url"))
-        require(url.scheme == "https" && url.host == "aanlrvuwtmunkbmejoeg.supabase.co")
-        val photo = URL(url.toString()).openConnection() as HttpURLConnection
-        photo.connectTimeout = 8_000; photo.readTimeout = 8_000; photo.instanceFollowRedirects = false
-        try {
-          require(photo.responseCode == 200)
-          bytes = photo.inputStream.use { it.readBytesLimited(2 * 1024 * 1024) }
-        } finally { photo.disconnect() }
+      val code = response.first
+      val body = response.second
+      if (code == 401 || code == 403) {
+        // The auth session behind this token ended (sign-out, revoked or
+        // replaced). Drop it along with its private photos; the app reconnects
+        // the widget on its next foreground while the user is still signed in.
+        dropToken(c, sealed); render(c); return true
       }
-      synchronized(this) {
-        // Logout/account switching can happen during either HTTP request.
-        if (prefs(c).getString("token", "") != encrypted) return false
-        if (post == null) {
-          image(c).delete(); prefs(c).edit().remove("post").remove("expires").commit()
-        } else {
-          val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-          BitmapFactory.decodeByteArray(bytes!!,0,bytes!!.size,bounds)
-          require(bounds.outWidth in 1..16000 && bounds.outHeight in 1..16000)
-          val options = BitmapFactory.Options().apply {
-            inSampleSize = 1
-            while (bounds.outWidth / inSampleSize > 1200 || bounds.outHeight / inSampleSize > 1200) inSampleSize *= 2
-          }
-          val bitmap = BitmapFactory.decodeByteArray(bytes!!, 0, bytes!!.size,options) ?: throw IllegalArgumentException("Bad thumbnail")
-          try {
-            val scale = 600f / maxOf(bitmap.width, bitmap.height)
-            val small = Bitmap.createScaledBitmap(bitmap, (bitmap.width * minOf(1f,scale)).toInt().coerceAtLeast(1), (bitmap.height * minOf(1f,scale)).toInt().coerceAtLeast(1), true)
-            try { image(c).outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 86, it) } }
-            finally { if (small !== bitmap) small.recycle() }
-          } finally { bitmap.recycle() }
-          prefs(c).edit().putString("post", post.toString()).putLong("expires", post.getLong("expires_ms")).commit()
-          val intent = Intent(c, MomentsWidgetReceiver::class.java).setAction("__PACKAGE__.MOMENTS_EXPIRE")
-          val pending = PendingIntent.getBroadcast(c, 2701, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-          (c.getSystemService(Context.ALARM_SERVICE) as AlarmManager).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, post.getLong("expires_ms"), pending)
+      if (code != 200 || body == null) throw IOException("Widget HTTP $code")
+      val json = JSONObject(body)
+      val now = System.currentTimeMillis()
+      // Expiry is server time. Correct for a wrong device clock, which would
+      // otherwise hide fresh moments or keep showing expired ones.
+      val serverMs = json.optLong("server_ms", 0L)
+      val skew = if (serverMs > 0L) now - serverMs else 0L
+      val list = json.optJSONArray("posts") ?: JSONArray().apply { json.optJSONObject("post")?.let { put(it) } }
+      val host = Uri.parse(endpoint).host
+      val fresh = JSONArray()
+      var wanted = 0
+      for (i in 0 until minOf(list.length(), MAX_POSTS)) {
+        val post = list.optJSONObject(i) ?: continue
+        val id = post.optString("id")
+        if (!id.matches(ID)) continue
+        val expires = post.optLong("expires_ms", 0L) + skew
+        if (expires <= now) continue
+        wanted++
+        val file = imageFile(c, id)
+        if (!file.exists() || file.length() == 0L) {
+          if (runCatching { download(post.optString("image_url"), host, file) }.isFailure) continue
         }
-        render(c)
+        val item = JSONObject().put("id", id).put("author", post.optString("author")).put("kind", post.optString("kind")).put("expires_ms", expires)
+        // Author avatar (newer servers only). Any failure falls back to the initial.
+        post.text("avatar_url")?.let { url ->
+          val avatar = avatarFile(c, url)
+          if ((avatar.exists() && avatar.length() > 0L) || runCatching { downloadAvatar(url, host, avatar) }.isSuccess) item.put("avatar", avatar.name)
+        }
+        post.text("avatar_color")?.takeIf { it.matches(HEX_COLOR) }?.let { item.put("avatar_color", it) }
+        post.text("avatar_ink")?.takeIf { it.matches(HEX_COLOR) }?.let { item.put("avatar_ink", it) }
+        fresh.put(item)
       }
+      // Moments exist but no photo could be fetched: keep the last good snapshot.
+      if (wanted > 0 && fresh.length() == 0) throw IOException("Widget thumbnails unavailable")
+      synchronized(lock) {
+        // Sign-out or account switching can happen during the HTTP requests.
+        if (p.getString("token", null) != sealed) return true
+        writeSnapshot(c, JSONObject().put("owner", owner).put("fetched_ms", now).put("posts", fresh))
+        p.edit().putLong("ok_ms", now).remove("error_ms").commit()
+        val keep = (0 until fresh.length()).flatMap { val item = fresh.getJSONObject(it); listOfNotNull(imageFile(c, item.getString("id")).name, item.text("avatar")) }.toSet()
+        dir(c).listFiles()?.forEach { if ((it.name.startsWith("m-") || it.name.startsWith("a-")) && it.name !in keep) it.delete() }
+      }
+      render(c)
       return true
-    } catch (_: Exception) { render(c); return false }
+    } catch (_: Exception) {
+      synchronized(lock) { if (p.getString("token", null) == sealed) p.edit().putLong("error_ms", System.currentTimeMillis()).commit() }
+      render(c)
+      return false
+    }
   }
-  @Synchronized fun render(c: Context) {
-    val manager = AppWidgetManager.getInstance(c)
-    val ids = manager.getAppWidgetIds(ComponentName(c, MomentsWidgetReceiver::class.java))
-    val stored = prefs(c).getString("post", null)
-    val post = if (stored != null && prefs(c).getLong("expires", 0)>System.currentTimeMillis()) runCatching { JSONObject(stored) }.getOrNull() else null
-    val bitmap = if (post != null && image(c).exists()) BitmapFactory.decodeFile(image(c).absolutePath) else null
-    // Launcher grid cells are often rectangular. Draw a square once and fit it
-    // inside the allotted area so every launcher preserves the product shape.
+
+  /** Downloads a thumbnail, center-crops it to a small square and stores a JPEG atomically. */
+  private fun fetchBytes(url: String, limit: Int): ByteArray {
+    val photo = URL(url).openConnection() as HttpURLConnection
+    try {
+      photo.connectTimeout = 10_000; photo.readTimeout = 15_000; photo.instanceFollowRedirects = false
+      require(photo.responseCode == 200)
+      return photo.inputStream.use { it.readBytesLimited(limit) }
+    } finally { photo.disconnect() }
+  }
+  private fun moveInto(temp: File, target: File) {
+    if (!temp.renameTo(target)) { target.delete(); if (!temp.renameTo(target)) { temp.delete(); throw IOException("Move failed") } }
+  }
+
+  /** Downloads an author avatar (own storage or Google only) and stores a small circle-cropped PNG. */
+  private fun downloadAvatar(url: String, host: String?, target: File) {
+    val uri = Uri.parse(url)
+    require(uri.scheme == "https" && host != null && (uri.host == host || uri.host?.matches(GOOGLE_HOST) == true))
+    val bytes = fetchBytes(url, 3 * 1024 * 1024)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    require(bounds.outWidth in 1..8000 && bounds.outHeight in 1..8000)
+    val options = BitmapFactory.Options().apply {
+      inSampleSize = 1
+      while (bounds.outWidth / (inSampleSize * 2) >= AVATAR_PX && bounds.outHeight / (inSampleSize * 2) >= AVATAR_PX) inSampleSize *= 2
+    }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: throw IOException("Bad avatar")
+    try {
+      val side = minOf(decoded.width, decoded.height)
+      val circle = Bitmap.createBitmap(AVATAR_PX, AVATAR_PX, Bitmap.Config.ARGB_8888)
+      try {
+        val left = (decoded.width - side) / 2f; val top = (decoded.height - side) / 2f
+        val scale = AVATAR_PX.toFloat() / side
+        val shader = BitmapShader(decoded, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(Matrix().apply { setTranslate(-left, -top); postScale(scale, scale) }) }
+        Canvas(circle).drawCircle(AVATAR_PX / 2f, AVATAR_PX / 2f, AVATAR_PX / 2f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader })
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        temp.outputStream().use { if (!circle.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("Encode failed") }
+        moveInto(temp, target)
+      } finally { circle.recycle() }
+    } finally { decoded.recycle() }
+  }
+
+  private fun download(url: String, host: String?, target: File) {
+    val uri = Uri.parse(url)
+    require(uri.scheme == "https" && host != null && uri.host == host)
+    val bytes = fetchBytes(url, 6 * 1024 * 1024)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    require(bounds.outWidth in 1..16000 && bounds.outHeight in 1..16000)
+    val options = BitmapFactory.Options().apply {
+      inSampleSize = 1
+      while (bounds.outWidth / (inSampleSize * 2) >= IMAGE_EDGE && bounds.outHeight / (inSampleSize * 2) >= IMAGE_EDGE) inSampleSize *= 2
+    }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: throw IOException("Bad thumbnail")
+    try {
+      val side = minOf(decoded.width, decoded.height)
+      val edge = minOf(IMAGE_EDGE, side)
+      val square = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888)
+      try {
+        val left = (decoded.width - side) / 2; val top = (decoded.height - side) / 2
+        Canvas(square).drawBitmap(decoded, Rect(left, top, left + side, top + side), Rect(0, 0, edge, edge), Paint(Paint.FILTER_BITMAP_FLAG))
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        temp.outputStream().use { if (!square.compress(Bitmap.CompressFormat.JPEG, 85, it)) throw IOException("Encode failed") }
+        moveInto(temp, target)
+      } finally { square.recycle() }
+    } finally { decoded.recycle() }
+  }
+
+  private fun writeSnapshot(c: Context, snapshot: JSONObject) {
+    val file = snapshotFile(c)
+    val out = file.startWrite()
+    try { out.write(snapshot.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(out) }
+    catch (e: Exception) { file.failWrite(out); throw e }
+  }
+  private fun readSnapshot(c: Context): JSONObject? {
+    val file = snapshotFile(c)
+    if (!file.baseFile.exists()) return null
+    return runCatching { JSONObject(String(file.readFully(), Charsets.UTF_8)) }.getOrNull()
+  }
+
+  /** Draws the newest non-expired cached moment, or a clear signed-out / empty / error / loading state. */
+  fun render(c: Context) {
+    val ids = widgetIds(c)
+    if (ids.isEmpty()) return
+    val now = System.currentTimeMillis()
+    var shown: JSONObject? = null
+    var bitmap: Bitmap? = null
+    var avatarBitmap: Bitmap? = null
+    var title = "Moments"
+    var lines = listOf<String>()
+    synchronized(lock) {
+      val p = prefs(c)
+      val signedIn = p.contains("token")
+      val snapshot = if (signedIn) readSnapshot(c) else null
+      val posts = snapshot?.optJSONArray("posts")
+      if (posts != null) {
+        for (i in 0 until posts.length()) {
+          val item = posts.optJSONObject(i) ?: continue
+          if (item.optLong("expires_ms", 0L) <= now) continue
+          val file = imageFile(c, item.optString("id"))
+          val decoded = if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+          if (decoded != null) {
+            shown = item; bitmap = decoded
+            item.text("avatar")?.takeIf { it.matches(AVATAR_FILE) }?.let { name ->
+              val avatar = File(dir(c), name)
+              if (avatar.exists()) avatarBitmap = runCatching { BitmapFactory.decodeFile(avatar.absolutePath) }.getOrNull()
+            }
+            break
+          }
+        }
+      }
+      val failing = p.getLong("error_ms", 0L) > p.getLong("ok_ms", 0L)
+      if (bitmap == null) {
+        if (!signedIn) lines = listOf("Open drink2 and sign in", "to see friends' moments")
+        else if (snapshot != null) { title = "No new moments"; lines = if (failing) listOf("Can't refresh right now", "Tap to open drink2") else listOf("Friends' moments", "will show up here") }
+        else if (failing) { title = "Can't load moments"; lines = listOf("Check your connection", "or tap to open drink2") }
+        else { title = "Loading moments"; lines = listOf("Your circle, right here.") }
+      }
+    }
+    val post = shown
+    val photo = bitmap
+    val avatar = avatarBitmap
+    // Re-render right after the shown moment expires so it never lingers.
+    val alarm = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    if (post != null) expiryIntent(c, PendingIntent.FLAG_UPDATE_CURRENT)?.let { runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, post.optLong("expires_ms") + 1_000L, it) } }
+    else expiryIntent(c, PendingIntent.FLAG_NO_CREATE)?.let { alarm.cancel(it) }
+
+    val link = "drink2://moments" + (if (post != null) "/${post.optString("id")}" else "")
+    val description = if (post != null) "Moment from ${post.optString("author")}. Tap to open." else "$title. ${lines.joinToString(" ")}"
+    try {
+      for (size in intArrayOf(maxTileSize(c), TILE_PX_FALLBACK)) {
+        val tile = drawTile(size, photo, avatar, post, title, lines)
+        try {
+          val manager = AppWidgetManager.getInstance(c)
+          for (id in ids) {
+            val views = RemoteViews(c.packageName, R.layout.moments_widget)
+            views.setImageViewBitmap(R.id.moments_photo, tile)
+            views.setContentDescription(R.id.moments_photo, description)
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link), c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            views.setOnClickPendingIntent(R.id.moments_root, PendingIntent.getActivity(c, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            manager.updateAppWidget(id, views)
+          }
+          return
+        } catch (_: Exception) {
+          // Usually TransactionTooLargeException: retry once with a smaller tile.
+        } finally { tile.recycle() }
+      }
+    } finally { photo?.recycle(); avatar?.recycle() }
+  }
+
+  private fun maxTileSize(c: Context): Int {
+    // The RemoteViews bitmap budget is based on the physical display.
     @Suppress("DEPRECATION")
-    val displayMode = c.getSystemService(WindowManager::class.java).defaultDisplay.mode
-    // The RemoteViews bitmap budget uses the physical display, even when an
-    // emulator or accessibility setting overrides the app's logical resolution.
-    val pixelSize = minOf(512, kotlin.math.sqrt(.75 * displayMode.physicalWidth * displayMode.physicalHeight).toInt()).coerceAtLeast(64)
-    val tile = Bitmap.createBitmap(pixelSize, pixelSize, Bitmap.Config.ARGB_8888)
+    val mode = runCatching { c.getSystemService(WindowManager::class.java).defaultDisplay.mode }.getOrNull() ?: return TILE_PX_FALLBACK
+    return minOf(TILE_PX, kotlin.math.sqrt(.5 * mode.physicalWidth * mode.physicalHeight).toInt()).coerceAtLeast(96)
+  }
+
+  private fun drawTile(size: Int, bitmap: Bitmap?, avatar: Bitmap?, post: JSONObject?, title: String, lines: List<String>): Bitmap {
+    val tile = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(tile)
-    canvas.scale(pixelSize / 600f, pixelSize / 600f)
+    canvas.scale(size / 600f, size / 600f)
     val bounds = RectF(0f, 0f, 600f, 600f)
     canvas.clipPath(Path().apply { addRoundRect(bounds, 84f, 84f, Path.Direction.CW) })
-    canvas.drawColor(Color.rgb(20,20,20))
+    canvas.drawColor(Color.rgb(20, 20, 20))
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.WHITE; textSize=44f; typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL) }
+    val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 44f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
     if (bitmap != null) {
-      val side = minOf(bitmap.width,bitmap.height)
-      val left=(bitmap.width-side)/2; val top=(bitmap.height-side)/2
-      canvas.drawBitmap(bitmap,Rect(left,top,left+side,top+side),bounds,paint)
-      paint.shader=LinearGradient(0f,360f,0f,600f,intArrayOf(Color.TRANSPARENT,0xC9000000.toInt()),null,Shader.TileMode.CLAMP)
-      canvas.drawRect(bounds,paint)
-      canvas.drawText(TextUtils.ellipsize(post?.optString("author") ?: "",label,504f,TextUtils.TruncateAt.END).toString(),48f,548f,label)
-      if (post?.optString("kind")=="video") { label.textSize=40f; canvas.drawText("▶",504f,88f,label) }
+      val side = minOf(bitmap.width, bitmap.height)
+      val left = (bitmap.width - side) / 2; val top = (bitmap.height - side) / 2
+      canvas.drawBitmap(bitmap, Rect(left, top, left + side, top + side), bounds, paint)
+      paint.shader = LinearGradient(0f, 360f, 0f, 600f, intArrayOf(Color.TRANSPARENT, 0xC9000000.toInt()), null, Shader.TileMode.CLAMP)
+      canvas.drawRect(bounds, paint)
+      val author = post?.optString("author")?.trim() ?: ""
+      drawAuthorChip(canvas, avatar, author, post)
+      label.textSize = 38f
+      label.setShadowLayer(6f, 0f, 1f, 0x66000000)
+      canvas.drawText(TextUtils.ellipsize(author, label, 426f, TextUtils.TruncateAt.END).toString(), 126f, 545f, label)
+      label.clearShadowLayer()
+      if (post?.optString("kind") == "video") { label.textSize = 40f; canvas.drawText("▶", 504f, 88f, label) }
     } else {
-      label.textAlign=Paint.Align.CENTER; label.textSize=56f
-      canvas.drawText("Moments",300f,290f,label)
-      label.textSize=28f; label.color=0xFFAFAFAB.toInt()
-      canvas.drawText("Your circle, right here.",300f,344f,label)
+      label.textAlign = Paint.Align.CENTER; label.textSize = 52f
+      val top = 300f - lines.size * 22f
+      canvas.drawText(TextUtils.ellipsize(title, label, 520f, TextUtils.TruncateAt.END).toString(), 300f, top, label)
+      label.textSize = 30f; label.color = 0xFFAFAFAB.toInt()
+      lines.forEachIndexed { index, line -> canvas.drawText(TextUtils.ellipsize(line, label, 520f, TextUtils.TruncateAt.END).toString(), 300f, top + 56f + index * 42f, label) }
     }
-    try { for (id in ids) {
-      val views = RemoteViews(c.packageName, R.layout.moments_widget)
-      views.setImageViewBitmap(R.id.moments_photo,tile)
-      views.setContentDescription(R.id.moments_photo,if(bitmap!=null) "Moment from ${post?.optString("author")}" else "Moments. Your circle, right here.")
-      val link = "drink2://moments" + (if (bitmap != null) "/${post?.optString("id")}" else "")
-      val intent = Intent(Intent.ACTION_VIEW,Uri.parse(link),c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      views.setOnClickPendingIntent(R.id.moments_root,PendingIntent.getActivity(c,id,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-      runCatching { manager.updateAppWidget(id,views) }
-    } } finally { bitmap?.recycle(); tile.recycle() }
+    return tile
   }
+
+  /** Small author avatar in the bottom-left corner (~1/10 of the tile) with a thin white ring and a soft shadow; initial when there is no photo. */
+  private fun drawAuthorChip(canvas: Canvas, avatar: Bitmap?, author: String, post: JSONObject?) {
+    val cx = 80f; val cy = 532f; val r = 30f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    paint.color = 0x40000000; canvas.drawCircle(cx, cy + 2f, r + 6f, paint)
+    if (avatar != null) {
+      canvas.drawBitmap(avatar, null, RectF(cx - r, cy - r, cx + r, cy + r), paint)
+    } else {
+      val fill = post?.text("avatar_color")?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+      val ink = post?.text("avatar_ink")?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+      paint.color = fill ?: Color.rgb(58, 58, 60); canvas.drawCircle(cx, cy, r, paint)
+      val initial = if (author.isEmpty()) "?" else author.substring(0, author.offsetByCodePoints(0, 1)).uppercase()
+      val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (fill != null) ink ?: Color.rgb(40, 40, 40) else Color.WHITE
+        textSize = 30f; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+      }
+      canvas.drawText(initial, cx, cy - (text.descent() + text.ascent()) / 2f, text)
+    }
+    paint.style = Paint.Style.STROKE; paint.strokeWidth = 3.5f; paint.color = 0xF2FFFFFF.toInt()
+    canvas.drawCircle(cx, cy, r, paint)
+  }
+
   private fun java.io.InputStream.readBytesLimited(limit: Int): ByteArray {
     val out = java.io.ByteArrayOutputStream()
     val buffer = ByteArray(8192)
-    while (true) { val count = read(buffer); if (count<0) break; require(out.size()+count<=limit); out.write(buffer,0,count) }
+    while (true) { val count = read(buffer); if (count < 0) break; if (out.size() + count > limit) throw IOException("Response too large"); out.write(buffer, 0, count) }
     return out.toByteArray()
   }
 }
 
 class MomentsWidgetReceiver : AppWidgetProvider() {
+  override fun onEnabled(c: Context) { MomentsStore.schedule(c) }
   override fun onDisabled(c: Context) { MomentsStore.cancel(c) }
   override fun onUpdate(c: Context, manager: AppWidgetManager, ids: IntArray) { MomentsStore.render(c); MomentsStore.schedule(c) }
+  override fun onAppWidgetOptionsChanged(c: Context, manager: AppWidgetManager, id: Int, options: Bundle) { MomentsStore.render(c) }
   override fun onReceive(c: Context, intent: Intent) {
-    super.onReceive(c,intent)
-    if (intent.action == "__PACKAGE__.MOMENTS_EXPIRE") { MomentsStore.render(c); MomentsStore.schedule(c) }
-    if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) MomentsStore.schedule(c)
+    super.onReceive(c, intent)
+    when (intent.action) {
+      MomentsStore.EXPIRE -> { MomentsStore.render(c); MomentsStore.schedule(c, replace = true) }
+      Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> { MomentsStore.render(c); MomentsStore.schedule(c) }
+    }
   }
 }
 // Preserve Expo's complete notification/token handling, with a native widget
@@ -210,35 +511,61 @@ class MomentsFirebaseMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
     try { super.onMessageReceived(remoteMessage) } finally {
       val kind = remoteMessage.data["notificationKind"] ?: runCatching { JSONObject(remoteMessage.data["body"] ?: "{}").optString("notificationKind") }.getOrDefault("")
-      if (kind == "moment-post" || kind == "moment-reaction") MomentsStore.schedule(applicationContext)
+      if (kind == "moment-post" || kind == "moment-reaction") MomentsStore.schedule(applicationContext, replace = true)
     }
   }
 }
+class MomentsWidgetWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+  override fun doWork(): ListenableWorker.Result {
+    if (!MomentsStore.hasWidgets(applicationContext)) return ListenableWorker.Result.success()
+    if (MomentsStore.refresh(applicationContext)) return ListenableWorker.Result.success()
+    return if (runAttemptCount < 4) ListenableWorker.Result.retry() else ListenableWorker.Result.success()
+  }
+}
+// Older builds scheduled this JobService directly. It stays registered so a job
+// left behind by an app update hands over to WorkManager instead of failing.
 class MomentsWidgetJob : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    MomentsStore.executor.execute { val ok = MomentsStore.refresh(applicationContext); jobFinished(params,!ok) }
-    return true
+    MomentsStore.schedule(applicationContext)
+    return false
   }
-  override fun onStopJob(params: JobParameters) = true
+  override fun onStopJob(params: JobParameters) = false
 }
 class Drink2MomentsModule(private val c: ReactApplicationContext) : ReactContextBaseJavaModule(c) {
   override fun getName() = "Drink2Moments"
   @ReactMethod fun configure(endpoint: String, token: String, owner: String, promise: Promise) {
     try {
-      MomentsStore.configure(c,endpoint,token,owner)
-      MomentsStore.executor.execute { MomentsStore.refresh(c) }
+      MomentsStore.configure(c, endpoint, token, owner)
+      MomentsStore.executor.execute { if (!MomentsStore.refresh(c)) MomentsStore.schedule(c) }
       promise.resolve(true)
-    } catch(e: Exception) { promise.reject("MOMENTS_WIDGET",e.message,e) }
+    } catch (e: Exception) { promise.reject("MOMENTS_WIDGET", e.message, e) }
   }
-  @ReactMethod fun clear(promise: Promise) { try { MomentsStore.clear(c); promise.resolve(true) } catch(e: Exception) { promise.reject("MOMENTS_WIDGET",e.message,e) } }
-  @ReactMethod fun refresh(promise: Promise) { MomentsStore.executor.execute { promise.resolve(MomentsStore.refresh(c)) } }
+  @ReactMethod fun clear(promise: Promise) { try { MomentsStore.clear(c); promise.resolve(true) } catch (e: Exception) { promise.reject("MOMENTS_WIDGET", e.message, e) } }
+  @ReactMethod fun refresh(promise: Promise) {
+    MomentsStore.executor.execute {
+      val ok = try { MomentsStore.refresh(c) } catch (_: Exception) { false }
+      if (!ok) MomentsStore.schedule(c)
+      promise.resolve(ok)
+    }
+  }
+  /** Lets JS reconnect the widget whenever the native token is missing, unreadable or belongs to someone else. */
+  @ReactMethod fun status(owner: String, promise: Promise) {
+    MomentsStore.executor.execute {
+      try {
+        val map = Arguments.createMap()
+        map.putBoolean("configured", MomentsStore.configuredFor(c, owner))
+        map.putInt("widgets", MomentsStore.widgetIds(c).size)
+        promise.resolve(map)
+      } catch (e: Exception) { promise.reject("MOMENTS_WIDGET", e.message, e) }
+    }
+  }
   @ReactMethod fun requestPin(promise: Promise) {
     val manager = AppWidgetManager.getInstance(c)
-    if (Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported) promise.resolve(manager.requestPinAppWidget(ComponentName(c,MomentsWidgetReceiver::class.java),null,null))
+    if (Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported) promise.resolve(manager.requestPinAppWidget(ComponentName(c, MomentsWidgetReceiver::class.java), null, null))
     else promise.resolve(false)
   }
 }
 class Drink2MomentsPackage : ReactPackage {
   override fun createNativeModules(c: ReactApplicationContext): List<NativeModule> = listOf(Drink2MomentsModule(c))
-  override fun createViewManagers(c: ReactApplicationContext): List<ViewManager<*,*>> = emptyList()
+  override fun createViewManagers(c: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
 }

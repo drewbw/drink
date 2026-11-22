@@ -10,6 +10,8 @@ export type Profile = {
   location: string | null;
   favourite_drink: string | null;
   is_elite: boolean;
+  /** Elite members only; the server forces it false for anyone without Elite. */
+  show_elite_badge?: boolean;
   profile_visibility: ProfileVisibility;
   message_access?: MessageAccess;
   allow_friend_requests: boolean;

@@ -3,12 +3,14 @@ import { ModalPresence } from '../components/SmoothModal';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, AppState, BackHandler, PanResponder, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type FlatListProps } from 'react-native';
+import { SwipePage } from '../components/SwipePage';
+import { ActivityIndicator, Animated, AppState, BackHandler, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type FlatListProps } from 'react-native';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
-import { goHomeSafely, slideHomeFromMoments } from '../navigation/actions';
+import { slideHomeFromMoments } from '../navigation/actions';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { Boop } from '../components/Motion';
 import * as Haptics from 'expo-haptics';
 import { MomentMedia } from '../components/MomentMedia';
 import { MomentActivitySheet, MomentSettingsSheet, MomentSheet, momentSheetStyles as sheet } from '../components/MomentSheets';
@@ -26,7 +28,8 @@ import { AppAlert as Alert } from '../lib/dialogs';
 import { errorText } from '../lib/errors';
 import { getFriends, type FriendProfile } from '../lib/friends';
 import { getSessionUser, supabase } from '../lib/supabase';
-import { deleteMoment, downloadMoment, getMomentSettings, getMomentSummary, getMoments, markMomentSeen, reactToMoment, reportMoment, setMomentRelation, type Moment, type MomentFeedMode, type MomentSettings, type MomentSummary } from '../lib/moments';
+import { MomentCaptionSheet } from '../components/MomentCaptionSheet';
+import { deleteMoment, downloadMoment, getMomentSettings, getMomentSummary, getMoments, markMomentSeen, reactToMoment, reportMoment, setMomentRelation, updateMomentCaption, type Moment, type MomentFeedMode, type MomentSettings, type MomentSummary } from '../lib/moments';
 import { mergeRecentEmoji, validMomentEmoji } from '../lib/momentDesign';
 import { syncMomentWidget } from '../lib/momentWidget';
 import { colors, fonts } from '../theme';
@@ -78,6 +81,7 @@ export function MomentsScreen({ navigation, route }: Props) {
   }, [focused, active, mode, posts, current]);
   const [activity, setActivity] = useState<Moment | null>(null);
   const [options, setOptions] = useState<Moment | null>(null);
+  const [captionPost, setCaptionPost] = useState<Moment | null>(null);
   const [emojiPost, setEmojiPost] = useState<Moment | null>(null);
   const [emoji, setEmoji] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -101,7 +105,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     }
     previousStride.current = height ? pageStride : 0;
   }, [height, pageStride]);
-  const modalOpen = Boolean(activity || options || emojiPost || settingsOpen);
+  const modalOpen = Boolean(activity || options || emojiPost || settingsOpen || captionPost);
   useFocusEffect(useCallback(() => {
     if (!archivePost || modalOpen) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => { setArchivePostId(null); return true; });
@@ -156,8 +160,25 @@ export function MomentsScreen({ navigation, route }: Props) {
       void loadMeta(); return;
     }
     preserveOnFocus.current = false;
+    // Home preloads this screen and the feed was fetched then. Refreshing again on the swipe in
+    // would flash the pull-to-refresh spinner and re-lay out cards mid-transition.
+    const warm = prefetchedAt.current && Date.now() - prefetchedAt.current < 30_000 && !initialPost.current;
+    prefetchedAt.current = 0;
+    if (warm) { void loadMeta(); return; }
     void refreshRef.current(); void loadMeta(); void syncMomentWidget().catch(() => undefined);
   }, [loadMeta, mode, route.params?.refreshKey, route.params?.postId, route.params?.mode]));
+  // Preloaded (mounted before it is focused): fetch the feed now, so the swipe in lands on a
+  // ready page instead of a spinner followed by cards popping in.
+  const prefetchedAt = useRef(0);
+  useEffect(() => {
+    if (navigation.isFocused()) return;
+    prefetchedAt.current = Date.now();
+    handledIntent.current = `${route.params?.postId ?? ''}:${route.params?.refreshKey ?? ''}`;
+    initialPost.current = route.params?.postId;
+    void refreshRef.current(); void loadMeta();
+    // Mount only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       setActive(state === 'active');
@@ -233,6 +254,19 @@ export function MomentsScreen({ navigation, route }: Props) {
     if (actionBusy) return; setActionBusy(true);
     void deleteMoment(post.id).then(() => { setPosts((items) => items.filter((item) => item.id !== post.id)); setOptions(null); void syncMomentWidget().catch(() => undefined); }).catch((error) => Alert.alert('Couldn’t finish deletion', errorText(error))).finally(() => setActionBusy(false));
   } }]);
+  // Optimistic: show the new caption at once, restore it if the server rejects the edit.
+  const editCaption = (post: Moment, caption: string) => {
+    const previous = post.caption ?? '';
+    setCaptionPost(null);
+    setPosts((items) => items.map((item) => item.id === post.id ? { ...item, caption } : item));
+    void updateMomentCaption(post.id, caption).then((saved) => {
+      if (mounted.current && saved.caption !== caption) setPosts((items) => items.map((item) => item.id === post.id && item.caption === caption ? { ...item, caption: saved.caption } : item));
+    }).catch((error) => {
+      if (!mounted.current) return;
+      setPosts((items) => items.map((item) => item.id === post.id && item.caption === caption ? { ...item, caption: previous } : item));
+      Alert.alert('Couldn’t update caption', errorText(error));
+    });
+  };
   const selectMode = (next: MomentFeedMode) => { if (next === mode) { setArchivePostId(null); return; } initialPost.current = undefined; setArchivePostId(null); setBurst(null); setLoading(true); setPosts([]); setCurrent(null); setMode(next); };
   const openProfile = useCallback((post: Moment) => { preserveOnFocus.current = true; setBurst(null); navigation.navigate('Profile', post.is_mine ? undefined : { profileId: post.author_id }); }, [navigation]);
   const openEmoji = useCallback((post: Moment) => { setEmoji(''); setEmojiPost(post); }, []);
@@ -247,18 +281,10 @@ export function MomentsScreen({ navigation, route }: Props) {
   const lastHeaderId = useRef<string | null>(null);
   if (current) lastHeaderId.current = current;
   const headerPost = immersive ? archivePost ?? posts.find((post) => post.id === (current ?? lastHeaderId.current)) ?? posts[0] : undefined;
-  const homeSwipe = useMemo(() => {
-    // Commit mid-drag as soon as the intent is clear, instead of waiting for the finger to lift.
-    let fired = false;
-    const go = () => { if (fired) return; fired = true; slideHomeFromMoments(navigation); };
-    return PanResponder.create({
-      onMoveShouldSetPanResponderCapture: (_event, gesture) => !modalOpen && gesture.numberActiveTouches === 1 && gesture.dx > 10 && gesture.dx > Math.abs(gesture.dy) * 1.8,
-      onPanResponderGrant: () => { fired = false; },
-      onPanResponderMove: (_event, gesture) => { if (gesture.dx > 34 && gesture.dx > Math.abs(gesture.dy) * 1.5) go(); },
-      onPanResponderRelease: (_event, gesture) => { if (gesture.dx > 34 || (gesture.dx > 14 && gesture.vx > .25)) go(); },
-    });
-  }, [modalOpen, navigation]);
-  return <View style={[s.screen, immersive && s.screenDark]} {...homeSwipe.panHandlers}>
+  // A page beside Home: swipe right (or Home / back) and it slides off to the right, finger-driven and
+  // continuous, with Home already in place underneath (see SwipePage).
+  return <SwipePage name="Moments" navigation={navigation} enabled={!modalOpen} onClose={() => slideHomeFromMoments(navigation)}>
+  <Animated.View style={[s.screen, immersive && s.screenDark]}>
     <StatusBar style={immersive ? "light" : "dark"} />
     <View style={s.feed} onLayout={(event) => setHeight(Math.max(0, Math.round(event.nativeEvent.layout.height)))}>
       {newMoments && mode === 'feed' ? <Pressable accessibilityRole="button" onPress={() => void refresh()} style={[s.newMoments, { top: headerHeight + 14 }]}><Ionicons name="arrow-up" size={13} color={colors.ink} /><Text style={s.newMomentsText}>New moments</Text></Pressable> : null}
@@ -269,7 +295,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     {failed && posts.length ? <Pressable accessibilityRole="button" onPress={() => void refresh()} style={[s.retry, { bottom: dockClearance + 8 }]}><Text style={s.retryText}>Couldn’t refresh. Tap to retry.</Text></Pressable> : null}
     <View pointerEvents="box-none" style={[s.headerOverlay, { height: headerHeight }]}>
       <View pointerEvents="box-none" style={[s.header, { paddingTop: insets.top + 3, height: headerHeight }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Home" onPress={() => goHomeSafely(navigation)} style={s.icon}><Ionicons name="home-outline" size={23} color={immersive ? "#FFFFFF" : colors.ink} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Home" onPress={() => slideHomeFromMoments(navigation)} style={s.icon}><Ionicons name="home-outline" size={23} color={immersive ? "#FFFFFF" : colors.ink} /></Pressable>
         <View style={{ flex: 1 }} />
         {!headerPost && mode === 'library' && summary && summary.streak > 0 ? <View accessibilityLabel={`${summary.streak} day posting streak`} style={s.streak}><Ionicons name="flame" size={16} color="#C17036" /><Text style={s.streakText}>{summary.streak}</Text></View> : null}
         {!headerPost && mode === 'library' ? <Pressable accessibilityRole="button" accessibilityLabel="Moment settings" onPress={() => { if (settings) setSettingsOpen(true); else void loadMeta(); }} style={s.icon}><Ionicons name="settings-outline" size={22} color={colors.ink} /></Pressable> : null}
@@ -281,23 +307,27 @@ export function MomentsScreen({ navigation, route }: Props) {
     {burst ? <MomentReactionBurst key={burst.id} id={burst.id} emoji={burst.emoji} origin={burst.origin} heroAt={burst.heroAt} onFinished={finishBurst} /> : null}
     <ModalPresence>{activity ? <MomentActivitySheet post={activity} close={() => setActivity(null)} /> : null}</ModalPresence>
     <ModalPresence>{settingsOpen && settings ? <MomentSettingsSheet settings={settings} friends={friends} onSettings={(next) => { setSettings(next); void refresh(); }} close={() => setSettingsOpen(false)} /> : null}</ModalPresence>
-    <ModalPresence>{emojiPost ? <MomentEmojiPicker close={() => setEmojiPost(null)} onPick={(value) => { void react(emojiPost, value); setEmojiPost(null); }} /> : null}</ModalPresence>
+    <ModalPresence>{captionPost ? <MomentCaptionSheet initial={captionPost.caption ?? ''} close={() => setCaptionPost(null)} onSave={(caption) => editCaption(captionPost, caption)} /> : null}</ModalPresence>
+    <ModalPresence>{emojiPost ?<MomentEmojiPicker close={() => setEmojiPost(null)} onPick={(value) => { void react(emojiPost, value); setEmojiPost(null); }} /> : null}</ModalPresence>
     <ModalPresence>{options ? <MomentSheet title="Moment" close={() => setOptions(null)}>
       <Option icon="grid-outline" title="Your moments archive" disabled={actionBusy} onPress={() => { setOptions(null); selectMode('library'); }} />
       <Option icon="download-outline" title="Save to photos" disabled={actionBusy} onPress={() => { setActionBusy(true); void downloadMoment(options).then(() => { setOptions(null); Alert.alert('Saved', 'This moment is in your photos.'); }).catch((error) => Alert.alert('Couldn’t save', errorText(error))).finally(() => setActionBusy(false)); }} />
-      {options.is_mine ? <><Option icon="eye-outline" title="Views & reactions" disabled={actionBusy} onPress={() => { setActivity(options); setOptions(null); }} /><Option icon="trash-outline" title="Delete moment" disabled={actionBusy} onPress={() => remove(options)} /></> : <>
+      {options.is_mine ? <><Option icon="create-outline" title="Edit caption" disabled={actionBusy} onPress={() => { setCaptionPost(options); setOptions(null); }} /><Option icon="eye-outline" title="Views & reactions" disabled={actionBusy} onPress={() => { setActivity(options); setOptions(null); }} /><Option icon="trash-outline" title="Delete moment" disabled={actionBusy} onPress={() => remove(options)} /></> : <>
         <Option icon="notifications-off-outline" title="Mute notifications" disabled={actionBusy} onPress={() => void setRelation(options, { muted: true })} />
         <Option icon="eye-off-outline" title="Hide their moments" disabled={actionBusy} onPress={() => void setRelation(options, { hidden: true })} />
         <Option icon="flag-outline" title="Report moment" disabled={actionBusy} onPress={() => Alert.alert('Report this moment', 'Choose the reason. Reports are stored for review.', [{ text: 'Cancel', style: 'cancel' }, ...['Harassment or bullying', 'Unsafe or harmful content', 'Spam'].map((reason) => ({ text: reason, onPress: () => { setActionBusy(true); void reportMoment(options.id, reason).then(() => { setOptions(null); Alert.alert('Report received', 'Your report has been saved.'); }).catch((error) => Alert.alert('Couldn’t report', errorText(error))).finally(() => setActionBusy(false)); } }))])} />
         <Option icon="ban-outline" title="Block future sharing" disabled={actionBusy} onPress={() => Alert.alert('Block future sharing?', 'New posts, reactions and notifications will stop. Earlier posts keep their original access until expiry.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Block', style: 'destructive', onPress: () => void setRelation(options, { blocked: true }) }])} />
       </>}
     </MomentSheet> : null}</ModalPresence>
-  </View>;
+  </Animated.View>
+  </SwipePage>;
 }
 function Option({ icon, title, disabled, onPress }: { icon: keyof typeof Ionicons.glyphMap; title: string; disabled: boolean; onPress: () => void }) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={s.option}><Ionicons name={icon} size={19} color={colors.muted} /><Text style={s.optionText}>{title}</Text></Pressable>;
 }
 type CardProps = { post: Moment; height: number; bottomInset: number; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; onReply: (post: Moment) => void };
+/** Media aspect ratios already measured this session, keyed by media URL. */
+const MEDIA_ASPECTS = new Map<string, number>();
 const MomentCard = memo(function MomentCard({ post, height, bottomInset, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, onReply }: CardProps) {
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 48;
@@ -320,13 +350,17 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, active,
     ? [post.my_reaction, ...recent].slice(0, 3) : recent.slice(0, 3);
   // WhatsApp-style: media shaped like the phone screen (9:16 and taller) plays edge to edge,
   // with the header and caption over a soft fade. Everything else is shown whole on ink.
-  const [aspect, setAspect] = useState<number | null>(null);
+  // Remembered per media file, so a card that remounts (scrolling back, refresh) lays out at its
+  // final shape on the first frame instead of jumping from framed to edge to edge.
+  const [aspect, setAspectState] = useState<number | null>(() => MEDIA_ASPECTS.get(post.media_url) ?? null);
+  const setAspect = useCallback((ratio: number) => { MEDIA_ASPECTS.set(post.media_url, ratio); setAspectState(ratio); }, [post.media_url]);
   const [footerHeight, setFooterHeight] = useState(0);
-  useEffect(() => { setAspect(null); }, [post.id, post.media_url]);
+  useEffect(() => { setAspectState(MEDIA_ASPECTS.get(post.media_url) ?? null); }, [post.id, post.media_url]);
   const fullBleed = aspect !== null && aspect >= .42 && aspect <= .62;
   return <View style={[s.page, { height }]}>
     <View style={s.card}>
-      <View style={[s.mediaFrame, fullBleed ? s.mediaFull : { top: headerHeight, bottom: footerHeight }]}>
+      {/* Held back until its shape is known, so the frame settles before anything is visible. */}
+      <View style={[s.mediaFrame, fullBleed ? s.mediaFull : { top: headerHeight, bottom: footerHeight }, aspect === null && !loaded && s.mediaPending]}>
         <MomentMedia uri={post.media_url} thumbnail={post.thumbnail_url} kind={post.kind} active={active} fit={fullBleed ? 'cover' : 'contain'} onAspect={setAspect} controlsTop={fullBleed ? headerHeight + 8 : 8} onReady={ready} onError={failed} />
       </View>
       {fullBleed ? <>
@@ -339,7 +373,7 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, active,
         <View pointerEvents="box-none" style={s.reactions}>
           {!post.is_mine && post.can_react ? <>
             <ReactionButton label={post.my_reaction === '❤️' ? 'Remove heart reaction' : 'Send heart reaction'} selected={post.my_reaction === '❤️'} onPress={(at) => onReaction(post, post.my_reaction === '❤️' ? null : '❤️', at)}>
-              <Ionicons name={post.my_reaction === '❤️' ? 'heart' : 'heart-outline'} size={31} color={post.my_reaction === '❤️' ? '#FF5C6C' : '#FFFFFF'} style={s.iconShadow} />
+              <Boop trigger={post.my_reaction === '❤️'}><Ionicons name={post.my_reaction === '❤️' ? 'heart' : 'heart-outline'} size={31} color={post.my_reaction === '❤️' ? '#FF5C6C' : '#FFFFFF'} style={s.iconShadow} /></Boop>
             </ReactionButton>
             {quickReactions.map((value) => <ReactionButton key={value} label={`React ${value}`} selected={post.my_reaction === value} onPress={(at) => onReaction(post, post.my_reaction === value ? null : value, at)}><Text allowFontScaling={false} style={[s.emoji, post.my_reaction === value && s.emojiChosen]}>{value}</Text></ReactionButton>)}
             <ReactionButton label="Choose any emoji reaction" selected={false} onPress={() => onEmoji(post)}><Ionicons name="add" size={34} color="#FFFFFF" style={s.iconShadow} /></ReactionButton>
@@ -421,7 +455,7 @@ const s = StyleSheet.create({
   page: { width: '100%' },
   card: { flex: 1, overflow: 'hidden', backgroundColor: INK },
   stage: { flex: 1, minHeight: 0 },
-  mediaFrame: { position: 'absolute', left: 0, right: 0 },
+  mediaFrame: { position: 'absolute', left: 0, right: 0 }, mediaPending: { opacity: 0 },
   mediaFull: { top: 0, bottom: 0 },
   fadeTop: { position: 'absolute', top: 0, left: 0, right: 0 },
   fadeBottom: { position: 'absolute', bottom: 0, left: 0, right: 0 },

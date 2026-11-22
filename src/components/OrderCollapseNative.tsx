@@ -1,10 +1,10 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { View } from 'react-native';
-import Reanimated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Reanimated, { cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { colors } from '../theme';
-import { ORDER_COLLAPSE_CURVE, ORDER_COLLAPSE_DURATION, ORDER_DETAIL_FADE_STOPS, ORDER_DETAIL_FADE_VALUES, ORDER_TICKET_GAP } from '../lib/orderCollapseMotion';
+import { ORDER_COLLAPSE_SPRING, ORDER_DETAIL_FADE_STOPS, ORDER_DETAIL_FADE_VALUES, ORDER_TICKET_GAP } from '../lib/orderCollapseMotion';
 
 export function OrderCollapseNative({ collapsing, radius, onCollapsed, children }: { collapsing: boolean; radius: number; onCollapsed: () => void; children: ReactNode }) {
   const measured = useRef(0), generation = useRef(0), callback = useRef(onCollapsed); callback.current = onCollapsed;
@@ -15,9 +15,9 @@ export function OrderCollapseNative({ collapsing, radius, onCollapsed, children 
     if (!collapsing) { height.value = -1; progress.value = 0; return; }
     const done = () => { if (epoch === generation.current) callback.current(); };
     height.value = measured.current;
-    progress.value = withTiming(1, { duration: reduced ? 0 : ORDER_COLLAPSE_DURATION, easing: Easing.bezier(...ORDER_COLLAPSE_CURVE) }, (finished) => {
-      if (finished) scheduleOnRN(done);
-    });
+    const settled = (finished?: boolean) => { 'worklet'; if (finished) scheduleOnRN(done); };
+    // A clamped spring: the row eases shut with liquid weight but never bounces open again.
+    progress.value = reduced ? withTiming(1, { duration: 0 }, settled) : withSpring(1, ORDER_COLLAPSE_SPRING, settled);
     return () => { generation.current++; cancelAnimation(progress); };
   }, [collapsing, height, progress, reduced]);
 
@@ -30,12 +30,14 @@ export function OrderCollapseNative({ collapsing, radius, onCollapsed, children 
   }));
   const details = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, ORDER_DETAIL_FADE_STOPS, ORDER_DETAIL_FADE_VALUES),
-    transform: [{ translateY: reduced ? 0 : -12 * progress.value }],
+    transform: [{ translateY: reduced ? 0 : -12 * progress.value }, { scale: reduced ? 1 : 1 - .05 * progress.value }],
   }));
   return <Reanimated.View style={space}>
     <Reanimated.View style={[{ borderRadius: radius, overflow: 'hidden', backgroundColor: collapsing ? colors.ink : undefined }, shell]}>
       <View onLayout={collapsing ? undefined : event => { measured.current = event.nativeEvent.layout.height; }}>
-        <Reanimated.View style={details}>{children}</Reanimated.View>
+        {/* Flatten the card into one layer while it fades: Android otherwise applies the alpha to each
+            child separately, so the card's light fill and hairline rim show through the ink. */}
+        <Reanimated.View needsOffscreenAlphaCompositing={collapsing} renderToHardwareTextureAndroid={collapsing} style={details}>{children}</Reanimated.View>
       </View>
     </Reanimated.View>
   </Reanimated.View>;

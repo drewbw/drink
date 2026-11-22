@@ -9,6 +9,8 @@ module.exports = (config) => {
     const dependency = `implementation (findProject(':expo-notifications') ?: 'host.exp.exponent:expo.modules.notifications:${version}')`;
     mod.modResults.contents = mod.modResults.contents.replace("implementation project(':expo-notifications')", dependency);
     if (!mod.modResults.contents.includes(dependency)) mod.modResults.contents = mod.modResults.contents.replace(/dependencies\s*\{/, `dependencies {\n    ${dependency}\n    implementation 'com.google.firebase:firebase-messaging:25.0.1'`);
+    // The Moments widget refreshes itself in the background with WorkManager.
+    if (!mod.modResults.contents.includes('androidx.work:work-runtime')) mod.modResults.contents = mod.modResults.contents.replace(/dependencies\s*\{/, "dependencies {\n    implementation 'androidx.work:work-runtime:2.10.1'");
     return mod;
   });
   config = withMainApplication(config, (mod) => {

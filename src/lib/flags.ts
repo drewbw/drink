@@ -29,6 +29,8 @@ export function deviceCountry() {
 
 // Flags change rarely: remember them for the session and look people up in batches.
 const known = new Map<string, string | null>();
+// Whether the person shows the elite diamond (only possible once they are Elite). Loaded with flags.
+const diamonds = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 const waiting = new Map<string, Array<(code: string | null) => void>>();
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -41,7 +43,7 @@ function flush() {
   waiting.clear();
   const settle = (id: string, code: string | null) => callbacks.get(id)?.forEach((done) => done(code));
   if (!supabase || !ids.length) { ids.forEach((id) => settle(id, null)); return; }
-  void Promise.resolve(supabase.rpc('get_profile_flags', { profile_ids: ids })).then(({ data, error }) => {
+  void Promise.resolve(supabase.rpc('get_profile_badges', { profile_ids: ids })).then(({ data, error }) => {
     if (error || !Array.isArray(data)) {
       // Never remember a failed lookup as "no flag"; try again shortly.
       if (__DEV__) console.warn('Flag lookup failed', error?.message);
@@ -52,12 +54,16 @@ function flush() {
       if (retryable.length) setTimeout(() => retryable.forEach((id) => { if (!known.has(id)) void lookup(id).then((code) => { if (code) listeners.forEach((sync) => sync()); }); }), 8000);
       return;
     }
-    const rows = new Map((data as Array<{ id: string; country_code: string | null }>).map((row) => [row.id, validCode(row.country_code) ? row.country_code : null]));
+    const list = data as Array<{ id: string; country_code: string | null; elite_diamond: boolean | null }>;
+    const rows = new Map(list.map((row) => [row.id, validCode(row.country_code) ? row.country_code : null]));
+    const gems = new Set(list.filter((row) => row.elite_diamond === true).map((row) => row.id));
     for (const id of ids) {
       const code = rows.get(id) ?? null;
       known.set(id, code);
+      diamonds.set(id, gems.has(id));
       settle(id, code);
     }
+    listeners.forEach((sync) => sync());
   }, () => ids.forEach((id) => settle(id, null)));
 }
 
@@ -86,6 +92,30 @@ export function useProfileFlag(profileId: string | null | undefined) {
     return () => { listeners.delete(sync); };
   }, [profileId]);
   return code;
+}
+
+/** Whether this person shows the elite diamond beside their name. */
+export function useEliteDiamond(profileId: string | null | undefined) {
+  const [shown, setShown] = useState(() => (profileId ? diamonds.get(profileId) : false) ?? false);
+  useEffect(() => {
+    if (!profileId) { setShown(false); return; }
+    const sync = () => { if (diamonds.has(profileId)) setShown(diamonds.get(profileId) === true); };
+    listeners.add(sync);
+    if (diamonds.has(profileId)) sync();
+    else {
+      let active = true;
+      void lookup(profileId).then(() => { if (active) setShown(diamonds.get(profileId) === true); });
+      return () => { active = false; listeners.delete(sync); };
+    }
+    return () => { listeners.delete(sync); };
+  }, [profileId]);
+  return shown;
+}
+
+/** After saving your profile, every screen shows (or hides) your diamond straight away. */
+export function rememberMyDiamond(userId: string, show: boolean) {
+  diamonds.set(userId, show);
+  listeners.forEach((sync) => sync());
 }
 
 /** Use flag details already loaded with a profile, so its page never waits on a second lookup. */

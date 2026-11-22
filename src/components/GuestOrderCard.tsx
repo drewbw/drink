@@ -3,9 +3,12 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import Reanimated, { Easing, FadeInDown, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { CocktailArtwork } from './DrinkArtwork';
+import { SuccessTick } from './SuccessTick';
 import { CoffeeCup } from './CoffeeMenu';
 import type { DrinkRequest } from '../lib/drinks';
+import { drinkSpec } from '../lib/bar';
 import { useReducedMotion } from '../lib/motionPreferences';
+import { useScreenEntering } from './ScreenMotion';
 import { colors, fonts } from '../theme';
 
 const STEPS = ['Ordered', 'Being made', 'Ready'];
@@ -22,7 +25,7 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
   const pickup = request.fulfilment_mode === 'pickup';
   const coffee = !request.alcohol && !request.mixer && /(?:^|\n)Coffee: /.test(request.notes ?? '');
   const coffeeSpec = request.notes?.match(/(?:^|\n)Coffee: ([^\n]+)/)?.[1];
-  const spec = coffee ? coffeeSpec : [request.alcohol, request.mixer].filter(Boolean).join(' · ');
+  const spec = coffee ? coffeeSpec : drinkSpec(request);
   const [collecting, setCollecting] = useState(false);
   const busy = useRef(false);
 
@@ -35,21 +38,29 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
     breathe.value = withRepeat(withSequence(withTiming(1, { duration: 900 }), withTiming(0, { duration: 900 })), -1);
   }, [breathe, done, reduced]);
   const fill = useAnimatedStyle(() => ({ width: `${progress.value * 100}%`, opacity: interpolate(breathe.value, [0, 1], [1, .55]) }));
-  const pop = useSharedValue(1);
-  useEffect(() => { if (done && !reduced) pop.value = withSequence(withTiming(1.12, { duration: 140 }), withSpring(1, { damping: 9, stiffness: 240 })); }, [done, pop, reduced]);
-  const pill = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
+  // Only a live change to done plays the drop; a card that mounts already delivered just shows it.
+  const doneOnMount = useRef(done);
+  const pop = useSharedValue(0);
+  useEffect(() => {
+    if (!done || reduced || doneOnMount.current) return;
+    pop.value = withSequence(withTiming(1, { duration: 110 }), withSpring(0, { damping: 6, stiffness: 260, mass: .55 }));
+  }, [done, pop, reduced]);
+  // Jelly, not a plain scale: wider and shorter on the hit, then a gooey wobble back.
+  const pill = useAnimatedStyle(() => ({ transform: [{ scaleX: 1 + .12 * pop.value }, { scaleY: 1 - .1 * pop.value }] }));
 
   const status = done ? (pickup ? 'Ready to collect' : 'Delivered') : 'Being made';
+  // Cards rise in with the screen; one that arrives after the page has landed just crossfades.
+  const entering = useScreenEntering(reduced ? undefined : FadeInDown.delay(Math.min(index * 70, 280)).duration(420).springify().damping(18), reduced);
   const by = request.assigned_bartender_name && request.assigned_bartender_name !== 'Event bar' ? request.assigned_bartender_name : null;
 
-  return <Reanimated.View entering={reduced ? undefined : FadeInDown.delay(Math.min(index * 70, 280)).duration(420).springify().damping(18)} style={s.card}>
+  return <Reanimated.View entering={entering} style={s.card}>
     <View style={s.top}>
       <View style={s.art}>{coffee
         ? <CoffeeCup liquid="#C9A27E" shape={/iced/i.test(request.drink_name) ? 'glass' : /espresso|macchiato|piccolo|cortado/i.test(request.drink_name) ? 'small' : 'cup'} milky={!/black|espresso|americano/i.test(request.drink_name)} height={74} />
         : <CocktailArtwork name={request.drink_name} tint="#C69A59" height={74} ice={!/beer|wine|cider/i.test(request.drink_name)} />}</View>
       <View style={s.copy}>
         <Reanimated.View style={[s.status, done && s.statusDone, pill]}>
-          {done ? <Ionicons name="checkmark" size={12} color={colors.inverse} /> : <View style={s.dot} />}
+          {done ? <SuccessTick disc={false} size={12} tickColor={colors.inverse} animate={!doneOnMount.current} /> : <View style={s.dot} />}
           <Text style={[s.statusText, done && s.statusTextDone]}>{status}</Text>
         </Reanimated.View>
         <Text style={s.name}>{request.drink_name}</Text>

@@ -3,6 +3,7 @@ import { showPriceMarketUnavailable } from './src/lib/priceMarketAvailability';
 import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
+import { pageTransitionIsQuiet } from './src/lib/homeSwipe';
 import { createNavigationContainerRef, NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { Session } from '@supabase/supabase-js';
@@ -11,6 +12,7 @@ import type { NotificationResponse } from 'expo-notifications';
 import { MomentsScreen } from './src/screens/MomentsScreen';
 import { MomentCameraScreen } from './src/screens/MomentCameraScreen';
 import { MomentWidgetSync } from './src/components/MomentWidgetSync';
+import { PresenceHeartbeat } from './src/lib/presence';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   Manrope_400Regular,
@@ -22,12 +24,13 @@ import {
 } from '@expo-google-fonts/manrope';
 
 import { HomeScreen } from './src/screens/HomeScreen';
-import { ChatsScreen, ChatScreen } from './src/screens/ChatScreen';
+import { ChatScreen } from './src/screens/ChatScreen';
+import { ChatsScreen } from './src/screens/ChatsInbox';
 import { PriceMarketScreen } from './src/screens/PriceMarketScreen';
 import { PriceHistoryScreen } from './src/screens/PriceHistoryScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
-import { LeaderboardScreen } from './src/screens/LeaderboardScreen';
+import { GuideScreen } from './src/screens/GuideScreen';
 import { FriendsScreen } from './src/screens/FriendsScreen';
 import { EventHistoryScreen } from './src/screens/EventHistoryScreen';
 import { SignInScreen, SignUpScreen } from './src/screens/AuthScreen';
@@ -41,6 +44,7 @@ import { EventCameraScreen } from './src/screens/EventCameraScreen';
 import { DrinkRequestScreen } from './src/screens/DrinkRequestScreen';
 import { BarStockScreen } from './src/screens/BarStockScreen';
 import { PartyGamesScreen } from './src/screens/PartyGamesScreen';
+import { CrashPadScreen } from './src/screens/CrashPadScreen';
 import { GuestWelcome } from './src/components/GuestWelcome';
 import { AccountPrompt } from './src/components/AccountPrompt';
 import { EventAccessPrompts } from './src/components/EventAccessPrompts';
@@ -66,8 +70,39 @@ import { initializeSounds, playMessageSound, playSound, releaseSounds } from './
 import { AppErrorBoundary } from './src/components/AppErrorBoundary';
 import { AppDialogHost } from './src/components/AppDialogHost';
 import { onSharedMoment, takeSharedMoment } from './src/lib/shareToMoments';
+import { useReducedMotion } from './src/lib/motionPreferences';
+import { ScreenMotionScope } from './src/components/ScreenMotion';
+import { CardPage, SheetPage } from './src/components/SwipePage';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+/** Each screen knows when it arrived, so its entrances play with the push and never again after it has landed. */
+const screenLayout = ({ children, navigation }: { children: React.ReactNode; navigation: { isFocused: () => boolean; addListener: (event: 'focus' | 'blur', callback: () => void) => () => void } }) => <ScreenMotionScope navigation={navigation}>{children}</ScreenMotionScope>;
+// Android gets the iOS-style push: the new page glides over while the old one drifts back, rather than a flat slide.
+const DEFAULT_PUSH = Platform.OS === 'android' ? 'ios_from_right' as const : 'slide_from_right' as const;
+// Android: Messages and Moments are pages beside Home that move themselves, finger-driven, on the UI thread
+// (components/SwipePage + lib/homeSwipe). Transparent so Home stays drawn underneath; no native animation, so
+// nothing ever takes over from the finger. Their options never depend on params, so nothing re-animates them.
+const SIDE_PAGE = { presentation: 'transparentModal' as const, animation: 'none' as const, gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } };
+// Android: Join / Create event are sheets that slide themselves up and, on back, all the way down before the pop
+// (components/SwipePage SheetPage), with Home drawn underneath the whole time. iOS keeps the native sheet slide.
+const SHEET_OPTIONS = Platform.OS === 'android'
+  ? SIDE_PAGE
+  : { animation: 'slide_from_bottom' as const, animationDuration: 380, gestureEnabled: true, gestureDirection: 'vertical' as const, contentStyle: { backgroundColor: '#FFFFFF' } };
+const sheetLayout = Platform.OS === 'android'
+  ? ({ children, navigation }: { children: React.ReactNode; navigation: Parameters<typeof SheetPage>[0]['navigation'] }) =>
+    <ScreenMotionScope navigation={navigation}><SheetPage navigation={navigation}>{children}</SheetPage></ScreenMotionScope>
+  : undefined;
+// Android: a conversation is a JS-driven card (components/SwipePage CardPage) over the inbox: it springs in from
+// the right on its first frame, slides off before the pop on any back, and follows an edge swipe. Transparent so
+// the inbox stays drawn (and drifts back) underneath; no native animation, so nothing native waits on the JS
+// thread before the motion starts. iOS keeps the system push with its edge swipe.
+const CHAT_OPTIONS = Platform.OS === 'android'
+  ? { ...SIDE_PAGE, freezeOnBlur: true }
+  : { animation: 'default' as const, gestureEnabled: true, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: '#FFFFFF' }, freezeOnBlur: true };
+const cardLayout = Platform.OS === 'android'
+  ? ({ children, navigation }: { children: React.ReactNode; navigation: Parameters<typeof CardPage>[0]['navigation'] & Parameters<typeof ScreenMotionScope>[0]['navigation'] }) =>
+    <ScreenMotionScope navigation={navigation}><CardPage navigation={navigation}>{children}</CardPage></ScreenMotionScope>
+  : undefined;
 const previewRevision = typeof __DEV__ !== 'undefined' && __DEV__ ? process.env.EXPO_PUBLIC_PREVIEW_REVISION : undefined;
 const PreviewGate = previewRevision ? (require('./src/components/PreviewLaunchGate') as typeof import('./src/components/PreviewLaunchGate')).PreviewLaunchGate : null;
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
@@ -91,6 +126,7 @@ export default function App() {
 }
 
 function DrinkApp() {
+  const reducedMotion = useReducedMotion();
   const [fontsLoaded, fontError] = useFonts({
     Manrope_400Regular,
     Manrope_500Medium,
@@ -324,6 +360,7 @@ function DrinkApp() {
     else if (pendingNotification.screen === 'Chat') navigationRef.navigate('Chat', { peerId: pendingNotification.peerId });
     else if (pendingNotification.screen === 'PriceMarket') showPriceMarketUnavailable();
     else if (pendingNotification.screen === 'EventWrapped') navigationRef.navigate('EventWrapped', { eventId: pendingNotification.eventId });
+    else if (pendingNotification.screen === 'CrashPad') navigationRef.navigate('CrashPad', { eventId: pendingNotification.eventId });
     else if (pendingNotification.screen === 'DrinkRequest') navigationRef.navigate('DrinkRequest', { eventId: pendingNotification.eventId, eventTitle: pendingNotification.eventTitle, roundId: pendingNotification.roundId });
     else if (pendingNotification.screen === 'EventDetails') navigationRef.navigate('EventDetails', { eventId: pendingNotification.eventId, openTab: pendingNotification.openTab, notificationRequestId: pendingNotification.notificationRequestId });
     else navigationRef.navigate(pendingNotification.screen);
@@ -339,7 +376,7 @@ function DrinkApp() {
         if (!active || !shared || !navigationRef.isReady()) return;
         incomingIntent.current++;
         navigationRef.navigate('MomentCamera', { shared: { uri: shared.uri, kind: shared.kind, mimeType: shared.mimeType } });
-      }).catch(() => Alert.alert('Couldn’t open what you shared', 'Try sharing it to DRINK2 again.'));
+      }).catch(() => Alert.alert('Couldn’t open what you shared', 'Try sharing it to drink2 again.'));
     };
     open();
     const unsubscribe = onSharedMoment(open);
@@ -404,46 +441,56 @@ function DrinkApp() {
     );
   }
 
+  // Reduced motion: every native transition becomes a quick crossfade (the JS-driven pages fade themselves).
+  const quiet = <T extends object>(options: T) => reducedMotion ? { ...options, animation: 'fade' as const, animationDuration: 160 } : options;
+  // Signed-out screens (and signing in from inside the app) crossfade gently rather than pushing.
+  const AUTH = quiet({ animation: 'fade' as const, animationDuration: 240 });
+
   return (
     <SafeAreaProvider>
       <AppDialogHost />
       <MomentWidgetSync userId={session?.user.id ?? null} />
-      <NavigationContainer initialState={bootResume.params && session && bootResume.userId === session.user.id ? { index: 1, routes: [{ name: 'Home' }, { name: 'EventDetails', params: bootResume.params }] } : undefined} onReady={() => { lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRoute(); }} onStateChange={() => { const key = navigationRef.getCurrentRoute()?.key; if (key !== lastRouteKey.current) { lastRouteKey.current = key; playSound('transition'); } captureRoute(); }} ref={navigationRef} theme={navigationTheme}>
+      <PresenceHeartbeat userId={session?.user.id ?? null} />
+      <NavigationContainer initialState={bootResume.params && session && bootResume.userId === session.user.id ? { index: 1, routes: [{ name: 'Home' }, { name: 'EventDetails', params: bootResume.params }] } : undefined} onReady={() => { lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRoute(); }} onStateChange={() => { const key = navigationRef.getCurrentRoute()?.key; if (key !== lastRouteKey.current) { lastRouteKey.current = key; if (!pageTransitionIsQuiet()) playSound('transition'); } captureRoute(); }} ref={navigationRef} theme={navigationTheme}>
         <StatusBar style="dark" />
-        <Stack.Navigator key={session?.user.id ?? 'signed-out'} screenOptions={{ headerShown: false, animation: 'slide_from_right', animationDuration: 300, freezeOnBlur: true, contentStyle: { backgroundColor: '#FFFFFF' } }}>
+        <Stack.Navigator key={session?.user.id ?? 'signed-out'} screenLayout={screenLayout} screenOptions={{ headerShown: false, animation: reducedMotion ? 'fade' : DEFAULT_PUSH, animationDuration: 300, freezeOnBlur: true, contentStyle: { backgroundColor: '#FFFFFF' } }}>
           {session ? (
             <>
-              <Stack.Screen name="Home" component={HomeScreen} options={{ animation: 'slide_from_right', animationTypeForReplace: 'pop', freezeOnBlur: false }} />
-              <Stack.Screen name="PriceMarket" component={PriceMarketScreen} options={{ animation: 'slide_from_left' }} />
-              <Stack.Screen name="PriceHistory" component={PriceHistoryScreen} getId={({ params }) => params.productId} options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="Moments" component={MomentsScreen} options={{ animation: Platform.OS === 'ios' ? 'simple_push' : 'ios_from_right', animationDuration: 150 }} />
-              <Stack.Screen name="MomentCamera" component={MomentCameraScreen} options={{ animation: 'fade', gestureEnabled: false }} />
-              <Stack.Screen name="Chats" component={ChatsScreen} options={({ route }) => ({ animation: route.params?.swipe ? (Platform.OS === 'ios' ? 'simple_push' : 'ios_from_left') : 'slide_from_bottom', animationDuration: route.params?.swipe ? 150 : 320 })} />
-              <Stack.Screen name="Chat" component={ChatScreen} getId={({ params }) => params.peerId} />
+              <Stack.Screen name="Home" component={HomeScreen} options={quiet({ animation: 'slide_from_right' as const, animationTypeForReplace: 'pop' as const, freezeOnBlur: false })} />
+              <Stack.Screen name="PriceMarket" component={PriceMarketScreen} options={quiet({ animation: 'slide_from_left' as const })} />
+              <Stack.Screen name="PriceHistory" component={PriceHistoryScreen} getId={({ params }) => params.productId} />
+              <Stack.Screen name="Moments" component={MomentsScreen} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'simple_push', animationDuration: reducedMotion ? 160 : 220 }} />
+              <Stack.Screen name="MomentCamera" component={MomentCameraScreen} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
+              <Stack.Screen name="Chats" component={ChatsScreen} options={Platform.OS === 'android' ? { ...SIDE_PAGE, freezeOnBlur: false } : ({ route }) => ({ animation: reducedMotion ? 'fade' : route.params?.swipe ? 'simple_push' : 'slide_from_bottom', animationDuration: reducedMotion ? 160 : route.params?.swipe ? 220 : 320, freezeOnBlur: false })} />
+              {/* iOS: the system push (parallax, dim, edge swipe). Android: CardPage (see CHAT_OPTIONS), with the inbox
+                  drifting 30% behind and an edge-only swipe back so it never fights swipe-to-reply on the bubbles. */}
+              <Stack.Screen name="Chat" component={ChatScreen} getId={({ params }) => params.peerId} layout={cardLayout}
+                options={reducedMotion && Platform.OS !== 'android' ? { ...CHAT_OPTIONS, animation: 'fade' } : CHAT_OPTIONS} />
               <Stack.Screen name="Profile" component={ProfileScreen} />
               <Stack.Screen name="Settings" component={SettingsScreen} />
-              <Stack.Screen name="Leaderboard" component={LeaderboardScreen} />
+              <Stack.Screen name="Guide" component={GuideScreen} />
               <Stack.Screen name="Friends" component={FriendsScreen} />
               <Stack.Screen name="EventHistory" component={EventHistoryScreen} />
-              <Stack.Screen name="CreateEvent" component={CreateEventScreen} />
-              <Stack.Screen name="JoinEvent" component={JoinEventScreen} />
+              <Stack.Screen name="CreateEvent" component={CreateEventScreen} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
+              <Stack.Screen name="JoinEvent" component={JoinEventScreen} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
               <Stack.Screen name="JoinRole" component={JoinRoleScreen} />
-              <Stack.Screen name="EventDetails" component={EventDetailsScreen} options={{ presentation: 'transparentModal', contentStyle: { backgroundColor: 'transparent' }, animation: 'slide_from_bottom', animationDuration: 420, gestureEnabled: false }} />
+              <Stack.Screen name="EventDetails" component={EventDetailsScreen} options={quiet({ presentation: 'transparentModal' as const, contentStyle: { backgroundColor: 'transparent' }, animation: 'slide_from_bottom' as const, animationDuration: 320, gestureEnabled: false })} />
               <Stack.Screen name="DrinkRequest" component={DrinkRequestScreen} />
               <Stack.Screen name="BarStock" component={BarStockScreen} />
-              <Stack.Screen name="PartyGames" component={PartyGamesScreen} options={{ animation: 'slide_from_right', gestureEnabled: false }} />
-              <Stack.Screen name="EventWrapped" component={EventWrappedScreen} options={{ animation: 'fade' }} />
-              <Stack.Screen name="EventCamera" component={EventCameraScreen} options={{ animation: 'fade' }} />
+              <Stack.Screen name="PartyGames" component={PartyGamesScreen} options={{ gestureEnabled: false }} />
+              <Stack.Screen name="EventWrapped" component={EventWrappedScreen} options={quiet({ animation: 'fade' as const, animationDuration: 280 })} />
+              <Stack.Screen name="CrashPad" component={CrashPadScreen} getId={({ params }) => params.eventId} options={quiet({ animation: 'slide_from_bottom' as const, animationDuration: 320 })} />
+              <Stack.Screen name="EventCamera" component={EventCameraScreen} options={quiet({ animation: 'fade' as const, animationDuration: 220 })} />
             </>
           ) : (
             <>
-              <Stack.Screen name="Welcome" component={WelcomeScreen} />
+              <Stack.Screen name="Welcome" component={WelcomeScreen} options={AUTH} />
             </>
           )}
-          <Stack.Screen name="SignIn" navigationKey={session ? 'signed-in' : 'signed-out'}>
+          <Stack.Screen name="SignIn" navigationKey={session ? 'signed-in' : 'signed-out'} options={AUTH}>
             {(props) => <SignInScreen {...props} onAuthenticated={completePermanentAuth} />}
           </Stack.Screen>
-          <Stack.Screen name="SignUp" navigationKey={session ? 'signed-in' : 'signed-out'}>
+          <Stack.Screen name="SignUp" navigationKey={session ? 'signed-in' : 'signed-out'} options={AUTH}>
             {(props) => <SignUpScreen {...props} onAuthenticated={completePermanentAuth} />}
           </Stack.Screen>
         </Stack.Navigator>

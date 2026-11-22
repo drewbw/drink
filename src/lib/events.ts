@@ -1,7 +1,7 @@
 import { getSessionUser, supabase } from './supabase';
 import { localTimeZone } from './eventClock';
 
-export type EventType = 'wedding' | 'party' | 'festival' | 'break' | 'tea' | 'meal' | 'other';
+export type EventType = 'wedding' | 'party' | 'festival' | 'break' | 'tea' | 'meal' | 'other' | 'crash_pad';
 export type EventRole = 'bartender' | 'host' | 'guest';
 
 export type EventPerson = {
@@ -56,7 +56,12 @@ export const EVENT_TYPES: Array<{ value: EventType; label: string; icon: string 
   { value: 'wedding', label: 'Wedding', icon: 'heart-outline' },
   { value: 'meal', label: 'Meal', icon: 'restaurant-outline' },
   { value: 'other', label: 'Other', icon: 'ellipsis-horizontal-outline' },
+  { value: 'crash_pad', label: 'Stayover', icon: 'bed-outline' },
 ];
+
+/** Overnight guests. A Stayover sits alongside a party instead of competing for the one active event. */
+export const CRASH_PAD = 'crash_pad' satisfies EventType;
+export const isCrashPad = (event: { event_type?: string | null } | null | undefined) => event?.event_type === CRASH_PAD;
 
 export const ROLE_LABELS: Record<EventRole, { singular: string; plural: string }> = {
   bartender: { singular: 'Bartender', plural: 'Bartenders' },
@@ -140,14 +145,14 @@ export async function getEventServerCounts(eventId: string): Promise<Array<{ ser
   return (data ?? []).map((row: { served_by: string; serves: number | string }) => ({ served_by: row.served_by, serves: Number(row.serves) }));
 }
 
-/** Events the viewer can still walk back into: live first, then the soonest upcoming. */
+/** Events the viewer can still walk back into: live first, then the soonest upcoming. Stayovers have their own Home entry. */
 export async function getActiveEvents() {
   const client = requireClient();
   const now = new Date().toISOString();
   const [live, future, started] = await Promise.all([
-    client.from('events').select('*').neq('event_type', 'outings').eq('status', 'live').order('starts_at', { ascending: false }).limit(1),
-    client.from('events').select('*').neq('event_type', 'outings').eq('status', 'upcoming').gte('starts_at', now).order('starts_at', { ascending: true }).limit(1),
-    client.from('events').select('*').neq('event_type', 'outings').eq('status', 'upcoming').lt('starts_at', now).order('starts_at', { ascending: false }).limit(1),
+    client.from('events').select('*').neq('event_type', 'outings').neq('event_type', CRASH_PAD).eq('status', 'live').order('starts_at', { ascending: false }).limit(1),
+    client.from('events').select('*').neq('event_type', 'outings').neq('event_type', CRASH_PAD).eq('status', 'upcoming').gte('starts_at', now).order('starts_at', { ascending: true }).limit(1),
+    client.from('events').select('*').neq('event_type', 'outings').neq('event_type', CRASH_PAD).eq('status', 'upcoming').lt('starts_at', now).order('starts_at', { ascending: false }).limit(1),
   ]);
   if (live.error) throw live.error;
   if (future.error) throw future.error;
@@ -331,7 +336,7 @@ export async function leaveEvent(eventId: string) {
 
 /**
  * Wipes an event and everything hanging off it. Row-level security limits this to the owner, so a
- * guest clearing their history leaves the event instead — same outcome for them, nothing lost for
+ * guest clearing their history leaves the event instead â€” same outcome for them, nothing lost for
  * anyone else.
  */
 export async function deleteEvent(eventId: string) {

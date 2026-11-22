@@ -6,8 +6,8 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { IconButton, WiggleIcon, WigglePressable } from '../components/Motion';
-import { deleteEvent, getCurrentUserId, getMyEvents, leaveEvent, setEventVisibility, type DrinkEvent } from '../lib/events';
+import { Entrance, IconButton, WiggleIcon, WigglePressable } from '../components/Motion';
+import { deleteEvent, getCurrentUserId, getMyEvents, isCrashPad, leaveEvent, setEventVisibility, type DrinkEvent } from '../lib/events';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
@@ -77,14 +77,14 @@ export function EventHistoryScreen({ navigation }: Props) {
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <View style={styles.header}><IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} /><Text style={styles.wordmark}>EVENTS</Text><View style={styles.headerButton} /></View>
     <View style={styles.titleWrap}><Text accessibilityRole="header" style={styles.title}>Your events.</Text><LiquidFilter filter={filter} onChange={setFilter} /></View>
-    {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>{visible.length ? visible.map((event) => <View key={event.id} style={styles.row}>
-      <WigglePressable onPress={() => navigation.navigate('EventDetails', { eventId: event.id })} style={styles.rowMain}>
+    {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <Entrance distance={8} style={styles.body}><ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>{visible.length ? visible.map((event) => <View key={event.id} style={styles.row}>
+      <WigglePressable onPress={() => { if (isCrashPad(event)) navigation.navigate('CrashPad', { eventId: event.id }); else navigation.navigate('EventDetails', { eventId: event.id }); }} style={styles.rowMain}>
         <View style={styles.date}><Text style={styles.day}>{new Intl.DateTimeFormat('en-NZ', { day: '2-digit' }).format(new Date(event.starts_at))}</Text><Text style={styles.month}>{new Intl.DateTimeFormat('en-NZ', { month: 'short' }).format(new Date(event.starts_at)).toUpperCase()}</Text></View>
         <View style={styles.copy}><Text style={styles.eventTitle}>{event.title}</Text><Text style={styles.meta}>{event.status.toUpperCase()}</Text></View>
       </WigglePressable>
-      {event.owner_id === userId ? <IconButton accessibilityLabel={`Make ${event.title} ${event.visibility === 'private' ? 'public' : 'private'}`} color={colors.muted} hitSlop={8} name={event.visibility === 'private' ? 'lock-closed-outline' : 'globe-outline'} onPress={() => toggleVisibility(event)} size={17} style={styles.remove} /> : null}
+      {event.owner_id === userId && event.event_type !== 'crash_pad' ? <IconButton accessibilityLabel={`Make ${event.title} ${event.visibility === 'private' ? 'public' : 'private'}`} color={colors.muted} hitSlop={8} name={event.visibility === 'private' ? 'lock-closed-outline' : 'globe-outline'} onPress={() => toggleVisibility(event)} size={17} style={styles.remove} /> : null}
       <IconButton accessibilityLabel={`Remove ${event.title}`} color={colors.faint} hitSlop={8} name="trash-outline" onPress={() => forget(event)} size={17} style={styles.remove} />
-    </View>) : <View style={styles.empty}><Text style={styles.emptyTitle}>Nothing here yet.</Text><Text style={styles.emptyText}>{filter === 'past' ? 'Completed events stay here.' : 'Your next event will appear here.'}</Text></View>}</ScrollView>}
+    </View>) : <View style={styles.empty}><Text style={styles.emptyTitle}>Nothing here yet.</Text><Text style={styles.emptyText}>{filter === 'past' ? 'Completed events stay here.' : 'Your next event will appear here.'}</Text></View>}</ScrollView></Entrance>}
   </SafeAreaView>;
 }
 
@@ -92,6 +92,7 @@ function LiquidFilter({ filter, onChange }: { filter: Filter; onChange: (filter:
   return <LiquidSegmentedControl accessibilityLabel="Event history filter" options={[{ value: 'upcoming', label: 'Upcoming' }, { value: 'past', label: 'Past' }] as const} value={filter} onChange={onChange} height={47} fontSize={10} style={{ marginTop: 21 }} />;
 }
 const styles = StyleSheet.create({
+  body: { flex: 1 },
   rowMain: { flex: 1, minHeight: 70, flexDirection: 'row', alignItems: 'center' },
   screen: { flex: 1, backgroundColor: colors.canvas }, header: { minHeight: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }, wordmark: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 10, letterSpacing: 2 }, titleWrap: { paddingHorizontal: 24, paddingTop: 24 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 38, lineHeight: 53, letterSpacing: -1.7 }, filter: { height: 47, borderRadius: 17, backgroundColor: colors.surface, padding: 4, flexDirection: 'row', marginTop: 21, overflow: 'hidden' }, filterLiquid: { position: 'absolute', left: 4, top: 4, bottom: 4, borderRadius: 14, backgroundColor: colors.ink, shadowColor: colors.ink, shadowOpacity: .18, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3 }, filterItem: { flex: 1, zIndex: 1, borderRadius: 13, alignItems: 'center', justifyContent: 'center' }, filterText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9 }, filterTextActive: { color: colors.inverse }, loader: { marginTop: 80 }, list: { paddingHorizontal: 24, paddingTop: 18, paddingBottom: 30 }, row: { minHeight: 70, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.line }, date: { width: 42, alignItems: 'center' }, day: { color: colors.ink, fontFamily: fonts.regular, fontSize: 18 }, month: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: .8, marginTop: 1 }, copy: { flex: 1, marginLeft: 12 }, eventTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, meta: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: .8, marginTop: 4 }, remove: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }, empty: { alignItems: 'center', paddingTop: 90 }, emptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 }, emptyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, marginTop: 5 },
 });

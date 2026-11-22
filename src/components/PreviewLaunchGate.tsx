@@ -20,10 +20,10 @@ export function PreviewLaunchGate({ revision, children }: { revision: string; ch
   }, [revision, continued]);
   if (continued) return children;
   return <View style={styles.screen}>
-    <Text style={styles.eyebrow}>DRINK2</Text>
+    <Text style={styles.eyebrow}>drink2</Text>
     <Text accessibilityRole="header" style={styles.title}>LIVE PREVIEW B</Text>
     <Text style={styles.copy}>The latest app code is loaded.</Text>
-    <Pressable accessibilityRole="button" onPress={() => setContinued(true)} style={styles.button}><Text style={styles.buttonText}>Open DRINK2</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={() => setContinued(true)} style={styles.button}><Text style={styles.buttonText}>Open drink2</Text></Pressable>
   </View>;
 }
 const styles = StyleSheet.create({

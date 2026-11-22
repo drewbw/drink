@@ -19,7 +19,13 @@ module.exports = ({ config: expo }) => {
     // fingerprint for each Metro manifest while generated build files change.
     // Release/prebuild configuration retains the native fingerprint policy.
     runtimeVersion: process.env.NODE_ENV === 'development' ? 'sdk58-development' : expo.runtimeVersion,
-    plugins: [...(expo.plugins || []), 'expo-video', './plugins/with-delivery-apps', './plugins/with-play-updates', './plugins/with-moments-widget', './plugins/with-share-to-moments', './plugins/with-high-refresh-rate'],
+    plugins: [...(expo.plugins || []), 'expo-video', './plugins/with-delivery-apps', './plugins/with-play-updates', './plugins/with-moments-widget', './plugins/with-share-to-moments', './plugins/with-high-refresh-rate',
+      // Dictation in the chat composer (system speech recognition). Listed after expo-camera/expo-audio so its
+      // microphone description wins over their `microphonePermission: false`. Adds android.permission.RECORD_AUDIO.
+      ['expo-speech-recognition', {
+        microphonePermission: 'drink2 uses the microphone so you can dictate messages.',
+        speechRecognitionPermission: 'drink2 uses speech recognition to turn what you say into message text.',
+      }]],
     ios: { ...expo.ios, infoPlist: { ...expo.ios?.infoPlist, CADisableMinimumFrameDurationOnPhone: true } },
     android: { ...expo.android, ...(firebaseConfigured ? { googleServicesFile: candidate } : {}) },
     extra: { ...expo.extra, firebaseConfigured },

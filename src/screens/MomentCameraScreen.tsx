@@ -286,7 +286,7 @@ export function MomentCameraScreen({ navigation, route }: Props) {
           setExportPhoto({ uri: current.sourceUri ?? current.uri, width: crop.width, height: crop.height });
           await rendered;
           // onLoad marks decoded resources; allow the native drawing pass to finish.
-          await withTimeout(new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))), 3000, 'Bring DRINK2 to the foreground and retry.');
+          await withTimeout(new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))), 3000, 'Bring drink2 to the foreground and retry.');
           uri = await withTimeout(captureRef(exportSurface, { format: 'jpg', quality: .9, width: crop.width, height: crop.height, result: 'tmpfile' }), 15000, 'The film photo took too long to render. Please retry.');
         } finally {
           clearTimeout(timer); exportWaiter.current = null;
@@ -330,7 +330,7 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   const controls = (
     <KeyboardAvoidingView pointerEvents="box-none" style={[s.controlsOverlay, { paddingBottom: keyboardPad }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <SafeAreaView pointerEvents="box-none" edges={keyboardOpen ? ['top'] : ['top', 'bottom']} style={s.layout}>
-        {fullBleed ? <LinearGradient pointerEvents="none" colors={['#00000059', '#00000000']} style={[StyleSheet.absoluteFill, { bottom: '74%' }]} /> : null}
+        {fullBleed && draft ? <LinearGradient pointerEvents="none" colors={['#00000059', '#00000000']} style={[StyleSheet.absoluteFill, { bottom: '74%' }]} /> : null}
         <View style={s.top}>
           <Pressable accessibilityRole="button" accessibilityLabel="Close camera. Your draft will be kept." disabled={busy || sent} onPress={close} style={s.icon}><Ionicons name="close" size={25} color="#FFFFFF" /></Pressable>
           {(!draft || draft.kind === 'photo') ? <Pressable accessibilityRole="switch" accessibilityLabel="Disposable film filter" accessibilityState={{ checked: draft?.film ?? film }} disabled={busy || sent} onPress={toggleFilm} style={[s.filmToggle, (draft?.film ?? film) && s.filmToggleOn]}><Ionicons name="film-outline" size={18} color={(draft?.film ?? film) ? '#28221C' : '#FFFFFF'} /><Text style={[s.filmToggleText, (draft?.film ?? film) && { color: '#28221C' }]}>Film {(draft?.film ?? film) ? 'on' : 'off'}</Text></Pressable> : null}
@@ -355,7 +355,7 @@ export function MomentCameraScreen({ navigation, route }: Props) {
             <Pressable accessibilityRole="button" accessibilityLabel={draft.audience === 'everyone' ? 'Send moment to everyone' : `Send moment to ${draft.recipients.length} friends`} disabled={busy || sent || !settings || (draft.kind === 'photo' && !photoReady)} onPress={() => { Keyboard.dismiss(); void send(); }} style={({ pressed }) => [s.send, pressed && { transform: [{ scale: .94 }] }, !settings && { opacity: .4 }]}>{busy ? <ActivityIndicator color="#11110F" /> : <Ionicons name={sent ? 'checkmark' : 'paper-plane-outline'} size={28} color="#11110F" />}</Pressable>
           </View>
           {(busy && progress > 0) || sent ? <MomentUploadProgress progress={progress} /> : null}
-        </View> : <View style={s.cameraBottom}><LinearGradient pointerEvents="none" colors={['#00000000', '#00000066']} style={[StyleSheet.absoluteFill, { top: -50 }]} />
+        </View> : <View style={s.cameraBottom}>
           <Pressable accessibilityRole="button" accessibilityLabel="Upload photo or video" disabled={busy} onPress={() => void pick()} style={s.galleryButton}><Ionicons name="images-outline" size={24} color="#FFFFFF" /></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Take a moment photo" disabled={busy || !ready} onPress={() => void capture()} style={({ pressed }) => [s.shutter, pressed && { transform: [{ scale: .92 }] }, !ready && { opacity: .5 }]}><View style={s.shutterCore}>{busy ? <ActivityIndicator color="#11110F" /> : null}</View></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Switch camera" disabled={busy} onPress={() => { const now = Date.now(); if (now - lastTap.current < 350) return; lastTap.current = now; setReady(false); setTorch(false); sizeRequest.current++; setPictureSize(undefined); setFacing((value) => value === 'back' ? 'front' : 'back'); void Haptics.selectionAsync().catch(() => undefined); }} style={s.flipButton}><Ionicons name="camera-reverse-outline" size={27} color="#FFFFFF" /></Pressable>

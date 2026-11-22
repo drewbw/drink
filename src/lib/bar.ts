@@ -515,9 +515,14 @@ export function makeableCocktails(items: BarItem[], fullMenu = false) {
     .map((recipe) => ({ ...recipeToDrink(recipe), on: !pulled.has(recipe.key) }));
 }
 
-/** Names a built drink the way a bartender would call it out. */
-export function nameBuiltDrink(pour: string | null, mixer: string | null, mixerKey?: string) {
+/** Names a built drink the way a bartender would call it out: "Vodka & coke", "Vodka, coke & lemonade". */
+export function nameBuiltDrink(pour: string | null, mixer: string | null, mixerKey?: string, mixer2?: string | null) {
   if (pour && mixerKey === ICE) return `${pour}, on the rocks`;
+  if (mixer && mixer2) {
+    const named = pour ? `${pour}, ${mixer.toLowerCase()} & ${mixer2.toLowerCase()}` : `${mixer} & ${mixer2.toLowerCase()}`;
+    // Tickets hold 60 characters; the ingredients still list both mixers in full.
+    return named.length <= 60 ? named : `${(pour ?? mixer).slice(0, 44)} with 2 mixers`;
+  }
   if (pour && mixer) return `${pour} & ${mixer.toLowerCase()}`;
   if (pour) return `${pour}, neat`;
   if (mixer) return mixer;
@@ -525,13 +530,23 @@ export function nameBuiltDrink(pour: string | null, mixer: string | null, mixerK
 }
 
 /** True when the bar still holds everything a past order needed, so it can be sent again as-is. */
-export function isReorderable(drink: { drink_name: string; alcohol: string | null; mixer: string | null }, menu: BarMenu) {
+export function isReorderable(drink: { drink_name: string; alcohol: string | null; mixer: string | null; mixer_2?: string | null }, menu: BarMenu) {
   const held = (value: string | null, pool: BarItem[]) =>
     !value || pool.some((item) => inStock(item) && item.name.toLowerCase() === value.toLowerCase());
   const same = (left: string | null, right: string | null) => (left?.trim().toLowerCase() ?? '') === (right?.trim().toLowerCase() ?? '');
   const matches = (cocktail: MenuDrink) => same(cocktail.name, drink.drink_name) && same(cocktail.alcohol, drink.alcohol) && same(cocktail.mixer, drink.mixer);
-  const recipe = menu.cocktails.find(matches);
+  const recipe = drink.mixer_2 ? undefined : menu.cocktails.find(matches);
   if (recipe) return !recipe.outOfStock;
-  if (COCKTAIL_CATALOG.some((cocktail) => same(cocktail.name, drink.drink_name) && same(cocktail.spirit, drink.alcohol) && same(cocktail.mix, drink.mixer))) return false;
-  return held(drink.alcohol, menu.pours) && held(drink.mixer, [...menu.mixers, ...menu.waters]);
+  if (!drink.mixer_2 && COCKTAIL_CATALOG.some((cocktail) => same(cocktail.name, drink.drink_name) && same(cocktail.spirit, drink.alcohol) && same(cocktail.mix, drink.mixer))) return false;
+  return held(drink.alcohol, menu.pours) && held(drink.mixer, [...menu.mixers, ...menu.waters]) && held(drink.mixer_2 ?? null, [...menu.mixers, ...menu.waters]);
+}
+
+/** Every mixer in a drink, in order: the first and the optional second. */
+export function drinkMixers(drink: { mixer: string | null; mixer_2?: string | null }) {
+  return [drink.mixer, drink.mixer_2].filter((value): value is string => Boolean(value?.trim()));
+}
+
+/** The ingredient line under a drink: "Vodka · Coke · Lemonade". */
+export function drinkSpec(drink: { alcohol: string | null; mixer: string | null; mixer_2?: string | null }, separator = ' · ') {
+  return [drink.alcohol, ...drinkMixers(drink)].filter(Boolean).join(separator);
 }

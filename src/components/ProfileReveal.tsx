@@ -13,6 +13,7 @@ import Reanimated, {
 import Svg, { Path } from 'react-native-svg';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { VERIFIED_BADGE_SIZE } from './VerifiedBadge';
+import { useEntranceMode } from './ScreenMotion';
 
 const EASE_OUT = Easing.bezier(.22, 1, .36, 1);
 
@@ -22,7 +23,9 @@ const EASE_OUT = Easing.bezier(.22, 1, .36, 1);
  * nothing below it jumps.
  */
 export function SmoothReveal({ children, delay = 0, style }: { children: ReactNode; delay?: number; style?: StyleProp<ViewStyle> }) {
-  const reduced = useReducedMotion();
+  // Offscreen (preloaded) screens show it settled rather than gliding open where nobody can see.
+  const offscreen = useEntranceMode() === 'none';
+  const reduced = useReducedMotion() || offscreen;
   const [height, setHeight] = useState(0);
   const open = useSharedValue(reduced ? 1 : 0);
   const content = useSharedValue(reduced ? 1 : 0);
@@ -81,7 +84,8 @@ const BADGE_PATH = 'M8.67 3.96 Q12.00 0.30 15.33 3.96 Q20.27 3.73 20.04 8.67 Q23
  * small spring overshoot rocks it back into place.
  */
 export function VerifiedBadgeReveal({ delay = 140, size = VERIFIED_BADGE_SIZE }: { delay?: number; size?: number }) {
-  const reduced = useReducedMotion();
+  const offscreen = useEntranceMode() === 'none';
+  const reduced = useReducedMotion() || offscreen;
   const travel = Math.PI * size; // one full rotation
   const x = useSharedValue(reduced ? 0 : travel);
   const fade = useSharedValue(reduced ? 1 : 0);

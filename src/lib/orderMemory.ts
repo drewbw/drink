@@ -10,6 +10,8 @@ const listeners = new Set<() => void>();
 const writes = new Map<string, Promise<void>>();
 const reads = new Map<string, Promise<OrderMemory>>();
 const storageKey = (userId: string) => `drink2:order-memory:v1:${userId}`;
+/** The last account read, so a remounted queue starts in the saved view instead of flipping grid → list after mount. */
+let lastUserId: string | null = null;
 
 async function read(userId: string) {
   const cached = cache.get(userId);
@@ -24,6 +26,7 @@ async function read(userId: string) {
       pins: Array.isArray(data.pins) ? [...new Set(data.pins.filter((key): key is string => typeof key === 'string'))].slice(0, 64) : [],
     };
     cache.set(userId, memory);
+    lastUserId = userId;
     return memory;
   }).catch(() => { const fallback = { ...DEFAULT, pins: [] }; cache.set(userId, fallback); return fallback; }).finally(() => reads.delete(userId));
   reads.set(userId, job);
@@ -42,14 +45,15 @@ async function change(userId: string, update: (current: OrderMemory) => OrderMem
 }
 
 export function useOrderMemory() {
-  const [userId, setUserId] = useState<string | null>(null);
-  const [memory, setMemory] = useState<OrderMemory>(DEFAULT);
+  const [userId, setUserId] = useState<string | null>(() => lastUserId && cache.has(lastUserId) ? lastUserId : null);
+  const [memory, setMemory] = useState<OrderMemory>(() => (lastUserId && cache.get(lastUserId)) || DEFAULT);
   useEffect(() => {
     let active = true;
     void getSessionUser().then(async ({ data }) => {
       if (!data.user) return;
       const next = await read(data.user.id);
-      if (active) { setUserId(data.user.id); setMemory(next); }
+      // Skip identical updates so an already-seeded queue does not re-render (or re-lay out) on mount.
+      if (active) { setUserId(data.user.id); setMemory((current) => current.view === next.view && current.pins === next.pins ? current : next); }
     }).catch(() => undefined);
     return () => { active = false; };
   }, []);

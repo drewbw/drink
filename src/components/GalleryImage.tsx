@@ -22,8 +22,9 @@ export function GalleryImage({ photo, style, contain = false }: { photo: EventPh
     catch { if (epoch.current === version) setFailed(true); }
     finally { busy.current = false; if (epoch.current === version) setRetrying(false); }
   }, [photo.storage_path]);
+  // Cached by photo id, so a fresh signed URL on refresh reuses the decoded image instead of blanking it.
   return <View style={[styles.frame, style]}>
-    {uri && !failed ? <Image key={`${photo.id}:${attempt}`} source={{ uri }} contentFit={contain ? 'contain' : 'cover'} cachePolicy="memory" style={StyleSheet.absoluteFill} onError={() => { if (!automatic.current) { automatic.current = true; void retry(); } else setFailed(true); }} /> : null}
+    {uri && !failed ? <Image key={`${photo.id}:${attempt}`} source={{ uri, cacheKey: attempt ? undefined : `event-photo-${photo.id}` }} recyclingKey={photo.id} contentFit={contain ? 'contain' : 'cover'} cachePolicy="memory" style={StyleSheet.absoluteFill} onError={() => { if (!automatic.current) { automatic.current = true; void retry(); } else setFailed(true); }} /> : null}
     {failed ? <Pressable accessibilityRole="button" accessibilityLabel="Retry photo" onPress={() => { automatic.current = true; void retry(); }} style={styles.failure}><Ionicons name="image-outline" size={22} color={colors.muted} /><Text style={styles.label}>Retry photo</Text></Pressable> : null}
     {retrying ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : null}
   </View>;

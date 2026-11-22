@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "DRINK2",
+    "name": "drink2",
     "slug": "drink2",
     "scheme": "drink2",
     "version": "1.1.0",
@@ -50,7 +50,8 @@
       },
       "predictiveBackGestureEnabled": true,
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
       ],
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -69,14 +70,15 @@
         "expo-camera",
         {
           "cameraPermission": "Allow drink2 to scan invitations and take event photos.",
+          "microphonePermission": "drink2 uses the microphone so you can dictate messages.",
           "recordAudioAndroid": false
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow DRINK2 to choose profile photos and share photos or videos in Moments.",
-          "microphonePermission": false
+          "photosPermission": "Allow drink2 to choose profile photos and share photos or videos in Moments.",
+          "microphonePermission": "drink2 uses the microphone so you can dictate messages."
         }
       ],
       [
@@ -94,7 +96,8 @@
             "./assets/sounds/new_order.wav",
             "./assets/sounds/order_delivered.wav",
             "./assets/sounds/bell.wav",
-            "./assets/sounds/bird.wav"
+            "./assets/sounds/bird.wav",
+            "./assets/sounds/clink.wav"
           ],
           "icon": "./assets/notification-icon.png",
           "color": "#11110F"
@@ -113,7 +116,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": false,
+          "microphonePermission": "drink2 uses the microphone so you can dictate messages.",
           "recordAudioAndroid": false
         }
       ],

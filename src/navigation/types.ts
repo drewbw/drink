@@ -13,7 +13,7 @@ export type RootStackParamList = {
   MomentCamera: { pick?: boolean; shared?: { uri: string; kind: 'photo' | 'video'; mimeType?: string } } | undefined;
   Profile: { profileId?: string } | undefined;
   Settings: undefined;
-  Leaderboard: undefined;
+  Guide: undefined;
   Friends: { profileId: string; displayName: string } | undefined;
   EventHistory: undefined;
   CreateEvent: undefined;
@@ -23,6 +23,7 @@ export type RootStackParamList = {
   DrinkRequest: { eventId: string; eventTitle: string; fullMenu?: boolean; roundId?: string };
   BarStock: { eventId: string; eventTitle: string };
   EventWrapped: { eventId: string };
+  CrashPad: { eventId: string; edit?: boolean };
   EventCamera: { eventId: string };
   PartyGames: { eventId: string; eventTitle: string };
 };

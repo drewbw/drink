@@ -91,7 +91,7 @@ export function EventCameraScreen({ navigation, route }: Props) {
       <SafeAreaView edges={['top', 'bottom']} style={styles.controls}>
         <View style={styles.topRow}>
           <IconButton accessibilityLabel="Close camera" color={colors.inverse} name="close" onPress={() => { if (!saving) goBackSafely(navigation); }} size={24} style={styles.roundButton} />
-          <Text style={styles.wordmark}>DRINK2 CAMERA</Text>
+          <Text style={styles.wordmark}>drink2 CAMERA</Text>
           <IconButton accessibilityLabel="Switch camera" color={colors.inverse} name="camera-reverse-outline" onPress={() => { if (!saving) setFacing((value) => value === 'back' ? 'front' : 'back'); }} size={23} style={styles.roundButton} />
         </View>
         <View style={styles.bottomRow}>

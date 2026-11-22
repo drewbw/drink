@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import Reanimated, { useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
-import { flagImageUrl, useProfileFlag } from '../lib/flags';
+import { flagImageUrl, useEliteDiamond, useProfileFlag } from '../lib/flags';
+import { EliteDiamond } from './EliteStatus';
 import { FLAG_ASSETS, FLAG_RATIOS } from '../lib/flagAssets';
 import { useReducedMotion } from '../lib/motionPreferences';
 
@@ -21,11 +22,17 @@ export function FlagImage({ code, height = 14 }: { code: string; height?: number
  * Someone's national flag beside their name, only if they turned it on. With `reveal`, it rolls in
  * and spins into place the way the verified badge does on a profile.
  */
-export function ProfileFlag({ profileId, size = 14, reveal = false, delay = 200, code: known }: { profileId: string | null | undefined; size?: number; reveal?: boolean; delay?: number; code?: string | null }) {
+export function ProfileFlag({ profileId, size = 14, reveal = false, delay = 200, code: known, hideDiamond = false }: { profileId: string | null | undefined; size?: number; reveal?: boolean; delay?: number; code?: string | null; hideDiamond?: boolean }) {
   const looked = useProfileFlag(known === undefined ? profileId : null);
+  const diamond = useEliteDiamond(hideDiamond ? null : profileId);
   const code = known === undefined ? looked : known;
-  if (!code) return null;
-  return reveal ? <RevealFlag code={code} size={size} delay={delay} /> : <FlagImage code={code} height={size} />;
+  const flag = code ? (reveal ? <RevealFlag code={code} size={size} delay={delay} /> : <FlagImage code={code} height={size} />) : null;
+  if (!diamond) return flag;
+  // The elite diamond sits with the other name icons wherever they appear.
+  return <View style={s.icons}>
+    <View accessible accessibilityLabel="Elite member"><EliteDiamond size={Math.round(size * 1.15)} /></View>
+    {flag}
+  </View>;
 }
 
 export function RevealFlag({ code, size, delay }: { code: string; size: number; delay: number }) {
@@ -43,6 +50,7 @@ export function RevealFlag({ code, size, delay }: { code: string; size: number; 
 }
 
 const s = StyleSheet.create({
+  icons: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   frame: { overflow: 'hidden', backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#00000026', alignItems: 'center', justifyContent: 'center' },
   code: { fontWeight: '700', color: '#55554F', includeFontPadding: false },
 });
