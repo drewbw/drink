@@ -940,8 +940,10 @@ function Glass({ target, radius }: { target: React.RefObject<ComponentRef<typeof
 
 /** On Android the blur samples this view; elsewhere it's a plain container. */
 function BlurTarget({ target, children }: { target: React.RefObject<ComponentRef<typeof View> | null>; children: React.ReactNode }) {
-  if (BlurKit && Platform.OS === 'android') return <BlurKit.BlurTargetView ref={target} style={s.flex}>{children}</BlurKit.BlurTargetView>;
-  return <View ref={target} style={s.flex}>{children}</View>;
+  // The chat is a transparent card on Android, so the blur's source must paint its own opaque white: a
+  // dimezis blur of see-through pixels renders black.
+  if (BlurKit && Platform.OS === 'android') return <BlurKit.BlurTargetView ref={target} style={[s.flex, { backgroundColor: colors.canvas }]}>{children}</BlurKit.BlurTargetView>;
+  return <View ref={target} style={[s.flex, { backgroundColor: colors.canvas }]}>{children}</View>;
 }
 
 function MediaViewer({ message, close }: { message: Message; close: () => void }) {
