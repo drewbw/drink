@@ -85,7 +85,7 @@ function CrashPadCard({ isHost, news, onMessage, onOpen, pad, room }: { isHost: 
       <WiggleIcon color={colors.ink} name="arrow-forward" size={17} />
     </View>
     {room && !isHost ? <View style={styles.room}>
-      <View style={styles.roomThumb}>{room.photo_url ? <Image cachePolicy="memory-disk" contentFit="cover" recyclingKey={room.photo_url} source={{ uri: room.photo_url }} style={StyleSheet.absoluteFill} transition={160} /> : <Ionicons color={colors.inverse} name="bed" size={18} />}</View>
+      <View style={styles.roomThumb}><Ionicons color={colors.inverse} name="bed" size={18} />{room.photo_url ? <Image cachePolicy="memory-disk" contentFit="cover" recyclingKey={room.photo_url} source={{ uri: room.photo_url }} style={StyleSheet.absoluteFill} transition={160} /> : null}</View>
       <View style={styles.titleCopy}>
         <Text style={styles.roomKicker}>YOUR ROOM</Text>
         <Text numberOfLines={1} style={styles.roomName}>{room.name}</Text>
@@ -104,7 +104,7 @@ function CrashPadCard({ isHost, news, onMessage, onOpen, pad, room }: { isHost: 
         <Ionicons color={colors.inverse} name="chatbubble" size={15} />
         <Text numberOfLines={1} style={[styles.actionText, styles.actionTextDark]}>Message {hostFirst}</Text>
       </SpringPressable> : null}
-      {wifi ? <SpringPressable accessibilityLabel={details?.wifi_password ? 'Copy Wi-Fi password' : 'Copy Wi-Fi network name'} containerStyle={styles.actionWrap} onPress={() => { copyText(wifi); setCopied(true); void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined); }} style={styles.action}>
+      {wifi ? <SpringPressable accessibilityLabel={details?.wifi_password ? 'Copy Wi-Fi password' : 'Copy Wi-Fi network name'} accessibilityRole="button" containerStyle={styles.actionWrap} onPress={() => { copyText(wifi); setCopied(true); void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined); }} style={styles.action}>
         <Ionicons color={colors.ink} name={copied ? 'checkmark' : 'wifi-outline'} size={16} />
         <Text numberOfLines={1} style={styles.actionText}>{copied ? 'Copied' : 'Copy Wi-Fi'}</Text>
       </SpringPressable> : null}

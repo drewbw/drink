@@ -52,7 +52,7 @@ export function AutoStockControl({ eventId, settings, onSettings }: { eventId: s
       catch { if (scope.current === epoch) setFailed(true); }
     }, 250);
     void refresh.run();
-    const channel = supabase?.channel(`auto-stock-${eventId}`).on('postgres_changes', { schema: 'public', table: 'event_stock_settings', event: '*', filter: `event_id=eq.${eventId}` }, () => refresh.schedule()).subscribe();
+    const channel = supabase?.channel(`auto-stock-${eventId}-${Math.random().toString(36).slice(2, 10)}`).on('postgres_changes', { schema: 'public', table: 'event_stock_settings', event: '*', filter: `event_id=eq.${eventId}` }, () => refresh.schedule()).subscribe();
     return () => { scope.current++; refresh.cancelPending(); if (channel) void supabase?.removeChannel(channel); };
   }, [eventId]);
   const change = async (next: StockSettings): Promise<boolean> => {

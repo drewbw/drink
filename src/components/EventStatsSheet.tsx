@@ -5,9 +5,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, Stop } from 'react-native-svg';
 import { IconButton, SpringPressable } from './Motion';
 import { getEventFunStats, statNumber, type EventFunStats } from '../lib/eventStats';
+import { bigVolume, formatVolume, useVolumeUnit } from '../lib/units';
 import { colors, fonts } from '../theme';
 
 export function EventStatsSheet({ eventId, total, onClose }: { eventId: string; total: number; onClose: () => void }) {
+  useVolumeUnit(); // re-render when mL/oz changes
   const [stats, setStats] = useState<EventFunStats | null>(null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -22,30 +24,30 @@ export function EventStatsSheet({ eventId, total, onClose }: { eventId: string; 
   return <Modal transparent motion="screen" animationType="slide" presentationStyle="pageSheet" visible onRequestClose={onClose}><View accessibilityViewIsModal style={styles.overlay}>
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.header}><Text style={styles.brand}>drink2</Text><IconButton accessibilityLabel="Close event statistics" color={colors.ink} name="close" size={21} onPress={onClose} style={styles.close} /></View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
         <Text style={styles.eyebrow}>THE NIGHT, MEASURED</Text>
         <Text style={styles.title}>Event stats</Text>
-        <Text style={styles.intro}>{stats ? `${statNumber(stats.total_served, 0)} drinks served. A few unexpected ways to see them.` : 'A few unexpected ways to see the night.'}</Text>
+        <Text style={styles.intro}>{stats ? `${statNumber(stats.total_served, 0)} ${stats.total_served === 1 ? 'drink' : 'drinks'} served. A few unexpected ways to see them.` : 'A few unexpected ways to see the night.'}</Text>
         {error ? <View style={styles.failure}><Text style={styles.failureText}>These stats couldn’t refresh.</Text><SpringPressable onPress={() => setRetry((value) => value + 1)} style={styles.retry}><Text style={styles.retryText}>Try again</Text></SpringPressable></View> : !stats ? <ActivityIndicator color={colors.ink} style={{ marginVertical: 70 }} /> : <>
           <View style={[styles.panel, styles.sugar]}>
             <View style={styles.metricTop}><Text style={styles.index}>01 / THE SWEET STUFF</Text><Text style={styles.estimate}>ESTIMATE</Text></View>
-            <View style={styles.figureRow}><Text adjustsFontSizeToFit numberOfLines={1} style={styles.figure}>{sugar == null ? '—' : statNumber(kg ? sugar / 1000 : sugar)}</Text>{sugar != null ? <Text style={styles.unit}>{kg ? 'kg' : 'g'}</Text> : null}</View>
+            <View style={styles.figureRow}><Text adjustsFontSizeToFit minimumFontScale={0.45} numberOfLines={1} style={styles.figure}>{sugar == null ? '—' : statNumber(kg ? sugar / 1000 : sugar)}</Text>{sugar != null ? <Text style={styles.unit}>{kg ? 'kg' : 'g'}</Text> : null}</View>
             <Text style={styles.metricTitle}>Sugar consumed</Text><SugarSculpture />
             <Text style={styles.caption}>{stats.sugar_unknown ? `Partial estimate · ${statNumber(stats.sugar_unknown, 0)} ${stats.sugar_unknown === 1 ? 'drink needs' : 'drinks need'} nutrition data.` : 'Based on the served recipes and their pour ratios.'}</Text>
           </View>
           <View style={[styles.panel, styles.cups]}>
             <View style={styles.metricTop}><Text style={styles.index}>02 / REACHING NEW HEIGHTS</Text><Text style={styles.estimate}>ESTIMATE</Text></View>
-            <View style={styles.figureRow}><Text adjustsFontSizeToFit numberOfLines={1} style={styles.figure}>{statNumber(stats.cup_stack_metres)}</Text><Text style={styles.unit}>m</Text></View>
+            <View style={styles.figureRow}><Text adjustsFontSizeToFit minimumFontScale={0.45} numberOfLines={1} style={styles.figure}>{statNumber(stats.cup_stack_metres)}</Text><Text style={styles.unit}>m</Text></View>
             <Text style={styles.metricTitle}>A tower of cups</Text><CupSculpture count={stats.total_served} />
-            <Text style={styles.caption}>250 mL cups, 9 cm tall, stacked end to end.</Text>
+            <Text style={styles.caption}>{formatVolume(250)} cups, 9 cm tall, stacked end to end.</Text>
           </View>
           <View style={[styles.panel, styles.baths]}>
             <View style={styles.metricTop}><Text style={styles.index}>03 / POUR SOMETHING BIGGER</Text><Text style={styles.estimate}>ESTIMATE</Text></View>
-            <View style={styles.figureRow}><Text adjustsFontSizeToFit numberOfLines={1} style={styles.figure}>{statNumber(stats.bathtub_count, 3)}</Text><Text style={styles.unit}>baths</Text></View>
+            <View style={styles.figureRow}><Text adjustsFontSizeToFit minimumFontScale={0.45} numberOfLines={1} style={styles.figure}>{statNumber(stats.bathtub_count, 3)}</Text><Text style={styles.unit}>{stats.bathtub_count === 1 ? 'bath' : 'baths'}</Text></View>
             <Text style={styles.metricTitle}>Enough to fill a bathtub</Text><BathSculpture fill={stats.bathtub_count} />
-            <Text style={styles.caption}>{statNumber(stats.volume_ml / 1000)} litres of drinks · 150 litres per bathtub.</Text>
+            <Text style={styles.caption}>{`${bigVolume(stats.volume_ml / 1000).value} ${bigVolume(stats.volume_ml / 1000).noun} of drinks · ${bigVolume(150).value} ${bigVolume(150).noun} per bathtub.`}</Text>
           </View>
-          <Text style={styles.method}>A playful estimate, not a measurement of what anyone drank. Counts include orders marked delivered or ready. Portions default to 250 mL; brand, ice and recipe variations can change the result. Blended mixers use equal shares. Unknown nutrition is excluded and flagged above.</Text>
+          <Text style={styles.method}>A playful estimate, not a measurement of what anyone drank. Counts include orders marked delivered or ready. Portions default to {formatVolume(250)}; brand, ice and recipe variations can change the result. Blended mixers use equal shares. Unknown nutrition is excluded and flagged above.</Text>
         </>}
       </ScrollView>
     </SafeAreaView>
@@ -81,7 +83,7 @@ const styles = StyleSheet.create({
   header: { minHeight: 60, paddingHorizontal: 24, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, brand: { color: colors.ink, fontFamily: fonts.bold, flexShrink: 1, fontSize: 18, letterSpacing: -.9 }, close: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
   content: { paddingHorizontal: 24, paddingTop: 26, paddingBottom: 40 }, eyebrow: { fontFamily: fonts.semibold, color: colors.muted, fontSize: 9, letterSpacing: 1.8 }, title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 30, lineHeight: 42, letterSpacing: -.5, marginTop: 13 }, intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, marginTop: 15, marginBottom: 28, maxWidth: 280 },
   panel: { padding: 22, borderRadius: 25, marginBottom: 14, overflow: 'hidden' }, sugar: { backgroundColor: '#F4DDD2' }, cups: { backgroundColor: '#E7E1F4' }, baths: { backgroundColor: '#D9EDE7' },
-  metricTop: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 }, index: { flexShrink: 1, color: '#343B3D', fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1 }, estimate: { color: '#56605F', fontFamily: fonts.medium, fontSize: 7, letterSpacing: .8 },
-  figureRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 27 }, figure: { flexShrink: 1, color: '#20292C', fontFamily: fonts.medium, fontSize: 54, letterSpacing: -2.7, fontVariant: ['tabular-nums'] }, unit: { fontFamily: fonts.regular, flexShrink: 1, fontSize: 18, color: '#394648', marginLeft: 8 }, metricTitle: { fontFamily: fonts.medium, color: '#283538', fontSize: 14, marginTop: 1 }, caption: { color: '#56605F', fontFamily: fonts.regular, fontSize: 10, lineHeight: 16 }, method: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 17, marginTop: 13 },
+  metricTop: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 }, index: { flexShrink: 1, color: '#343B3D', fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1 }, estimate: { flexShrink: 0, color: '#56605F', fontFamily: fonts.medium, fontSize: 7, letterSpacing: .8 },
+  figureRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 27 }, figure: { flexShrink: 1, color: '#20292C', fontFamily: fonts.medium, fontSize: 54, lineHeight: 64, letterSpacing: -2.7, paddingRight: 4, fontVariant: ['tabular-nums'] }, unit: { fontFamily: fonts.regular, flexShrink: 0, fontSize: 18, color: '#394648', marginLeft: 8 }, metricTitle: { fontFamily: fonts.medium, color: '#283538', fontSize: 14, marginTop: 1 }, caption: { color: '#56605F', fontFamily: fonts.regular, fontSize: 10, lineHeight: 16 }, method: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 17, marginTop: 13 },
   failure: { paddingVertical: 50, alignItems: 'center' }, failureText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12 }, retry: { backgroundColor: colors.ink, paddingHorizontal: 22, paddingVertical: 13, borderRadius: 13, marginTop: 15 }, retryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
 });

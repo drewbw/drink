@@ -13,15 +13,15 @@ export function GalleryImage({ photo, style, contain = false }: { photo: EventPh
   const automatic = useRef(false);
   const busy = useRef(false);
   const epoch = useRef(0);
-  useEffect(() => { epoch.current++; automatic.current = false; setUri(photo.signed_url); setFailed(!photo.signed_url); return () => { epoch.current++; }; }, [photo.id, photo.signed_url]);
+  useEffect(() => { epoch.current++; automatic.current = false; busy.current = false; setRetrying(false); setAttempt(0); setUri(photo.signed_url); setFailed(!photo.signed_url); return () => { epoch.current++; }; }, [photo.id, photo.signed_url]);
   const retry = useCallback(async () => {
     if (busy.current) return;
     busy.current = true; setRetrying(true);
     const version = epoch.current;
     try { const next = await refreshEventPhotoUrl(photo); if (epoch.current === version) { setUri(next); setFailed(false); setAttempt((value) => value + 1); } }
     catch { if (epoch.current === version) setFailed(true); }
-    finally { busy.current = false; if (epoch.current === version) setRetrying(false); }
-  }, [photo.storage_path]);
+    finally { if (epoch.current === version) { busy.current = false; setRetrying(false); } }
+  }, [photo]);
   // Cached by photo id, so a fresh signed URL on refresh reuses the decoded image instead of blanking it.
   return <View style={[styles.frame, style]}>
     {uri && !failed ? <Image key={`${photo.id}:${attempt}`} source={{ uri, cacheKey: attempt ? undefined : `event-photo-${photo.id}` }} recyclingKey={photo.id} contentFit={contain ? 'contain' : 'cover'} cachePolicy="memory" style={StyleSheet.absoluteFill} onError={() => { if (!automatic.current) { automatic.current = true; void retry(); } else setFailed(true); }} /> : null}

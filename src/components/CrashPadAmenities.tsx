@@ -26,6 +26,11 @@ const AMBER = '#E39B2D';
 const SPRING = { damping: 18, stiffness: 220 } as const;
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 const selection = () => { void Haptics.selectionAsync().catch(() => undefined); };
+/** Re-renders once a minute so "5m ago" labels keep counting while the list stays open. */
+function useMinuteClock() {
+  const [, setTick] = useState(0);
+  useEffect(() => { const timer = setInterval(() => setTick((value) => value + 1), 60_000); return () => clearInterval(timer); }, []);
+}
 
 /* ----------------------------------------------------------------------------------------------- */
 /* Guest: request sheet                                                                            */
@@ -47,7 +52,7 @@ function AmenityChip({ label, icon, on, provided, onPress }: { label: string; ic
     if (!reduced) pop.value = withSequence(withTiming(.9, { duration: 70 }), withSpring(1.06, { damping: 7, stiffness: 420 }), withSpring(1, SPRING));
     onPress();
   };
-  return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={press}>
+  return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={provided ? `${label}, your host has this` : label} onPress={press}>
     <Reanimated.View style={[s.chip, animated]}>
       <Ionicons color={on ? colors.inverse : colors.muted} name={on ? 'checkmark' : icon} size={15} />
       <Text style={[s.chipText, on && s.chipTextOn]}>{label}</Text>
@@ -89,6 +94,7 @@ export function AmenityRequestSheet({ visible, onClose, choices, hostName, onSen
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pendingId = useRef<string | null>(null);
+  const sendingRef = useRef(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reduced = useReducedMotion();
 
@@ -104,7 +110,8 @@ export function AmenityRequestSheet({ visible, onClose, choices, hostName, onSen
   const ready = items.length > 0 || note.trim().length > 0;
   const toggle = (label: string) => { pendingId.current = null; setPicked((current) => current.includes(label) ? current.filter((item) => item !== label) : [...current, label]); };
   const send = async () => {
-    if (!ready || sending || sent) return;
+    if (!ready || sending || sent || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true); setError(null);
     const id = pendingId.current ?? randomUUID();
     pendingId.current = id;
@@ -116,7 +123,7 @@ export function AmenityRequestSheet({ visible, onClose, choices, hostName, onSen
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Couldn’t send. Check your connection and try again.');
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => undefined);
-    } finally { setSending(false); }
+    } finally { sendingRef.current = false; setSending(false); }
   };
 
   const host = firstName(hostName);
@@ -157,7 +164,7 @@ function StatusRail({ status }: { status: AmenityStatus }) {
   const progress = useSharedValue(index);
   useEffect(() => { progress.value = reduced ? index : withSpring(index, { damping: 16, stiffness: 140 }); }, [index, progress, reduced]);
   const bar = useAnimatedStyle(() => ({ width: `${(progress.value / 2) * 100}%` }));
-  return <View accessibilityLabel={`Status: ${AMENITY_STEPS[index].label}`} style={s.rail}>
+  return <View accessible accessibilityLabel={`Status: ${AMENITY_STEPS[index].label}`} style={s.rail}>
     <View style={s.railTrack}><Reanimated.View style={[s.railFill, bar, status === 'delivered' && { backgroundColor: GREEN }]} /></View>
     <View style={s.railSteps}>
       {AMENITY_STEPS.map((step, i) => {
@@ -189,6 +196,7 @@ export function GuestAmenityRequests({ requests, hostName, onRequest, onCancel, 
   const pickEntering = useEnteringPicker();
   const reduced = useReducedMotion();
   const [showAll, setShowAll] = useState(false);
+  useMinuteClock();
   const visible = useMemo(() => requests.filter((request) => request.status !== 'cancelled'), [requests]);
   if (!visible.length) return null;
   const open = visible.filter(isOpenRequest);
@@ -213,7 +221,7 @@ export function GuestAmenityRequests({ requests, hostName, onRequest, onCancel, 
         <StatusRail status={request.status} />
         {request.status === 'requested' ? <View style={s.cardFoot}>
           <Text style={[s.meta, s.flex]}>Waiting for {host}</Text>
-          <Pressable accessibilityRole="button" hitSlop={8} onPress={() => onCancel(request)}><Text style={s.cancel}>Cancel</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Cancel request: ${amenitySummary(request)}`} hitSlop={8} onPress={() => onCancel(request)}><Text style={s.cancel}>Cancel</Text></Pressable>
         </View> : request.status === 'on_the_way' ? <Text style={s.meta}>{host} is bringing it now.</Text> : null}
       </Reanimated.View>)}
     </Reanimated.View>
@@ -410,6 +418,7 @@ export function HostAmenityInbox({ requests, people, ended, onAdvance, onDeliver
   const pickEntering = useEnteringPicker();
   const reduced = useReducedMotion();
   const [showDone, setShowDone] = useState(false);
+  useMinuteClock();
   // Requests mid "delivered" moment stay in the open list as they were tapped, even once the live
   // feed reports them delivered, until their card has collapsed away.
   const [leaving, setLeaving] = useState<Record<string, AmenityRequest>>({});
@@ -443,7 +452,7 @@ export function HostAmenityInbox({ requests, people, ended, onAdvance, onDeliver
           {open.map((request, index) => <Reanimated.View entering={pickEntering(reduced ? FadeIn.duration(150) : FadeInDown.springify().damping(18).stiffness(200).delay(Math.min(index, 4) * 40))} exiting={reduced || leaving[request.id] ? undefined : FadeOut.duration(160)} key={request.id} layout={layout}>
             <InboxCard ended={ended} onDeliver={() => deliver(request)} onDelivered={() => delivered(request)} onOnTheWay={() => onAdvance(request, 'on_the_way')} person={people[request.guest_id] ?? { name: 'A guest', avatar: null }} request={request} />
           </Reanimated.View>)}
-          {done.length ? <Pressable accessibilityRole="button" onPress={() => { selection(); setShowDone((value) => !value); }} style={[s.card, s.doneRow, s.inboxGap]}>
+          {done.length ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: showDone }} onPress={() => { selection(); setShowDone((value) => !value); }} style={[s.card, s.doneRow, s.inboxGap]}>
             <Ionicons color={GREEN} name="checkmark-circle" size={18} />
             <Text style={[s.meta, s.flex, { color: colors.ink }]}>{done.length} delivered</Text>
             <Ionicons color={colors.faint} name={showDone ? 'chevron-up' : 'chevron-down'} size={16} />

@@ -104,7 +104,7 @@ export function PriceMarketScreen({ navigation, route }: Props) {
   };
   return <SafeAreaView edges={['top', 'bottom']} style={s.screen}>
     <View style={s.header}><SpringPressable accessibilityRole="button" accessibilityLabel="Back to home" onPress={() => navigation.navigate('Home')} style={s.iconButton}><Ionicons name="arrow-back" size={23} color={c.ink} /></SpringPressable><Text accessibilityRole="header" style={s.headerTitle}>Price monitors</Text><View style={s.iconButton} /></View>
-    <ScrollView contentContainerStyle={[s.content, !monitors.length && s.emptyContent]} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={c.green} />}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.content, !monitors.length && s.emptyContent]} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={c.green} />}>
       {error ? <SpringPressable accessibilityRole="button" onPress={() => void load(true)} style={s.error}><Text style={s.errorText}>{error} Tap to retry.</Text></SpringPressable> : null}
       {loading ? <ActivityIndicator color={c.green} style={{ padding: 40 }} /> : error && !monitors.length ? null : !monitors.length ? <View style={s.empty}><Ionicons name="cash-outline" size={38} color={c.green} /><Text style={s.emptyTitle}>No monitors yet.</Text><SpringPressable accessibilityRole="button" accessibilityLabel="Set up price monitor" onPress={openSetup} style={s.primary}><Ionicons name="add" color="#fff" size={19} /><Text style={s.primaryText}>Set up price monitor</Text></SpringPressable></View> : <>
         {monitors.map((product) => <MonitorRow key={product.id} product={product} watch={watches.get(product.id)!} now={now} onPress={() => navigation.navigate('PriceHistory', { productId: product.id })} />)}
@@ -140,7 +140,7 @@ function MonitorRow({ product, watch, now, onPress }: { product: MarketProduct; 
     <View style={s.monitorHead}><View style={s.bottleTile}><ProductImage product={product} size={50} /></View><View style={{ flex: 1, gap: 4 }}><Text style={s.quoteName}>{product.name}</Text><Text style={s.quoteMeta}>{bottleSize(product)} · NZD</Text></View><Ionicons name="arrow-forward-outline" size={21} color="#84908A" /></View>
     <View style={s.priceBlock}><Text style={s.currentPrice}>{money(offer?.cents ?? null)}</Text><View style={s.changeLine}><Ionicons name={trend.direction === 'up' ? 'arrow-up' : trend.direction === 'down' ? 'arrow-down' : 'remove'} color={color} size={20} /><Text style={[s.threshold, { color }]}>{money(Math.abs(trend.cents))} ({trend.direction === 'down' ? '−' : trend.direction === 'up' ? '+' : ''}{trend.percent.toFixed(1)}%)</Text></View></View>
     {!offer ? <Text style={s.secondaryText}>{last && !last.available ? 'Currently unavailable' : last ? 'Price update pending' : 'Awaiting first check'}</Text> : null}
-    <Text style={s.quoteMeta}>{offer?.retailer ?? 'Price update pending'} · Alert below {money(watch.target_cents)}</Text>
+    <Text style={s.quoteMeta}>{offer ? `${offer.retailer} · ` : ''}Alert below {money(watch.target_cents)}</Text>
     <MarketSparkline points={points} color={color} height={105} fillOpacity={.08} />
   </SpringPressable>;
 }

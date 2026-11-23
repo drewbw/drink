@@ -4,7 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SwipePage } from '../components/SwipePage';
-import { ActivityIndicator, Animated, AppState, BackHandler, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type FlatListProps } from 'react-native';
+import { ActivityIndicator, Animated, AppState, BackHandler, Linking, Pressable, StyleSheet, Text, View, type FlatListProps } from 'react-native';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { slideHomeFromMoments } from '../navigation/actions';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -12,14 +12,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Boop } from '../components/Motion';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import { MomentMedia } from '../components/MomentMedia';
-import { MomentActivitySheet, MomentSettingsSheet, MomentSheet, momentSheetStyles as sheet } from '../components/MomentSheets';
+import { MomentActivitySheet, MomentSettingsSheet, MomentSheet } from '../components/MomentSheets';
 import { MomentReactionBurst, type BurstOrigin } from '../components/MomentReactionBurst';
 import { VerifiedBadge } from '../components/VerifiedBadge';
 import { ProfileFlag } from '../components/ProfileFlag';
 import { useVerifiedMember } from '../lib/verifiedMembers';
 import Reanimated, { Easing as ReEasing, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { MomentGallery } from '../components/MomentGallery';
+import { MomentEmptyActions } from '../components/MomentEmptyActions';
 import { MomentFeedPager, type MomentPagerHandle } from '../components/MomentFeedPager';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { prefetchUpcomingMoments } from '../lib/momentImagePreload';
@@ -27,10 +29,11 @@ import { ProfileAvatar } from '../components/ProfileAvatar';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { errorText } from '../lib/errors';
 import { getFriends, type FriendProfile } from '../lib/friends';
+import { markMomentActivityRead } from '../lib/activity';
 import { getSessionUser, supabase } from '../lib/supabase';
 import { MomentCaptionSheet } from '../components/MomentCaptionSheet';
-import { deleteMoment, downloadMoment, getMomentSettings, getMomentSummary, getMoments, markMomentSeen, reactToMoment, reportMoment, setMomentRelation, updateMomentCaption, type Moment, type MomentFeedMode, type MomentSettings, type MomentSummary } from '../lib/moments';
-import { mergeRecentEmoji, validMomentEmoji } from '../lib/momentDesign';
+import { deleteMoment, downloadMoment, subscribeMomentChanges, getMomentSettings, getMomentSummary, getMoments, markMomentSeen, reactToMoment, reportMoment, setMomentRelation, updateMomentCaption, type Moment, type MomentFeedMode, type MomentSettings, type MomentSummary } from '../lib/moments';
+import { mergeRecentEmoji } from '../lib/momentDesign';
 import { syncMomentWidget } from '../lib/momentWidget';
 import { colors, fonts } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
@@ -87,6 +90,8 @@ export function MomentsScreen({ navigation, route }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const reacting = useRef(new Set<string>());
+  /** The newest reaction picked while an earlier one for the same post was still saving. */
+  const queuedReaction = useRef(new Map<string, string | null>());
   const [burst, setBurst] = useState<{ id: number; emoji: string; origin?: BurstOrigin; heroAt?: BurstOrigin } | null>(null);
   const burstSequence = useRef(0);
   const finishBurst = useCallback((id: number) => setBurst((currentBurst) => currentBurst?.id === id ? null : currentBurst), []);
@@ -118,7 +123,9 @@ export function MomentsScreen({ navigation, route }: Props) {
     loadingPage.current = true;
     if (!append) { setRefreshing(true); setFailed(false); setNewMoments(false); }
     try {
-      const page = await getMoments(mode, append ? postsRef.current.at(-1) : undefined);
+      // A full reload also re-reads the summary, so the "New moments" check compares against what this load
+      // already shows (it used to keep the old baseline and offer the same posts again on the next poll).
+      const [page, baseline] = await Promise.all([getMoments(mode, append ? postsRef.current.at(-1) : undefined), append ? null : getMomentSummary().catch(() => null)]);
       let next = page.posts;
       const target = initialPost.current;
       if (!append && target) {
@@ -130,6 +137,7 @@ export function MomentsScreen({ navigation, route }: Props) {
         } else next = [...next.filter((post) => post.id === target), ...next.filter((post) => post.id !== target)];
       }
       if (!mounted.current || version !== loadVersion.current) return;
+      if (baseline) { unseenRef.current = baseline.unseen; publicLatest.current = baseline.public_latest; setSummary(baseline); }
       setPosts((previous) => append ? [...previous, ...next.filter((post) => !previous.some((old) => old.id === post.id))] : next);
       if (!append) { setCurrent(next[0]?.id ?? null); list.current?.scrollToOffset({ offset: 0, animated: false }); }
       setMore(page.hasMore);
@@ -192,7 +200,10 @@ export function MomentsScreen({ navigation, route }: Props) {
       void getMomentSummary().then((next) => {
         if (!mounted.current) return;
         const newDelivery = unseenRef.current !== null && next.unseen > unseenRef.current;
-        const newPublic = publicLatest.current !== undefined && next.public_latest !== publicLatest.current && Boolean(next.public_latest);
+        // Only a public post the feed doesn't already hold is new (when the newest one is deleted or expires, the
+        // "latest" falls back to an older post that is already on screen).
+        const newPublic = publicLatest.current !== undefined && next.public_latest !== publicLatest.current && Boolean(next.public_latest)
+          && !postsRef.current.some((post) => post.id === next.public_latest);
         if (mode === 'feed' && (newDelivery || newPublic)) setNewMoments(true);
         publicLatest.current = next.public_latest; unseenRef.current = next.unseen; setSummary(next);
       }).catch(() => undefined);
@@ -202,46 +213,74 @@ export function MomentsScreen({ navigation, route }: Props) {
   }, [mode, focused, active]);
   useEffect(() => {
     if (!focused || !active || !supabase) return;
-    const client = supabase;
     let live = true;
-    let channel: ReturnType<typeof client.channel> | null = null;
+    let unsubscribe: (() => void) | null = null;
     void getSessionUser().then(({ data }) => {
       if (!live || !data.user) return;
-      channel = client.channel(`moments:${data.user.id}`, { config: { private: true } }).on('broadcast', { event: 'change' }, ({ payload }) => {
+      unsubscribe = subscribeMomentChanges(data.user.id, (payload) => {
         if (!live) return;
         if (payload.kind === 'deleted') setPosts((items) => items.filter((post) => post.id !== payload.postId));
         else if (payload.kind === 'new') { setNewMoments(true); void syncMomentWidget().catch(() => undefined); }
-        else if (payload.kind === 'activity') { const post = postsRef.current.find((item) => item.id === payload.postId); if (post) void renewRef.current(post); }
+        else if (payload.kind === 'activity') { const post = postsRef.current.find((item) => item.id === payload.postId); if (post) void renewRef.current(post, true); }
         else if (payload.kind === 'preferences') { void loadMeta(); void refreshRef.current(); }
-      }).subscribe();
+      });
     }).catch(() => undefined);
-    return () => { live = false; if (channel) void client.removeChannel(channel); };
+    return () => { live = false; unsubscribe?.(); };
   }, [focused, active, loadMeta]);
   const onViewableItemsChanged = useRef(({ viewableItems }: Parameters<NonNullable<FlatListProps<Moment>['onViewableItemsChanged']>>[0]) => {
     const visible = viewableItems.find((item) => item.isViewable);
     setCurrent(visible?.item.id ?? null);
   }).current;
   const react = useCallback(async (post: Moment, value: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => {
-    if (reacting.current.has(post.id) || !post.can_react) return;
-    reacting.current.add(post.id);
-    const previous = post.my_reaction;
+    if (!post.can_react) return;
     const burstId = ++burstSequence.current;
     setBurst(value ? { id: burstId, emoji: value, origin, heroAt } : null);
     setPosts((items) => items.map((item) => item.id === post.id ? { ...item, my_reaction: value } : item));
     if (!value) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    // A second tap while the first is still saving (heart, then quickly un-heart or another emoji) used to be
+    // dropped, leaving the first choice on screen. Now the latest choice is queued and sent once the first lands.
+    if (reacting.current.has(post.id)) { queuedReaction.current.set(post.id, value); return; }
+    reacting.current.add(post.id);
+    let confirmed = post.my_reaction;
+    let sending = value;
     try {
-      await reactToMoment(post.id, value);
-      if (mounted.current && value) setSettings((old) => old ? { ...old, recent_emoji: mergeRecentEmoji(old.recent_emoji, value) } : old);
+      for (;;) {
+        await reactToMoment(post.id, sending);
+        confirmed = sending;
+        const sent = sending;
+        if (mounted.current && sent) setSettings((old) => old ? { ...old, recent_emoji: mergeRecentEmoji(old.recent_emoji, sent) } : old);
+        if (!queuedReaction.current.has(post.id)) break;
+        const queued = queuedReaction.current.get(post.id) ?? null;
+        queuedReaction.current.delete(post.id);
+        if (queued === sending) break;
+        sending = queued;
+      }
+      // Reacting means it was seen, even if the card was swiped past before the view timer ran: otherwise the
+      // post stayed "unseen" and kept the Moments badge up for something already reacted to.
+      if (!post.seen_at && !post.is_mine) void markMomentSeen(post.id).then(() => {
+        void markMomentActivityRead(post.id, ['moment-post']).catch(() => undefined);
+        if (mounted.current) setPosts((items) => items.map((item) => item.id === post.id && !item.seen_at ? { ...item, seen_at: new Date().toISOString() } : item));
+      }).catch(() => undefined);
     } catch (error) {
-      if (mounted.current) { finishBurst(burstId); setPosts((items) => items.map((item) => item.id === post.id ? { ...item, my_reaction: previous } : item)); Alert.alert('Couldn’t send reaction', errorText(error)); }
+      queuedReaction.current.delete(post.id);
+      const restore = confirmed;
+      if (mounted.current) { finishBurst(burstId); setPosts((items) => items.map((item) => item.id === post.id ? { ...item, my_reaction: restore } : item)); Alert.alert('Couldn’t send reaction', errorText(error)); }
     } finally { reacting.current.delete(post.id); }
   }, [finishBurst]);
-  const seen = useCallback((id: string) => setPosts((items) => items.map((item) => item.id === id ? { ...item, seen_at: new Date().toISOString() } : item)), []);
-  const renew = useCallback(async (post: Moment) => {
+  const seen = useCallback((id: string) => {
+    setPosts((items) => items.map((item) => item.id === id ? { ...item, seen_at: new Date().toISOString() } : item));
+    // Its "shared a moment" notification on Home is read now too.
+    void markMomentActivityRead(id, ['moment-post']).catch(() => undefined);
+  }, []);
+  /** `keepMedia`: only the counts changed (someone viewed or reacted), so the media already showing stays as it is. */
+  const renew = useCallback(async (post: Moment, keepMedia = false) => {
     try {
       const { posts: renewed } = await getMoments(post.is_mine ? Date.parse(post.expires_at) > Date.now() ? 'mine' : 'archive' : 'friends', undefined, post.id);
       if (!mounted.current) return;
-      setPosts((items) => items.flatMap((item) => item.id !== post.id ? [item] : renewed));
+      // A renewed post carries freshly signed URLs; swapping them in reloaded the photo and restarted a playing video
+      // every time a friend viewed or reacted to your moment.
+      setPosts((items) => items.flatMap((item) => item.id !== post.id ? [item] : renewed.map((next) => keepMedia && item.media_url && next.media_path === item.media_path
+        ? { ...next, media_url: item.media_url, thumbnail_url: item.thumbnail_url } : next)));
     } catch { /* The card retains an explicit retry affordance. */ }
   }, []);
   const renewRef = useRef(renew); renewRef.current = renew;
@@ -275,6 +314,26 @@ export function MomentsScreen({ navigation, route }: Props) {
     preserveOnFocus.current = true; setBurst(null);
     navigation.navigate('Chat', { peerId: post.author_id, replyMoment: { id: post.id, author_id: post.author_id, author_name: post.author_name, kind: post.kind, caption: post.caption ?? '', thumbnail_path: post.thumbnail_path, thumbnail_url: post.thumbnail_url } });
   }, [navigation]);
+  // Empty state "Upload": pick here so cancelling leaves the person on Moments, then hand the file to the
+  // camera screen's existing shared-media path (same prepare/edit/publish flow as a captured photo).
+  const [picking, setPicking] = useState(false);
+  const pickingRef = useRef(false);
+  const uploadFromLibrary = useCallback(async () => {
+    if (pickingRef.current) return;
+    pickingRef.current = true; setPicking(true);
+    try {
+      const response = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: .9, allowsMultipleSelection: false, videoMaxDuration: 30, exif: false });
+      const asset = response.canceled ? undefined : response.assets[0];
+      if (!asset?.uri || !mounted.current) return;
+      preserveOnFocus.current = true;
+      navigation.navigate('MomentCamera', { shared: { uri: asset.uri, kind: asset.type === 'video' ? 'video' : 'photo', mimeType: asset.mimeType ?? undefined } });
+    } catch (error) {
+      if (!mounted.current) return;
+      const permission = await ImagePicker.getMediaLibraryPermissionsAsync().catch(() => null);
+      if (permission && !permission.granted && !permission.canAskAgain) Alert.alert('Photos access is off', 'Allow drink2 to use your photos in Settings to upload a moment.', [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => void Linking.openSettings().catch(() => undefined) }]);
+      else Alert.alert('Couldn’t open photos', errorText(error));
+    } finally { pickingRef.current = false; if (mounted.current) setPicking(false); }
+  }, [navigation]);
   const recent = useMemo(() => [...new Set([...(settings?.recent_emoji ?? []), '😂', '🥹', '🔥'])].filter((value) => value !== '❤️').slice(0, 3), [settings?.recent_emoji]);
   const renderCard = useCallback(({ item }: { item: Moment }) => <MomentCard post={item} height={height} bottomInset={dockClearance} active={focused && active && !modalOpen && current === item.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} onReply={replyToMoment} />, [height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, replyToMoment]);
   const immersive = mode === 'feed' || Boolean(archivePost);
@@ -288,8 +347,8 @@ export function MomentsScreen({ navigation, route }: Props) {
     <StatusBar style={immersive ? "light" : "dark"} />
     <View style={s.feed} onLayout={(event) => setHeight(Math.max(0, Math.round(event.nativeEvent.layout.height)))}>
       {newMoments && mode === 'feed' ? <Pressable accessibilityRole="button" onPress={() => void refresh()} style={[s.newMoments, { top: headerHeight + 14 }]}><Ionicons name="arrow-up" size={13} color={colors.ink} /><Text style={s.newMomentsText}>New moments</Text></Pressable> : null}
-      {height > 0 && posts.length ? (mode === 'library' ? archivePost ? <Animated.View style={{ flex: 1, transform: [{ scale: detailReveal }] }}>{renderCard({ item: archivePost })}</Animated.View> : <MomentGallery topInset={headerHeight} bottomInset={dockClearance} initialOffset={galleryOffset.current} onOffset={rememberGalleryOffset} posts={posts} refreshing={refreshing} onRefresh={() => void refresh()} onMore={() => { if (more) void refresh(true); }} onOpen={(post) => { setCurrent(post.id); setArchivePostId(post.id); }} /> : <MomentFeedPager ref={list} pageHeight={pageStride} ItemSeparatorComponent={pageSeparator} headerHeight={0} reduced={reduced} enabled={focused && active && !modalOpen} onSwipeStart={beginScroll} data={posts} renderItem={renderCard} keyExtractor={(post) => post.id} contentContainerStyle={{ paddingTop: 0 }} progressViewOffset={headerHeight} bounces={false} overScrollMode="never" showsVerticalScrollIndicator={false} initialNumToRender={2} maxToRenderPerBatch={2} windowSize={5} removeClippedSubviews={false} onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={{ itemVisiblePercentThreshold: 85 }} getItemLayout={(_data, index) => ({ length: height, offset: pageStride * index, index })} onEndReachedThreshold={.6} onEndReached={() => { if (more) void refresh(true); }} refreshing={refreshing} onRefresh={() => void refresh()} ListFooterComponent={loadingPage.current && more ? <ActivityIndicator color={colors.ink} style={{ height: 38 }} /> : undefined} />) : loading ? <View style={s.empty}><ActivityIndicator color={colors.ink} /></View> : <View style={s.empty}>
-        {failed ? <><Ionicons name="cloud-offline-outline" size={36} color="#BDBDB5" /><Text style={s.emptyTitle}>Couldn’t load moments</Text><Pressable accessibilityRole="button" onPress={() => void refresh()} style={s.emptyAction}><Text style={s.emptyActionText}>Retry</Text><Ionicons name="refresh-outline" size={18} color={colors.ink} /></Pressable></> : <Pressable accessibilityRole="button" accessibilityLabel="Upload photo or video" onPress={() => navigation.navigate('MomentCamera', { pick: true })} style={s.emptyUpload}><Ionicons name="images-outline" size={30} color={colors.ink} /></Pressable>}
+      {height > 0 && posts.length ? (mode === 'library' ? archivePost ? <Animated.View style={{ flex: 1, transform: [{ scale: detailReveal }] }}>{renderCard({ item: archivePost })}</Animated.View> : <MomentGallery topInset={headerHeight} bottomInset={dockClearance} initialOffset={galleryOffset.current} onOffset={rememberGalleryOffset} posts={posts} refreshing={refreshing} onRefresh={() => void refresh()} onMore={() => { if (more) void refresh(true); }} onOpen={(post) => { setCurrent(post.id); setArchivePostId(post.id); }} /> : <MomentFeedPager ref={list} pageHeight={pageStride} ItemSeparatorComponent={pageSeparator} headerHeight={headerHeight} reduced={reduced} enabled={focused && active && !modalOpen} onSwipeStart={beginScroll} data={posts} renderItem={renderCard} keyExtractor={(post) => post.id} contentContainerStyle={{ paddingTop: 0 }} progressViewOffset={headerHeight} bounces={false} overScrollMode="never" showsVerticalScrollIndicator={false} initialNumToRender={2} maxToRenderPerBatch={2} windowSize={5} removeClippedSubviews={false} onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={{ itemVisiblePercentThreshold: 85 }} getItemLayout={(_data, index) => ({ length: height, offset: pageStride * index, index })} onEndReachedThreshold={.6} onEndReached={() => { if (more) void refresh(true); }} refreshing={refreshing} onRefresh={() => void refresh()} ListFooterComponent={loadingPage.current && more ? <ActivityIndicator color="#FFFFFF" style={{ height: 38 }} /> : undefined} />) : loading ? <View style={s.empty}><ActivityIndicator color={immersive ? '#FFFFFF' : colors.ink} /></View> : <View style={s.empty}>
+        {failed ? <><Ionicons name="cloud-offline-outline" size={36} color="#BDBDB5" /><Text style={s.emptyTitle}>Couldn’t load moments</Text><Pressable accessibilityRole="button" onPress={() => void refresh()} style={s.emptyAction}><Text style={[s.emptyActionText, immersive && { color: '#FFFFFF' }]}>Retry</Text><Ionicons name="refresh-outline" size={18} color={immersive ? '#FFFFFF' : colors.ink} /></Pressable></> : <MomentEmptyActions dark={immersive} reduced={reduced} busy={picking} onUpload={() => void uploadFromLibrary()} onCamera={() => navigation.navigate('MomentCamera')} />}
       </View>}
     </View>
     {failed && posts.length ? <Pressable accessibilityRole="button" onPress={() => void refresh()} style={[s.retry, { bottom: dockClearance + 8 }]}><Text style={s.retryText}>Couldn’t refresh. Tap to retry.</Text></Pressable> : null}
@@ -303,7 +362,7 @@ export function MomentsScreen({ navigation, route }: Props) {
         <Pressable accessibilityRole="button" accessibilityLabel="Add moment" onPress={() => navigation.navigate('MomentCamera')} style={s.icon}><Ionicons name="add" size={28} color={immersive ? '#FFFFFF' : colors.ink} /></Pressable>
       </View>
     </View>
-    {archivePost ? <Pressable accessibilityRole="button" accessibilityLabel="Back to archive" onPress={() => setArchivePostId(null)} style={[s.archiveBack, { top: headerHeight + 8 }]}><Ionicons name="arrow-back" size={22} color="#FFFFFF" /></Pressable> : null}
+    {archivePost ? <Pressable accessibilityRole="button" accessibilityLabel="Back to archive" onPress={() => setArchivePostId(null)} style={[s.archiveBack, { top: headerHeight + 8 + (archivePost.kind === 'video' ? 52 : 0) }]}><Ionicons name="arrow-back" size={22} color="#FFFFFF" /></Pressable> : null}
     {burst ? <MomentReactionBurst key={burst.id} id={burst.id} emoji={burst.emoji} origin={burst.origin} heroAt={burst.heroAt} onFinished={finishBurst} /> : null}
     <ModalPresence>{activity ? <MomentActivitySheet post={activity} close={() => setActivity(null)} /> : null}</ModalPresence>
     <ModalPresence>{settingsOpen && settings ? <MomentSettingsSheet settings={settings} friends={friends} onSettings={(next) => { setSettings(next); void refresh(); }} close={() => setSettingsOpen(false)} /> : null}</ModalPresence>
@@ -392,12 +451,16 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, active,
 const INK = '#11110F';
 
 function timeAgo(iso: string) {
+  // Intl.DateTimeFormat.format throws on an invalid date, which would take the whole card down.
+  if (!Number.isFinite(Date.parse(iso))) return '';
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
   if (minutes < 1) return 'Just now';
   if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
-  return hours < 48 ? 'Yesterday' : new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'short' }).format(new Date(iso));
+  // "Yesterday" by the calendar, not "24-47 hours ago" (which called a post from two nights ago yesterday).
+  const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+  return new Date(iso).toDateString() === yesterday.toDateString() ? 'Yesterday' : new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'short' }).format(new Date(iso));
 }
 
 /** Sender line, WhatsApp-style: avatar, name with the blue tick when earned, and when it was posted. */
@@ -446,7 +509,6 @@ const s = StyleSheet.create({
   streakText: { fontFamily: fonts.semibold, fontSize: 14, color: '#9B6238' },
   feed: { flex: 1, minHeight: 0, overflow: 'hidden' },
   empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 35 },
-  emptyUpload: { width: 72, height: 72, borderRadius: 25, backgroundColor: '#F4F4F1', justifyContent: 'center', alignItems: 'center' },
   emptyTitle: { fontFamily: fonts.medium, color: colors.muted, fontSize: 18, letterSpacing: -.5, marginTop: 20, textAlign: 'center' },
   emptyAction: { minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center', marginTop: 16 },
   emptyActionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 15 },

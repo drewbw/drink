@@ -112,7 +112,7 @@ export const WrappedStylePicker = memo(function WrappedStylePicker({ styles: lis
     onSelect(id);
   };
 
-  return <ScrollView
+  return <ScrollView keyboardShouldPersistTaps="handled"
     ref={scroll}
     horizontal
     showsHorizontalScrollIndicator={false}

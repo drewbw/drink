@@ -39,12 +39,18 @@ export function JoinRoleScreen({ navigation, route }: Props) {
   useEffect(() => {
     let active = true;
     setLoadError(false);
+    // A second invite link can re-point this screen in place; never show the previous invitation meanwhile.
+    setLoading(true);
     void withTimeout(previewEventJoin({ token, code })).then(async (result) => {
       if (!active) return;
       setPreview(result);
       setSelectedRole(result.invited_role);
       if (autoJoin && !result.access.removed) {
-        const joined = await withTimeout(joinEventWithRole({ token, code, role: result.invited_role }));
+        // The preview loaded: a failed join keeps it on screen with the server's reason (ended, full, ...)
+        // instead of claiming the invitation itself could not be loaded. "Enter" stays available to retry.
+        let joined: Awaited<ReturnType<typeof joinEventWithRole>>;
+        try { joined = await withTimeout(joinEventWithRole({ token, code, role: result.invited_role })); }
+        catch (error) { if (active) Alert.alert('Could not join', errorText(error)); return; }
         if (!active) return;
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         // A Stayover opens its own screen; every other event opens the event dashboard.
@@ -91,15 +97,18 @@ export function JoinRoleScreen({ navigation, route }: Props) {
   if (loading) return <SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView>;
   if (loadError) return <LoadFailure message="The invitation could not be loaded. Check the code and your connection." onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); setAttempt((value) => value + 1); }} />;
   if (preview?.access.removed) return <SafeAreaView style={styles.screen}>
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       <Text style={styles.eyebrow}>{preview.title}</Text>
       <Text style={styles.title}>{preview.access.restriction === 'banned' ? 'You are banned from this event.' : preview.access.join_status === 'pending' ? 'Your request is with the bar team.' : 'The host kicked you.'}</Text>
       {preview.access.restriction !== 'banned' && preview.access.join_status !== 'pending' ? <SpringPressable disabled={joining} onPress={() => {
+        // A quick double tap must not file two re-entry requests (the second one errors).
+        if (joinBusy.current) return;
+        joinBusy.current = true;
         setJoining(true);
         void requestEventReentry(preview.event_id).then(async () => {
           const access = await getMyEventAccess(preview.event_id);
-          setPreview((current) => current ? { ...current, access } : current);
-        }).catch((error) => Alert.alert('Could not request access', errorText(error))).finally(() => setJoining(false));
+          if (mounted.current) setPreview((current) => current ? { ...current, access } : current);
+        }).catch((error) => { if (mounted.current) Alert.alert('Could not request access', errorText(error)); }).finally(() => { joinBusy.current = false; if (mounted.current) setJoining(false); });
       }} style={styles.joinButton}><Text style={styles.joinText}>{joining ? 'Requesting' : 'Request to join'}</Text></SpringPressable> : null}
       <SpringPressable onPress={() => goHomeSafely(navigation)}><Text style={styles.intro}>Back to home</Text></SpringPressable>
     </ScrollView>
@@ -113,7 +122,7 @@ export function JoinRoleScreen({ navigation, route }: Props) {
       </View>
       {/* The invitation arrives as one reveal from the spinner (a still fade if it was slow). */}
       <Entrance distance={8} style={styles.body}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <Text style={styles.eyebrow}>YOU’RE INVITED</Text>
         <Text accessibilityRole="header" style={styles.title}>{preview?.title ?? 'Event'}</Text>
         <Text style={styles.intro}>{preview?.event_type === CRASH_PAD ? 'You’re invited to stay the night. Join to see the Wi-Fi, address, where you’re sleeping and the house notes.' : 'Choose how you’re showing up. You’ll stay connected to this event, even after it ends.'}</Text>

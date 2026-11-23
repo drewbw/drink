@@ -8,24 +8,25 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
-import { ActivityIndicator, Image, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { IconButton, SpringPressable, WiggleIcon } from '../components/Motion';
 import { WRAPPED_FORMATS, type WrappedFormat, type WrappedReceipt } from '../components/EventWrappedCard';
 import { WRAPPED_STYLES, WrappedStylePicker, getWrappedStyle, type WrappedMedia, type WrappedStyleComponentProps } from '../components/wrapped';
 import { getEvent, getEventDashboard, getEventWrapped, type DrinkEvent, type EventDashboard, type EventWrapped } from '../lib/events';
+import { DEFAULT_SERVING_ML } from '../lib/drinks';
+import { useVolumeUnit } from '../lib/units';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { LoadFailure } from '../components/LoadFailure';
 import { withTimeout } from '../lib/network';
-import { getEventPhotos } from '../lib/gallery';
-import { getProfile } from '../lib/profile';
 import { useReducedMotion } from '../lib/motionPreferences';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EventWrapped'>;
 
 export function EventWrappedScreen({ navigation, route }: Props) {
+  useVolumeUnit(); // the posters read litres/oz from the phone's unit setting
   const { width } = useWindowDimensions();
   const posterWidth = Math.min(width - 40, 380);
   // One stable ref per format: both posters can stay mounted, and capture reads the one on screen.
@@ -83,32 +84,40 @@ export function EventWrappedScreen({ navigation, route }: Props) {
       setStats(dashboard);
       setWrapped(recap);
       setHostName(owner?.name ?? 'Host');
+      // No current style prints event photos or avatars (the photo-led looks were retired), so none are
+      // fetched: Share and Save must not wait up to 8s on a prefetch nothing uses.
       setMedia({});
-      // Imagery is a nice-to-have: load it after the numbers and never fail the screen over it.
-      const bartender = recap.top_bartender
-        ? eventResult.people.find((person) => person.user_id && person.role === 'bartender' && person.name === recap.top_bartender)
-          ?? eventResult.people.find((person) => person.user_id && person.name === recap.top_bartender)
-        : undefined;
-      const loading = Promise.all([
-        recap.photo_count > 0 ? getEventPhotos(route.params.eventId, 6).catch(() => []) : Promise.resolve([]),
-        bartender?.user_id ? getProfile(bartender.user_id).then(({ profile }) => profile?.avatar_url ?? null).catch(() => null) : Promise.resolve(null),
-      ]).then(async ([photos, avatar]) => {
-        const next: WrappedMedia = { photoUrls: photos.map((photo) => photo.signed_url).filter(Boolean).slice(0, 3), coverStarAvatarUrl: avatar };
-        await prefetchAll([...(next.photoUrls ?? []), ...(avatar ? [avatar] : [])]);
-        if (active) setMedia(next);
-      });
-      mediaReady.current = loading.catch(() => undefined);
+      mediaReady.current = Promise.resolve();
     }).catch(() => {
       if (active) setLoadError(true);
     });
     return () => { active = false; };
   }, [navigation, route.params.eventId, attempt]);
 
+  // What the deferred render has actually put on screen, so a capture waits for the poster the toggle shows.
+  const shown = useRef({ format: shownFormat, styleId: shownStyleId });
+  shown.current = { format: shownFormat, styleId: shownStyleId };
+  const latest = useRef({ format, styleId });
+  latest.current = { format, styleId };
+  /**
+   * The poster for the format and look the toggle and picker show. Share/Save straight after switching used to
+   * capture the previous format (the swap is deferred), or do nothing at all while the new poster mounted.
+   */
+  const posterFor = async () => {
+    const wanted = latest.current;
+    const ref = wanted.format === 'story' ? storyRef : postRef;
+    for (let frame = 0; frame < 60; frame++) {
+      if (ref.current && shown.current.format === wanted.format && shown.current.styleId === wanted.styleId) return { ref, format: wanted.format };
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+    throw new Error('Poster not ready');
+  };
+
   const save = async () => {
-    const ref = shownFormat === 'story' ? storyRef : postRef;
-    if (!ref.current) return;
+    if (saving) return;
     setSaving(true);
     try {
+      const { ref, format: captured } = await posterFor();
       if (Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) < 33)) {
         const permission = await MediaLibrary.requestPermissionsAsync(true, []);
         if (!permission.granted) {
@@ -117,7 +126,7 @@ export function EventWrappedScreen({ navigation, route }: Props) {
         }
       }
       await settle(mediaReady.current);
-      await MediaLibrary.saveToLibraryAsync(await capturePoster(ref, shownFormat));
+      await MediaLibrary.saveToLibraryAsync(await capturePoster(ref, captured));
       Alert.alert('Saved', 'Your event recap is in your photo library.');
     } catch {
       Alert.alert('Could not save recap', 'Try again in a moment.');
@@ -127,16 +136,16 @@ export function EventWrappedScreen({ navigation, route }: Props) {
   };
 
   const share = async () => {
-    const ref = shownFormat === 'story' ? storyRef : postRef;
-    if (!ref.current) return;
+    if (sharing) return;
     setSharing(true);
     try {
       if (!(await Sharing.isAvailableAsync())) {
         Alert.alert('Sharing unavailable', 'Save the recap to your camera roll instead.');
         return;
       }
+      const { ref, format: captured } = await posterFor();
       await settle(mediaReady.current);
-      await Sharing.shareAsync(await capturePoster(ref, shownFormat), {
+      await Sharing.shareAsync(await capturePoster(ref, captured), {
         dialogTitle: `Share ${event?.title ?? 'your night'}`,
         mimeType: 'image/png',
         UTI: 'public.png',
@@ -170,8 +179,12 @@ export function EventWrappedScreen({ navigation, route }: Props) {
       photos: wrapped.photo_count,
       durationMinutes: wrapped.duration_minutes,
       peakHour: wrapped.peak_hour_count > 0 ? wrapped.peak_hour : null,
+      peakHourCount: wrapped.peak_hour_count,
       zeroProof: wrapped.zero_proof,
       avgWaitSeconds: wrapped.avg_wait_seconds,
+      // Recorded serving volumes once the recap returns them; until then the app's one serve size, labelled as an estimate.
+      litres: (wrapped.total_volume_ml ?? wrapped.total_drinks * DEFAULT_SERVING_ML) / 1000,
+      litresEstimated: wrapped.total_volume_ml == null,
     };
   }, [event, wrapped, hostName]);
 
@@ -186,7 +199,7 @@ export function EventWrappedScreen({ navigation, route }: Props) {
         <IconButton accessibilityLabel="Close recap" color={colors.ink} name="close" onPress={() => goHomeSafely(navigation)} size={20} style={styles.headerButton} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <LiquidToggle value={format} onChange={setFormat} />
 
         {/* Pick a look: live mini previews of every style; Classic is the default. */}
@@ -231,13 +244,6 @@ const PosterSlot = memo(function PosterSlot({ Component, format, hidden, posterR
   const poster = useMemo(() => <Component posterRef={posterRef} format={format} width={width} receipt={receipt} media={media} />, [Component, format, posterRef, width, receipt, media]);
   return <View style={hidden ? styles.hidden : undefined}>{poster}</View>;
 });
-
-/** Warm the image cache; individual failures are ignored, and the whole thing gives up after 8s. */
-function prefetchAll(urls: string[]) {
-  if (!urls.length) return Promise.resolve();
-  const all = Promise.all(urls.map((url) => Image.prefetch(url).catch(() => false))).then(() => undefined);
-  return Promise.race([all, new Promise<void>((resolve) => setTimeout(resolve, 8000))]);
-}
 
 /** Wait for media, then two frames so freshly set images have painted before the snapshot. */
 async function settle(ready: Promise<void>) {

@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentRef } from 'react';
 import {
   ActivityIndicator, AppState, Clipboard, FlatList, Keyboard, Modal,
-  PanResponder, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  Platform, Pressable, StyleSheet, Text, TextInput, View, type ListRenderItemInfo,
 } from 'react-native';
 import Reanimated, {
-  FadeIn, FadeOut, FadeOutUp, LayoutAnimationConfig, LinearTransition, ZoomIn, ZoomOut,
+  FadeIn, FadeOut, LayoutAnimationConfig,
   KeyboardState, cancelAnimation, useAnimatedKeyboard, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -12,7 +12,6 @@ import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
@@ -23,8 +22,8 @@ import { VerifiedBadge } from '../components/VerifiedBadge';
 import { ProfileFlag } from '../components/ProfileFlag';
 import { PresenceSubtitle } from '../components/PresenceSubtitle';
 import {
-  BoopView, BubblePress, ChatMediaCard, DraftMediaCard, JumpToLatest, MessageEnter, MessageQuote, MessageReplyStrip, MomentQuote,
-  Pulse, ReactionMenu, ReactionPill, ReactionSheet, ReplyStrip, SendArrow, SpringReveal, SquishRow, SwipeToReply, Ticks, TypingSlot,
+  BubblePress, ChatMediaCard, DraftMediaCard, JumpToLatest, MessageEnter, MessageQuote, MessageReplyStrip, MomentQuote,
+  Pulse, ReactionMenu, ReactionPill, ReactionSheet, ReplyStrip, SendArrow, SpringReveal, SwipeToReply, Ticks, TypingSlot,
   DictationMic, DictationWaves, DICTATION_BAND_SPACE, DICTATION_PILL_HEIGHT, DeletedBubble, EditStrip, MessageMorph,
   type BubbleRect, type EnterKind, type ReactionPerson,
 } from '../components/ChatExtras';
@@ -35,22 +34,42 @@ import { useCardLanded } from '../components/SwipePage';
 import { useDictation } from '../lib/dictation';
 import { playSendSound, preloadSendSound } from '../lib/sendSound';
 import {
-  CHAT_PAGE, EditWindowClosed, canEditMessage, chatClient, deleteMessage, describeAttachment, editMessage, listConversations, listMessages, listReactions,
-  newerMessage, readMessages, sendMessage, setReaction, signMessageMedia, tombstone, useLiveRows, useUnreadCounts,
-  type ChatPerson, type Conversation, type Message, type Reaction, type ReplyMoment,
+  CHAT_PAGE, EditWindowClosed, canEditMessage, chatClient, deleteMessage, describeAttachment, editMessage, listMessages, listReactions,
+  newerMessage, readMessages, sendMessage, setReaction, signMessageMedia, tombstone, useLiveRows,
+  type ChatPerson, type Message, type Reaction, type ReplyMoment,
 } from '../lib/chat';
 import { supabase } from '../lib/supabase';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { getVerifiedProfileIds, searchPotentialFriends } from '../lib/friends';
+import { getVerifiedProfileIds } from '../lib/friends';
 import { getSessionUser } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
+import { pushProfile } from '../navigation/actions';
 import { colors, fonts } from '../theme';
 
 const accent = '#2449B8';
+/** Shared realtime topics still being torn down by a chat that just closed; a reopen waits for these. */
+const closingChannels = new Map<string, Promise<unknown>>();
 // Real blur when the phone's build includes it; otherwise the header falls back to a soft fade.
 const BlurKit = requireOptionalNativeModule('ExpoBlur') ? (require('expo-blur') as typeof import('expo-blur')) : null;
+/**
+ * NO DARK BLURS (Android release). expo-blur's Android path (dimezis BlurView 3.1, `dimezisBlurViewSdk31Plus`):
+ * - It only really blurs on API 31+; below that it paints the tint colour as a plain background. We skip the native
+ *   view there and paint our own near-white fill, so what you get never depends on that branch.
+ * - On 31+ it blurs what the *inner* dimezis BlurTarget records (its children), not the BlurTargetView host's own
+ *   background. Transparent pixels in that recording (the chat is a transparent card) blur to black/grey. So the
+ *   target's FIRST CHILD is an opaque white sheet (see BlurTarget): every sampled pixel is opaque and light.
+ * - With no resolvable target it also falls back to the tint background, so we never mount a blur without one.
+ * - Every blur uses a white tint and gets a translucent white veil on top, so even a bad frame reads as white glass.
+ */
+const ANDROID_BLUR_OK = Platform.OS !== 'android' || (typeof Platform.Version === 'number' && Platform.Version >= 31);
+/** A blur may mount only when it is known to be safe: module present, API 31+ on Android, and a live target view. */
+function blurReady(target: React.RefObject<ComponentRef<typeof View> | null>) {
+  return Boolean(BlurKit) && ANDROID_BLUR_OK && (Platform.OS !== 'android' || target.current != null);
+}
 const clock = (date: string) => new Date(date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const day = (date: string) => new Date(date).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+/** A read time, with the day when it wasn't today (a bare "Read 11:40 PM" from yesterday reads as just now). */
+const readStamp = (date: string) => new Date(date).toDateString() === new Date().toDateString() ? clock(date) : `${day(date)}, ${clock(date)}`;
 
 function useAccountId() {
   const [me, setMe] = useState<string | null>(null);
@@ -62,12 +81,12 @@ function useAccountId() {
   return me;
 }
 
-function Action({ icon, label, onPress, disabled }: {
-  icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; disabled?: boolean;
+function Action({ icon, label, onPress, disabled, size = 22 }: {
+  icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; disabled?: boolean; size?: number;
 }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
     disabled={disabled} onPress={onPress} style={({ pressed }) => [s.action, (pressed || disabled) && s.dim]}>
-    <Ionicons name={icon} size={22} color={colors.ink} />
+    <Ionicons name={icon} size={size} color={colors.ink} />
   </Pressable>;
 }
 
@@ -178,7 +197,9 @@ function ChatThread({ navigation, route }: ThreadProps) {
   // render so the conversation is already in place as the screen slides in.
   const [cached] = useState(() => getThread(peerId));
   const [replyTo, setReplyTo] = useState<ReplyMoment | null>(route.params.replyMoment ?? null);
-  const incomingReplyId = route.params.replyMoment?.id;
+  // Keyed on the params object, not the moment id: replying to the same moment again (after the first reply was
+  // sent, with this chat still in the stack) must bring the quote back.
+  const incomingReplyId = route.params.replyMoment;
   // The keyboard never opens during the push: a moment reply focuses once the screen has landed (see `settle`).
   useEffect(() => { if (route.params.replyMoment) { setReplyTo(route.params.replyMoment); setReplyMessage(null); if (settledRef.current) input.current?.focus(); } }, [incomingReplyId]); // eslint-disable-line react-hooks/exhaustive-deps
   // Swipe-to-reply: the earlier message being quoted (exclusive with a moment reply).
@@ -196,6 +217,7 @@ function ChatThread({ navigation, route }: ThreadProps) {
   const bubbleRefs = useRef(new Map<string, ComponentRef<typeof View>>());
   const reactionsChanged = useRef<() => void>(() => undefined);
   const reactionVersion = useRef(0);
+  const reactionSends = useRef(new Map<string, Promise<void>>());
   const [peerTyping, setPeerTyping] = useState(false);
   const typingChannel = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
   const inboxChannel = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
@@ -240,24 +262,39 @@ function ChatThread({ navigation, route }: ThreadProps) {
     if (!me || !supabase || !settled) return;
     const client = supabase;
     let clearTimer: ReturnType<typeof setTimeout> | undefined;
-    const channel = client.channel(`dm-typing:${[me, peerId].sort().join(':')}`, { config: { broadcast: { self: false } } })
-      .on('broadcast', { event: 'typing' }, ({ payload }) => {
-        if (payload?.from !== peerId) return;
-        clearTimeout(clearTimer);
-        setPeerTyping(Boolean(payload.typing));
-        if (payload.typing) clearTimer = setTimeout(() => setPeerTyping(false), 5000);
-      })
-      .on('broadcast', { event: 'reaction' }, ({ payload }) => { if (payload?.from === peerId) reactionsChanged.current(); })
-      .subscribe();
-    typingChannel.current = channel;
-    const inbox = client.channel(`dm-inbox:${peerId}`, { config: { broadcast: { self: false } } }).subscribe();
-    inboxChannel.current = inbox;
+    let cancelled = false;
+    let channel: ReturnType<typeof client.channel> | null = null;
+    let inbox: ReturnType<typeof client.channel> | null = null;
+    const typingTopic = `dm-typing:${[me, peerId].sort().join(':')}`;
+    const inboxTopic = `dm-inbox:${peerId}`;
+    // These topics are shared with the other person, so they can't be made unique. Reopening a chat quickly
+    // would otherwise attach to the previous, still-closing channel and go deaf: wait for that removal first.
+    void Promise.all([closingChannels.get(typingTopic), closingChannels.get(inboxTopic)]).then(() => {
+      if (cancelled) return;
+      channel = client.channel(typingTopic, { config: { broadcast: { self: false } } })
+        .on('broadcast', { event: 'typing' }, ({ payload }) => {
+          if (payload?.from !== peerId) return;
+          clearTimeout(clearTimer);
+          setPeerTyping(Boolean(payload.typing));
+          if (payload.typing) clearTimer = setTimeout(() => setPeerTyping(false), 5000);
+        })
+        .on('broadcast', { event: 'reaction' }, ({ payload }) => { if (payload?.from === peerId) reactionsChanged.current(); })
+        .subscribe();
+      typingChannel.current = channel;
+      inbox = client.channel(inboxTopic, { config: { broadcast: { self: false } } }).subscribe();
+      inboxChannel.current = inbox;
+    });
     return () => {
+      cancelled = true;
       clearTimeout(clearTimer);
       const done = { type: 'broadcast' as const, event: 'typing', payload: { from: me, typing: false } };
-      void channel.send(done).catch(() => undefined); void inbox.send(done).catch(() => undefined);
       typingChannel.current = null; inboxChannel.current = null;
-      void client.removeChannel(channel); void client.removeChannel(inbox);
+      for (const [topic, ch] of [[typingTopic, channel], [inboxTopic, inbox]] as const) {
+        if (!ch) continue;
+        void ch.send(done).catch(() => undefined);
+        const removal = client.removeChannel(ch).catch(() => undefined).finally(() => { if (closingChannels.get(topic) === removal) closingChannels.delete(topic); });
+        closingChannels.set(topic, removal);
+      }
     };
   }, [me, peerId, settled]);
   const signalTyping = (typing: boolean) => {
@@ -273,6 +310,10 @@ function ChatThread({ navigation, route }: ThreadProps) {
   const newestFromPeer = rows.find((row) => row.sender_id === peerId)?.id;
   useEffect(() => { setPeerTyping(false); }, [newestFromPeer]);
   const sendLock = useRef(false);
+  const sendQueue = useRef<Promise<void>>(Promise.resolve());
+  /** What a failed send last put back in the box (so a second failure appends in order), and when it alerted. */
+  const restoredBody = useRef<string | null>(null);
+  const sendFailAlertAt = useRef(0);
   const requestVersion = useRef(0);
   const visible = useRef<Message[]>([]);
   const reading = useRef(new Set<string>());
@@ -326,6 +367,7 @@ function ChatThread({ navigation, route }: ThreadProps) {
   const entering = useRef(new Map<string, EnterKind>()).current;
   const known = useRef<Set<string> | null>(null);
   const handoffAt = useRef(0);
+  const unseenArrivals = useRef(0);
   const peerTypingNow = useRef(peerTyping);
   peerTypingNow.current = peerTyping;
   useMemo(() => {
@@ -338,6 +380,8 @@ function ChatThread({ navigation, route }: ThreadProps) {
     arrivals.forEach((row) => seen.add(row.id));
     if (!settledRef.current) return; // nothing grows in while the screen is still sliding
     const fresh = arrivals.filter((row) => row.created_at >= newest);
+    // Every new message from them counts toward the "jump to latest" pill, even several landing at once.
+    unseenArrivals.current += fresh.filter((row) => row.sender_id !== me).length;
     if (fresh.length > 3) return;
     for (const row of fresh) {
       if (row.sender_id === me) entering.set(row.id, 'sent');
@@ -373,12 +417,13 @@ function ChatThread({ navigation, route }: ThreadProps) {
   }, [reduced]);
   useEffect(() => () => clearTimeout(settleTimer.current), []);
   useEffect(() => {
-    if (!newestId) return;
+    const count = unseenArrivals.current;
+    unseenArrivals.current = 0;
+    if (!newestId || !count) return;
+    if (scrolledUpRef.current !== 'bottom') { setUnseen((n) => n + count); return; }
     const kind = entering.get(newestId);
-    if (kind !== 'incoming' && kind !== 'handoff') return;
-    if (scrolledUpRef.current === 'bottom') followLatest();
-    else setUnseen((n) => n + 1);
-  }, [entering, followLatest, newestId]);
+    if (kind === 'incoming' || kind === 'handoff') followLatest();
+  }, [entering, followLatest, newestId, rows]);
   useEffect(() => { if (peerTyping) followLatest(); }, [followLatest, peerTyping]);
   const jumpToLatest = () => { setUnseen(0); list.current?.scrollToOffset({ offset: 0, animated: !reduced }); };
 
@@ -556,7 +601,13 @@ function ChatThread({ navigation, route }: ThreadProps) {
       if (list.length) updated.set(message.id, list); else updated.delete(message.id);
       return updated;
     });
-    void setReaction(message.id, next).then(() => {
+    // One message's reaction changes go out in order: a quick react-then-remove sent side by side could land
+    // reversed on the server and leave the reaction that was just taken off.
+    const job = (reactionSends.current.get(message.id) ?? Promise.resolve()).then(() => setReaction(message.id, next));
+    const settled = job.then(() => undefined, () => undefined);
+    reactionSends.current.set(message.id, settled);
+    void settled.then(() => { if (reactionSends.current.get(message.id) === settled) reactionSends.current.delete(message.id); });
+    void job.then(() => {
       void typingChannel.current?.send({ type: 'broadcast', event: 'reaction', payload: { from: me, message: message.id } }).catch(() => undefined);
     }).catch(() => {
       Alert.alert('Couldn’t react', 'Check your connection and try again.');
@@ -684,7 +735,7 @@ function ChatThread({ navigation, route }: ThreadProps) {
   useEffect(() => { if (editingGone) finishEditing(); }, [editingGone]); // eslint-disable-line react-hooks/exhaustive-deps
   const renderBubble = (item: Message, mine: boolean, live: boolean) => item.deleted_at ? <DeletedBubble mine={mine} /> : <>
     {item.media_path ? <ChatMediaCard path={item.media_path} kind={item.media_kind} pending={item.pending}
-      onPress={() => { if (live) setMedia(item); }} onLongPress={live ? () => openMenu(item) : undefined} /> : null}
+      onPress={() => { if (live) setMedia(item); }} onLongPress={live ? () => rowActions.current.openMenu(item) : undefined} /> : null}
     {item.body || item.reply_moment ? <View style={[s.bubble, mine ? s.mine : s.theirs]}>
       {item.reply_moment ? <MomentQuote reply={item.reply_moment} mine={mine} me={me} /> : null}
       {item.body ? <Text style={[s.messageText, mine && s.white]}>{item.body}</Text> : null}
@@ -734,16 +785,25 @@ function ChatThread({ navigation, route }: ThreadProps) {
     draftId.current = id;
     // Text appears instantly, like iMessage; media waits for its upload.
     const optimistic = !attachment;
+    // A text send is in the thread (and out of the box) at once, so the next message can be typed and sent straight
+    // away (it used to ignore that tap until the first reached the server). Sends still go out one after another.
+    const previousSend = sendQueue.current;
     if (optimistic) {
       merge([{ id, sender_id: me, recipient_id: peerId, body: text, media_path: null, media_kind: null, created_at: new Date().toISOString(), read_at: null, reply_moment: reply, reply_to_message_id: quoted?.id ?? null, pending: true }]);
+      bodyRef.current = '';
+      restoredBody.current = null;
       setBody(''); setReplyTo(null); setReplyMessage(null);
+      draftId.current = null;
+      sendLock.current = false;
       list.current?.scrollToOffset({ offset: 0, animated: true });
       playSendSound(); // the bubble launches now
     } else setSending(true);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     signalTyping(false);
+    const job = previousSend.then(() => sendMessage(id, me, peerId, text, attachment, reply, quoted?.id));
+    sendQueue.current = job.then(() => undefined, () => undefined);
     try {
-      const sent = await sendMessage(id, me, peerId, text, attachment, reply, quoted?.id);
+      const sent = await job;
       merge([sent]);
       if (!optimistic) {
         playSendSound(); // media bubbles launch once the upload lands
@@ -751,26 +811,92 @@ function ChatThread({ navigation, route }: ThreadProps) {
         setReplyTo(null); setReplyMessage(null);
         list.current?.scrollToOffset({ offset: 0, animated: true });
       }
-      draftId.current = null;
-      setAsset(undefined);
+      if (!optimistic) { draftId.current = null; setAsset(undefined); }
     } catch (error) {
       if (optimistic) {
-        // Put it back exactly as it was so nothing typed is lost.
+        // Put it back exactly as it was so nothing typed is lost. Retrying just this text reuses its id, so a send
+        // that did land (only the reply was lost) is not doubled; merged with newer typing it is a new message.
+        // Several quick sends failing together (offline) come back in the order they were sent: the box then holds
+        // only earlier failed messages, so this one goes after them (it used to land first, reversing them).
+        const restored = restoredBody.current;
+        const combine = (current: string) => !current ? text : current === restored ? `${current}\n${text}`
+          : current === text ? text : `${text}\n${current}`;
+        const typed = bodyRef.current;
+        const next = combine(typed);
+        draftId.current = next === text ? id : null;
+        draftRevision.current++;
+        bodyRef.current = next;
+        restoredBody.current = next;
         setRows((current) => current.filter((row) => row.id !== id));
-        setBody((current) => current && current !== text ? `${text}\n${current}` : text);
+        setBody((current) => combine(current));
         setReplyTo((current) => current ?? reply);
         if (quoted) setReplyMessage((current) => current ?? quoted);
       }
       const denied = typeof error === 'object' && error !== null && 'code' in error && error.code === '42501';
+      // Queued sends failing back to back (offline) raise one alert, not one stacked dialog per message.
+      if (optimistic && Date.now() - sendFailAlertAt.current < 4000) return;
+      if (optimistic) sendFailAlertAt.current = Date.now();
       Alert.alert('Couldn’t send message', denied ? 'This person’s settings don’t allow you to message them.' : 'Your message is back in the box. Tap send to retry.');
     }
-    finally { sendLock.current = false; setSending(false); }
+    finally { if (!optimistic) { sendLock.current = false; setSending(false); } }
   };
   const latestSent = rows.find((row) => row.sender_id === me && !row.deleted_at)?.id;
   // The previous latest keeps its receipt slot one more round so it can fold away smoothly.
   const receipts = useRef<{ latest?: string; previous?: string }>({});
   if (latestSent !== receipts.current.latest) receipts.current = { latest: latestSent, previous: receipts.current.latest };
   const canSend = Boolean(me && person && !sending && (editing ? body.trim() : body.trim() || asset));
+  // Rows render through a stable renderItem, so a keystroke in the composer (or the scroll pill, the keyboard, the
+  // composer growing) no longer re-renders every bubble in the thread. Cells re-render when their row or anything
+  // listed in rowExtraData changes; the handlers they hold always reach the latest closures through rowActions.
+  const rowActions = useRef({ startReply, jumpTo, openMenu });
+  rowActions.current = { startReply, jumpTo, openMenu };
+  const renderRowLatest = ({ item, index }: ListRenderItemInfo<Message>) => {
+    const mine = item.sender_id === me;
+    const previous = rows[index + 1];
+    const newGroup = !previous || new Date(previous.created_at).toDateString() !== new Date(item.created_at).toDateString()
+      || new Date(item.created_at).getTime() - new Date(previous.created_at).getTime() > 45 * 60 * 1000;
+    const quoted = item.reply_to_message_id ? rowsById.get(item.reply_to_message_id) ?? null : null;
+    const deleted = Boolean(item.deleted_at);
+    const itemReactions = deleted ? undefined : reactions.get(item.id);
+    const edited = Boolean(item.edited_at) && !deleted;
+    const receipt = item.id === latestSent;
+    const content = <>
+      {newGroup ? <Text style={s.date}>{day(item.created_at)} · {clock(item.created_at)}</Text> : null}
+      <SwipeToReply enabled={!item.pending && !deleted && Boolean(person)} onReply={() => rowActions.current.startReply(item)}>
+      <View style={[s.message, mine ? s.messageMine : s.messageTheirs, itemReactions?.length && !item.reply_to_message_id ? s.reacted : null]}>
+        {item.reply_to_message_id || deleted ? <MessageMorph token={item.reply_to_message_id ? 'quote' : 'none'} animate={live} mine={mine}>
+          {item.reply_to_message_id ? <MessageQuote quoted={quoted} mine={mine} me={me} peerName={person?.display_name ?? ''}
+            onPress={quoted ? () => rowActions.current.jumpTo(quoted.id) : undefined} /> : null}
+        </MessageMorph> : null}
+        <Pulse active={highlight === item.id}>
+          {/* Measured outside the press transform; hidden (not unmounted) while the reaction menu shows its copy. */}
+          <View ref={(node) => { if (node) bubbleRefs.current.set(item.id, node); else bubbleRefs.current.delete(item.id); }}
+            collapsable={false} style={[mine ? s.messageMine : s.messageTheirs, itemReactions?.length && item.reply_to_message_id ? s.reactedUnderQuote : null]}>
+            <BubblePress hidden={menu?.message.id === item.id} onLongPress={(scale) => rowActions.current.openMenu(item, scale)}>
+              <View style={mine ? s.messageMine : s.messageTheirs}>
+                <MessageMorph token={deleted ? 'deleted' : 'message'} animate={live} mine={mine}>{renderBubble(item, mine, true)}</MessageMorph>
+                {itemReactions?.length ? <ReactionPill enter={reactionsLive} reactions={itemReactions} me={me} mine={mine} onPress={() => setReactionSheet(item.id)} /> : null}
+              </View>
+            </BubblePress>
+          </View>
+        </Pulse>
+        {edited && !(mine && receipt) ? <Reanimated.Text entering={reduced || !live ? undefined : FadeIn.duration(200)} style={s.edited}>Edited</Reanimated.Text> : null}
+        {mine && (receipt || (live && item.id === receipts.current.previous)) ? <SpringReveal appear={live} style={s.receiptSlot}>{receipt ? <View style={s.receiptRow}>
+          <Ticks double={!item.pending} read={Boolean(item.read_at)} />
+          <Reanimated.Text key={`${item.pending ? 'sending' : item.read_at ? 'read' : 'delivered'}${edited ? '-edited' : ''}`} entering={reduced || !live ? undefined : FadeIn.duration(200)}
+            numberOfLines={1} maxFontSizeMultiplier={1.4} style={s.receipt}>
+            {edited ? 'Edited · ' : ''}{item.pending ? 'Sending' : item.read_at ? `Read ${readStamp(item.read_at)}` : 'Delivered'}
+          </Reanimated.Text>
+        </View> : null}</SpringReveal> : null}
+      </View></SwipeToReply>
+    </>;
+    const kind = entering.get(item.id);
+    return kind ? <MessageEnter id={item.id} kind={kind} played={played} mine={mine}>{content}</MessageEnter> : <View>{content}</View>;
+  };
+  const renderRowRef = useRef(renderRowLatest); renderRowRef.current = renderRowLatest;
+  const renderRow = useCallback((info: ListRenderItemInfo<Message>) => renderRowRef.current(info), []);
+  const menuMessageId = menu?.message.id;
+  const rowExtraData = useMemo(() => [rows, me, person, reactions, highlight, menuMessageId, live, reactionsLive, reduced], [rows, me, person, reactions, highlight, menuMessageId, live, reactionsLive, reduced]);
 
   return <CoverContext.Provider value={NEEDS_COVER ? cover : null}><GlassOnContext.Provider value={glassOn}>
   <Reanimated.View ref={screenRef} collapsable={false} style={[s.screen, lift]}>
@@ -784,7 +910,7 @@ function ChatThread({ navigation, route }: ThreadProps) {
       {!ready ? (cached?.hasMessages ? <ThreadSkeleton top={TOOLBAR_HEIGHT} bottom={composerSpace + 12} reduced={reduced} /> : null)
         : <Reanimated.View style={s.flex} entering={fromCache ? undefined : FadeIn.duration(reduced ? 120 : 200)}>
         <LayoutAnimationConfig skipEntering>
-        <FlatList ref={list} inverted data={rows} keyExtractor={(row) => row.id} extraData={menu?.message.id}
+        <FlatList ref={list} inverted data={rows} keyExtractor={(row) => row.id} extraData={rowExtraData}
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 72 }}
         onViewableItemsChanged={visibleChanged} viewabilityConfig={viewability}
         keyboardShouldPersistTaps="handled" contentContainerStyle={[s.threadList, { paddingTop: composerSpace + 12 }]}
@@ -795,49 +921,7 @@ function ChatThread({ navigation, route }: ThreadProps) {
         }}
         ListHeaderComponent={<TypingSlot visible={peerTyping} handoff={typingHandoff} />}
         ListFooterComponent={hasMore ? <Hint retry={loadingMore ? undefined : () => void older()}>{loadingMore ? 'Loading…' : 'Load older messages'}</Hint> : undefined}
-        renderItem={({ item, index }) => {
-          const mine = item.sender_id === me;
-          const previous = rows[index + 1];
-          const newGroup = !previous || new Date(previous.created_at).toDateString() !== new Date(item.created_at).toDateString()
-            || new Date(item.created_at).getTime() - new Date(previous.created_at).getTime() > 45 * 60 * 1000;
-          const quoted = item.reply_to_message_id ? rowsById.get(item.reply_to_message_id) ?? null : null;
-          const deleted = Boolean(item.deleted_at);
-          const itemReactions = deleted ? undefined : reactions.get(item.id);
-          const edited = Boolean(item.edited_at) && !deleted;
-          const receipt = item.id === latestSent;
-          const content = <>
-            {newGroup ? <Text style={s.date}>{day(item.created_at)} · {clock(item.created_at)}</Text> : null}
-            <SwipeToReply enabled={!item.pending && !deleted && Boolean(person)} onReply={() => startReply(item)}>
-            <View style={[s.message, mine ? s.messageMine : s.messageTheirs, itemReactions?.length ? s.reacted : null]}>
-              {item.reply_to_message_id || deleted ? <MessageMorph token={item.reply_to_message_id ? 'quote' : 'none'} animate={live} mine={mine}>
-                {item.reply_to_message_id ? <MessageQuote quoted={quoted} mine={mine} me={me} peerName={person?.display_name ?? ''}
-                  onPress={quoted ? () => jumpTo(quoted.id) : undefined} /> : null}
-              </MessageMorph> : null}
-              <Pulse active={highlight === item.id}>
-                {/* Measured outside the press transform; hidden (not unmounted) while the reaction menu shows its copy. */}
-                <View ref={(node) => { if (node) bubbleRefs.current.set(item.id, node); else bubbleRefs.current.delete(item.id); }}
-                  collapsable={false} style={mine ? s.messageMine : s.messageTheirs}>
-                  <BubblePress hidden={menu?.message.id === item.id} onLongPress={(scale) => openMenu(item, scale)}>
-                    <View style={mine ? s.messageMine : s.messageTheirs}>
-                      <MessageMorph token={deleted ? 'deleted' : 'message'} animate={live} mine={mine}>{renderBubble(item, mine, true)}</MessageMorph>
-                      {itemReactions?.length ? <ReactionPill enter={reactionsLive} reactions={itemReactions} me={me} mine={mine} onPress={() => setReactionSheet(item.id)} /> : null}
-                    </View>
-                  </BubblePress>
-                </View>
-              </Pulse>
-              {edited && !(mine && receipt) ? <Reanimated.Text entering={reduced || !live ? undefined : FadeIn.duration(200)} style={s.edited}>Edited</Reanimated.Text> : null}
-              {mine && (receipt || (live && item.id === receipts.current.previous)) ? <SpringReveal appear={live} style={s.receiptSlot}>{receipt ? <View style={s.receiptRow}>
-                <Ticks double={!item.pending} read={Boolean(item.read_at)} />
-                <Reanimated.Text key={`${item.pending ? 'sending' : item.read_at ? 'read' : 'delivered'}${edited ? '-edited' : ''}`} entering={reduced || !live ? undefined : FadeIn.duration(200)}
-                  numberOfLines={1} maxFontSizeMultiplier={1.4} style={s.receipt}>
-                  {edited ? 'Edited · ' : ''}{item.pending ? 'Sending' : item.read_at ? `Read ${clock(item.read_at)}` : 'Delivered'}
-                </Reanimated.Text>
-              </View> : null}</SpringReveal> : null}
-            </View></SwipeToReply>
-          </>;
-          const kind = entering.get(item.id);
-          return kind ? <MessageEnter id={item.id} kind={kind} played={played} mine={mine}>{content}</MessageEnter> : <View>{content}</View>;
-        }} />
+        renderItem={renderRow} />
         </LayoutAnimationConfig>
         </Reanimated.View>}
       </BlurTarget>
@@ -846,12 +930,15 @@ function ChatThread({ navigation, route }: ThreadProps) {
         ? <ChatIntro person={person} verified={badges.has(peerId)} replying={Boolean(replyTo)} top={TOOLBAR_HEIGHT} bottom={composerSpace} animate={settled} /> : null}
         <View style={[s.toolbar, s.threadToolbar, s.frosted]}>
           {/* One clean, light blur behind the header, like an iOS navigation bar (the app is light-only). */}
-          {BlurKit && glassOn ? <BlurKit.BlurView pointerEvents="none" blurTarget={blurTarget} blurMethod="dimezisBlurViewSdk31Plus" intensity={90} tint="systemChromeMaterialLight" style={s.blurLayer} />
-            : <View pointerEvents="none" style={[s.blurLayer, BlurKit && NEEDS_COVER ? s.cover : s.blurFallback]} />}
+          {BlurKit && glassOn && blurReady(blurTarget) ? <>
+            {/* systemChromeMaterialLight = pure white overlay (~87% at 90) on Android, light material on iOS. */}
+            <BlurKit.BlurView pointerEvents="none" blurTarget={blurTarget} blurMethod="dimezisBlurViewSdk31Plus" intensity={90} tint="systemChromeMaterialLight" style={s.blurLayer} />
+            {Platform.OS === 'android' ? <View pointerEvents="none" style={[s.blurLayer, s.whiteVeil]} /> : null}
+          </> : <View pointerEvents="none" style={[s.blurLayer, BlurKit && NEEDS_COVER && !glassOn ? s.cover : s.blurFallback]} />}
           <BlurCover style={s.blurLayer} />
         <Action icon="arrow-back" label="Go back" onPress={() => navigation.goBack()} />
         <Pressable accessibilityRole="button" accessibilityLabel={`View ${person?.display_name ?? 'member'} profile`}
-          disabled={!person} onPress={() => navigation.push('Profile', { profileId: peerId })} style={s.threadPerson}>
+          disabled={!person} onPress={() => pushProfile(navigation, peerId)} style={s.threadPerson}>
           <ProfileAvatar name={person?.display_name} uri={person?.avatar_url} size={37} />
           <View style={s.flex}><Name name={person?.display_name ?? 'Chat'} verified={badges.has(peerId)} profileId={peerId} />
             {/* Presence subscribes once the card has landed; until then just the handle, in the same place. */}
@@ -870,13 +957,13 @@ function ChatThread({ navigation, route }: ThreadProps) {
         : replyTo ? <ReplyStrip backdrop={<Glass target={blurTarget} radius={14} />} reply={replyTo} me={me} onClear={() => setReplyTo(null)} />
         : replyMessage ? <MessageReplyStrip backdrop={<Glass target={blurTarget} radius={14} />} message={replyMessage} me={me} peerName={person?.display_name ?? ''} onClear={() => setReplyMessage(null)} /> : null}</SpringReveal>
       <View pointerEvents="box-none" style={s.composer}>
-        <View style={s.glassCircle}>
-          <Glass target={blurTarget} radius={22} />
-          <Action icon="add-circle-outline" label="Attach photo or video" disabled={sending || !person || Boolean(editing)} onPress={() => void pick()} />
+        {/* A plain white disc with a hairline (reads on the white canvas and over bubbles alike), same height as the pill. */}
+        <View style={s.plusCircle}>
+          <Action icon="add" size={26} label="Attach photo or video" disabled={sending || !person || Boolean(editing)} onPress={() => void pick()} />
         </View>
-        {/* The pill itself is the blur. */}
+        {/* The pill itself is the blur: clear white frosted glass, the messages scrolling behind it read through. */}
         <Reanimated.View style={[s.inputBox, inputBox]}>
-          <Glass target={blurTarget} radius={22} />
+          <Glass target={blurTarget} radius={22} clear />
           <Text pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden
             onLayout={(event) => measureInput(event.nativeEvent.layout.height)} style={[s.inputText, s.inputMirror, s.inputWithMic, waveBand && s.inputWithWaves]}>
             {body.endsWith('\n') || !body ? `${body} ` : body}
@@ -924,16 +1011,26 @@ function ChatThread({ navigation, route }: ThreadProps) {
 
 /**
  * A rounded patch of light blur filling its parent (which clips to the same radius). Same target and method as the
- * header so it renders on Android. The "default" tint there (~40% white at 90) keeps text legible while the messages
- * still read through; systemChromeMaterialLight would look solid. Without the blur module it's translucent white.
+ * header so it renders on Android. Android uses the "light" tint (#F9F9F9 at ~55% for intensity 70) plus a thin
+ * white veil: white frosted glass with the messages still reading through. Whenever a blur isn't known to be safe
+ * (no module, API < 31, no target yet) it's a translucent near-white fill instead, never a native blur.
+ *
+ * `clear` (the message pill) is the see-through version. On Android expo-blur ties both the tint and the radius to
+ * `intensity`: "light" overlays #F9F9F9 at alpha 255 * intensity/100 * 0.78, and the blur radius is
+ * intensity / blurReductionFactor. Intensity 40 gives #F9F9F9 at ~31% (alpha 79); reduction factor 3 keeps a
+ * moderate frost (radius ~13, vs 17.5 for the default glass). A 10% white veil on top makes it ~38% white over the
+ * blurred (always opaque, white-backed) target: clearly white glass, never grey, with the bubbles reading through.
  */
-function Glass({ target, radius }: { target: React.RefObject<ComponentRef<typeof View> | null>; radius: number }) {
+function Glass({ target, radius, clear = false }: { target: React.RefObject<ComponentRef<typeof View> | null>; radius: number; clear?: boolean }) {
   const shape = [StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' as const }];
   const on = useContext(GlassOnContext);
   if (BlurKit && !on) return <View pointerEvents="none" style={[shape, NEEDS_COVER ? s.cover : s.glassFallback]} />;
-  return BlurKit ? <>
-    <BlurKit.BlurView pointerEvents="none" blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus" intensity={90}
-      tint={Platform.OS === 'android' ? 'default' : 'light'} style={shape} />
+  const android = Platform.OS === 'android';
+  return blurReady(target) && BlurKit ? <>
+    <BlurKit.BlurView pointerEvents="none" blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus"
+      intensity={android ? (clear ? 40 : 70) : 90} blurReductionFactor={clear ? 3 : 4}
+      tint={clear && !android ? 'systemUltraThinMaterialLight' : 'light'} style={shape} />
+    {android ? <View pointerEvents="none" style={[shape, clear ? s.clearVeil : s.whiteVeil]} /> : null}
     <BlurCover style={shape} />
   </> : <View pointerEvents="none" style={[shape, s.glassFallback]} />;
 }
@@ -941,8 +1038,13 @@ function Glass({ target, radius }: { target: React.RefObject<ComponentRef<typeof
 /** On Android the blur samples this view; elsewhere it's a plain container. */
 function BlurTarget({ target, children }: { target: React.RefObject<ComponentRef<typeof View> | null>; children: React.ReactNode }) {
   // The chat is a transparent card on Android, so the blur's source must paint its own opaque white: a
-  // dimezis blur of see-through pixels renders black.
-  if (BlurKit && Platform.OS === 'android') return <BlurKit.BlurTargetView ref={target} style={[s.flex, { backgroundColor: colors.canvas }]}>{children}</BlurKit.BlurTargetView>;
+  // dimezis blur of see-through pixels renders black. The host's backgroundColor alone is NOT enough: it is drawn by
+  // the ExpoBlurTargetView host, while dimezis samples only what the inner BlurTarget records (its children). So the
+  // first child is an opaque white sheet behind everything, inside the sampled content.
+  if (BlurKit && Platform.OS === 'android') return <BlurKit.BlurTargetView ref={target} style={[s.flex, { backgroundColor: colors.canvas }]}>
+    <View pointerEvents="none" collapsable={false} style={[StyleSheet.absoluteFill, s.blurSource]} />
+    {children}
+  </BlurKit.BlurTargetView>;
   return <View ref={target} style={[s.flex, { backgroundColor: colors.canvas }]}>{children}</View>;
 }
 
@@ -1040,6 +1142,9 @@ const s = StyleSheet.create({
   messageTheirs: { alignSelf: 'flex-start', alignItems: 'flex-start' },
   // Room above for the reaction pill on the bubble's top corner.
   reacted: { marginTop: 15 },
+  // With a reply quote above, the pill's room goes between the quote and the bubble (the quote already has 3 below
+  // it), otherwise the pill on the bubble's top corner sat over the quote's last line.
+  reactedUnderQuote: { marginTop: 12 },
   bubble: { borderRadius: 19, paddingVertical: 9, paddingHorizontal: 13 },
   mine: { backgroundColor: accent, borderBottomRightRadius: 7 },
   theirs: { backgroundColor: '#e9e9ed', borderBottomLeftRadius: 7 },
@@ -1058,11 +1163,18 @@ const s = StyleSheet.create({
   blurFallback: { backgroundColor: '#FFFFFFE6' },
   attachment: { flexDirection: 'row', alignItems: 'center', minHeight: 42, gap: 8, paddingRight: 8 },
   composerDock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 2, backgroundColor: 'transparent' },
-  glassFallback: { backgroundColor: '#FFFFFFCC' },
+  glassFallback: { backgroundColor: '#FFFFFFE0' },
+  /** Over every Android blur: keeps the glass reading white whatever the sampler produced. */
+  whiteVeil: { backgroundColor: 'rgba(255,255,255,0.22)' },
+  /** Opaque, light backing inside the blur target, so the blur never samples transparent (black) pixels. */
+  blurSource: { backgroundColor: colors.canvas },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, paddingHorizontal: 12, paddingVertical: 7 },
-  // Each bottom control is its own glass: no fill, just the blur and a hairline so the edge reads on white.
-  glassCircle: { width: 44, height: 44, borderRadius: 22, overflow: 'hidden', borderWidth: line, borderColor: 'rgba(17,17,15,0.06)' },
-  inputBox: { flex: 1, borderRadius: 22, overflow: 'hidden', borderWidth: line, borderColor: 'rgba(17,17,15,0.06)' },
+  /** Over the clear (message pill) glass on Android: a lighter touch so the messages behind read through. */
+  clearVeil: { backgroundColor: 'rgba(255,255,255,0.10)' },
+  // The plus: a solid white disc, the same 44 height as the pill, with a hairline so it reads on the white canvas.
+  plusCircle: { width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: '#FFFFFF', borderWidth: line, borderColor: 'rgba(17,17,15,0.12)' },
+  // The pill is its own glass: no fill, just the blur and a hairline so the edge reads on white.
+  inputBox: { flex: 1, borderRadius: 22, overflow: 'hidden', borderWidth: line, borderColor: 'rgba(17,17,15,0.08)' },
   // Shared by the input and its hidden measuring copy so both wrap the same way.
   inputText: { fontSize: 16.5, lineHeight: 22, paddingHorizontal: 17, paddingTop: 11, paddingBottom: 11 },
   input: { flex: 1, color: colors.ink, textAlignVertical: 'top' },

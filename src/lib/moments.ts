@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { Platform } from 'react-native';
@@ -128,12 +129,64 @@ export async function downloadMoment(post: Moment) {
   }
   const { data, error } = await client().storage.from('moments').createSignedUrl(post.media_path, 60);
   if (error || !data?.signedUrl) throw new Error('This moment is no longer available.');
-  const extension = post.media_path.split('.').at(-1) ?? 'jpg';
+  // Only a real trailing extension: a path without a dot would otherwise put its whole (slashed) path in the file name.
+  const extension = /\.([a-z0-9]{1,5})$/i.exec(post.media_path)?.[1] ?? (post.kind === 'video' ? 'mp4' : 'jpg');
   const file = new File(Paths.cache, `moment-${post.id}.${extension}`);
   try {
     await File.downloadFileAsync(data.signedUrl, file, { idempotent: true });
     await MediaLibrary.saveToLibraryAsync(file.uri);
   } finally { if (file.exists) file.delete(); }
+}
+
+export type MomentChange = { kind?: unknown; postId?: unknown };
+type MomentTopic = { channel: RealtimeChannel | null; closed: boolean; listeners: Set<(change: MomentChange) => void>; idle?: ReturnType<typeof setTimeout> };
+const momentTopics = new Map<string, MomentTopic>();
+/** Removals still in flight per topic: a new subscription waits for them so it never reuses the leaving channel. */
+const closingMomentTopics = new Map<string, Promise<unknown>>();
+/**
+ * One shared, ref-counted subscription to the private `moments:<user>` broadcast topic. realtime-js hands back the
+ * channel already listed under a topic (even one still unsubscribing), so Home's badge and the Moments screen each
+ * opening their own copy left whichever subscribed second listening on a channel the other was closing: no live
+ * updates until the next poll. The channel also lingers briefly after the last listener so a Home <-> Moments swap
+ * keeps the same subscription instead of tearing it down and racing to rebuild it.
+ */
+export function subscribeMomentChanges(userId: string, listener: (change: MomentChange) => void) {
+  const client = supabase;
+  if (!client) return () => undefined;
+  const topic = `moments:${userId}`;
+  let entry = momentTopics.get(topic);
+  if (!entry) {
+    const listeners = new Set<(change: MomentChange) => void>();
+    const created: MomentTopic = { channel: null, closed: false, listeners };
+    const open = () => {
+      if (created.closed) return;
+      const channel = client.channel(topic, { config: { private: true } })
+        .on('broadcast', { event: 'change' }, ({ payload }) => { listeners.forEach((fn) => fn((payload ?? {}) as MomentChange)); });
+      channel.subscribe();
+      created.channel = channel;
+    };
+    const closing = closingMomentTopics.get(topic);
+    if (closing) void closing.then(open); else open();
+    entry = created;
+    momentTopics.set(topic, entry);
+  }
+  const current = entry;
+  if (current.idle) { clearTimeout(current.idle); current.idle = undefined; }
+  current.listeners.add(listener);
+  return () => {
+    current.listeners.delete(listener);
+    if (current.listeners.size || current.idle) return;
+    current.idle = setTimeout(() => {
+      current.idle = undefined;
+      if (current.listeners.size || momentTopics.get(topic) !== current) return;
+      momentTopics.delete(topic);
+      current.closed = true;
+      if (!current.channel) return;
+      const removal: Promise<unknown> = client.removeChannel(current.channel).catch(() => undefined)
+        .finally(() => { if (closingMomentTopics.get(topic) === removal) closingMomentTopics.delete(topic); });
+      closingMomentTopics.set(topic, removal);
+    }, 5_000);
+  };
 }
 
 export async function momentLocalKey(suffix: string) {

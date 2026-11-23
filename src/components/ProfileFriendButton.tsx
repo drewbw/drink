@@ -45,9 +45,10 @@ export function ProfileFriendButton({ profileId, onSignIn }: { profileId: string
       const result = await withTimeout(incoming ? respondFriendRequest(relationship!.id, true) : sendFriendRequest(profileId));
       if (version === epoch.current) setRelationship({ id: result.friendship_id, status: result.friendship_status, requested_by: viewer! });
     } catch (error) { AppAlert.alert('Could not update friendship', errorText(error)); }
-    finally { lock.current = false; if (version === epoch.current) setBusy(false); }
+    // Always release the spinner: a blur mid-request bumps the epoch, and the refocus load never clears `busy`.
+    finally { lock.current = false; setBusy(false); }
   };
   if (viewer === profileId) return null;
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: loading || busy || done, busy }} disabled={loading || busy || done} onPress={() => void act()} style={styles.button}>{loading || busy ? <ActivityIndicator size="small" color={colors.muted} /> : <WiggleIcon name={done ? 'checkmark' : 'person-add-outline'} size={14} color={colors.muted} />}<Text style={styles.text}>{failed ? 'Retry friend status' : relationship?.status === 'accepted' ? 'Friends' : done ? 'Request sent' : incoming ? 'Accept friend request' : 'Request friend'}</Text></Pressable>;
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: loading || busy || done, busy }} disabled={loading || busy || done} onPress={() => void act()} style={({ pressed }) => [styles.button, pressed && styles.pressed]}>{loading || busy ? <ActivityIndicator size="small" color={colors.muted} /> : <WiggleIcon name={done ? 'checkmark' : 'person-add-outline'} size={14} color={colors.muted} />}<Text style={styles.text}>{failed ? 'Retry friend status' : relationship?.status === 'accepted' ? 'Friends' : done ? 'Request sent' : incoming ? 'Accept friend request' : 'Request friend'}</Text></Pressable>;
 }
-const styles = StyleSheet.create({ button: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 42, paddingHorizontal: 14, borderRadius: 21, borderWidth: 1, borderColor: colors.line, marginTop: 13 }, text: { fontFamily: fonts.medium, fontSize: 10, color: colors.muted } });
+const styles = StyleSheet.create({ button: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 42, paddingHorizontal: 14, borderRadius: 21, borderWidth: 1, borderColor: colors.line, marginTop: 13 }, text: { fontFamily: fonts.medium, fontSize: 10, color: colors.muted }, pressed: { opacity: .6 } });

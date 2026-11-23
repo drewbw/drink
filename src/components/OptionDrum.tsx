@@ -75,7 +75,7 @@ export function OptionDrum({ index, items, onConfirm, onIndex, onPin, pins = [] 
   };
 
   return (
-    <Animated.ScrollView
+    <Animated.ScrollView keyboardShouldPersistTaps="handled"
       contentContainerStyle={[styles.track, { paddingHorizontal: side, gap: GAP }]}
       contentOffset={{ x: index * snap, y: 0 }}
       decelerationRate="fast"

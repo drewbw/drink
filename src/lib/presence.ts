@@ -27,7 +27,9 @@ const emitShow = () => showListeners.forEach((listener) => listener());
 async function loadShowPresence(userId: string) {
   if (!supabase) return true;
   if (showPresenceOwner === userId && showPresence !== null) return showPresence;
-  const { data } = await supabase.from('profiles').select('show_presence').eq('id', userId).maybeSingle();
+  const { data, error } = await supabase.from('profiles').select('show_presence').eq('id', userId).maybeSingle();
+  // A failed read is not "shown": caching true here would track someone who hid their presence for the whole session.
+  if (error) throw error;
   const value = (data as { show_presence?: boolean } | null)?.show_presence !== false;
   showPresence = value; showPresenceOwner = userId; emitShow();
   return value;
@@ -56,15 +58,28 @@ function useOwnShowPresence(userId: string | null) {
     let active = true;
     const sync = () => { if (active && showPresenceOwner === userId) setValue(showPresence); };
     showListeners.add(sync);
-    void loadShowPresence(userId).then(sync).catch(() => undefined);
-    return () => { active = false; showListeners.delete(sync); };
+    const load = () => { void loadShowPresence(userId).then(sync).catch(() => undefined); };
+    load();
+    // A read that failed offline is retried when the app comes back, instead of leaving presence off all session.
+    const foreground = AppState.addEventListener('change', (state) => { if (state === 'active' && !(showPresenceOwner === userId && showPresence !== null)) load(); });
+    return () => { active = false; showListeners.delete(sync); foreground.remove(); };
   }, [userId]);
   return value;
 }
 
 // ---- Shared, ref-counted presence channels (two screens on the same peer share one socket topic) ----
-type Shared = { channel: RealtimeChannel; count: number; listeners: Set<(online: boolean | null) => void>; online: boolean | null };
+type Shared = { channel: RealtimeChannel | null; closed: boolean; count: number; listeners: Set<(online: boolean | null) => void>; online: boolean | null };
 const channels = new Map<string, Shared>();
+/**
+ * Presence topics still leaving. realtime-js returns the still-closing channel for a reused topic and its
+ * subscribe() is then a no-op, so a quick foreground flip or chat reopen would leave presence deaf (or untracked).
+ * A new channel on the same topic waits for the previous one's removal.
+ */
+const closingTopics = new Map<string, Promise<unknown>>();
+function markClosing(topic: string, work: Promise<unknown>) {
+  const removal: Promise<unknown> = work.catch(() => undefined).finally(() => { if (closingTopics.get(topic) === removal) closingTopics.delete(topic); });
+  closingTopics.set(topic, removal);
+}
 
 function subscribePeerChannel(peerId: string, listener: (online: boolean | null) => void) {
   if (!supabase) return () => undefined;
@@ -72,15 +87,21 @@ function subscribePeerChannel(peerId: string, listener: (online: boolean | null)
   const topic = `presence:${peerId}`;
   let shared = channels.get(topic);
   if (!shared) {
-    const channel = client.channel(topic, { config: { private: true } });
-    const entry: Shared = { channel, count: 0, listeners: new Set(), online: null };
+    const entry: Shared = { channel: null, closed: false, count: 0, listeners: new Set(), online: null };
     const publish = (online: boolean | null) => { entry.online = online; entry.listeners.forEach((fn) => fn(online)); };
-    channel
-      .on('presence', { event: 'sync' }, () => publish(Object.keys(channel.presenceState()).length > 0))
-      .subscribe((status) => {
-        // Not allowed (hidden / not connected) or dropped: we no longer know; fall back to last seen.
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') publish(null);
-      });
+    const open = () => {
+      if (entry.closed) return;
+      const channel = client.channel(topic, { config: { private: true } });
+      entry.channel = channel;
+      channel
+        .on('presence', { event: 'sync' }, () => publish(Object.keys(channel.presenceState()).length > 0))
+        .subscribe((status) => {
+          // Not allowed (hidden / not connected) or dropped: we no longer know; fall back to last seen.
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') publish(null);
+        });
+    };
+    const closing = closingTopics.get(topic);
+    if (closing) void closing.then(open); else open();
     channels.set(topic, entry);
     shared = entry;
   }
@@ -91,7 +112,11 @@ function subscribePeerChannel(peerId: string, listener: (online: boolean | null)
   return () => {
     entry.listeners.delete(listener);
     entry.count--;
-    if (entry.count <= 0) { channels.delete(topic); void client.removeChannel(entry.channel); }
+    if (entry.count <= 0) {
+      channels.delete(topic);
+      entry.closed = true;
+      if (entry.channel) markClosing(topic, client.removeChannel(entry.channel));
+    }
   };
 }
 
@@ -127,11 +152,22 @@ export function usePresenceHeartbeat(userId: string | null) {
   useEffect(() => {
     if (!supabase || !userId || !foreground || show !== true) return;
     const client = supabase;
-    const channel = client.channel(`presence:${userId}`, { config: { private: true, presence: { key: deviceKey } } });
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') void channel.track({ at: new Date().toISOString() }).catch(() => undefined);
+    const topic = `presence:${userId}`;
+    let cancelled = false;
+    let channel: RealtimeChannel | null = null;
+    void Promise.resolve(closingTopics.get(topic)).then(() => {
+      if (cancelled) return;
+      const own = client.channel(topic, { config: { private: true, presence: { key: deviceKey } } });
+      channel = own;
+      own.subscribe((status) => {
+        if (status === 'SUBSCRIBED') void own.track({ at: new Date().toISOString() }).catch(() => undefined);
+      });
     });
-    return () => { void channel.untrack().catch(() => undefined).finally(() => { void client.removeChannel(channel); }); };
+    return () => {
+      cancelled = true;
+      const own = channel;
+      if (own) markClosing(topic, own.untrack().catch(() => undefined).then(() => client.removeChannel(own)));
+    };
   }, [userId, foreground, show]);
 }
 
@@ -188,6 +224,8 @@ export function usePeerPresence(peerId: string | null | undefined): PeerPresence
   // When the peer goes offline, they were last seen just now; confirm with the server shortly after
   // their background heartbeat lands.
   useEffect(() => {
+    // Unknown (backgrounded, not subscribed) breaks the online streak: a later `false` is not a fresh departure.
+    if (live === null) { wasLive.current = false; return; }
     if (live === true) { wasLive.current = true; return; }
     if (live === false && wasLive.current) {
       wasLive.current = false;

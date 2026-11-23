@@ -65,6 +65,11 @@ function useBadges(ids: readonly { profile_id: string }[]) {
   return badges;
 }
 
+/**
+ * Inbox topics still leaving. realtime-js hands back a channel that is still closing for a reused topic (and its
+ * subscribe() is then a no-op), and Home re-preloads this screen ~16ms after it is popped, so a remount waits here.
+ */
+const closingInboxChannels = new Map<string, Promise<unknown>>();
 /** Who is typing to me right now, from my inbox channel. Each signal lapses after 5 seconds. */
 function useInboxTyping(me: string | null) {
   const [typing, setTyping] = useState<Set<string>>(new Set());
@@ -80,10 +85,22 @@ function useInboxTyping(me: string | null) {
       });
       if (on) timers.set(peer, setTimeout(() => set(peer, false), 5000));
     };
-    const channel = client.channel(`dm-inbox:${me}`).on('broadcast', { event: 'typing' }, ({ payload }) => {
-      if (typeof payload?.from === 'string') set(payload.from, Boolean(payload.typing));
-    }).subscribe();
-    return () => { timers.forEach(clearTimeout); void client.removeChannel(channel); };
+    const topic = `dm-inbox:${me}`;
+    let cancelled = false;
+    let channel: ReturnType<typeof client.channel> | null = null;
+    void Promise.resolve(closingInboxChannels.get(topic)).then(() => {
+      if (cancelled) return;
+      channel = client.channel(topic).on('broadcast', { event: 'typing' }, ({ payload }) => {
+        if (typeof payload?.from === 'string') set(payload.from, Boolean(payload.typing));
+      }).subscribe();
+    });
+    return () => {
+      cancelled = true; timers.forEach(clearTimeout);
+      if (!channel) return;
+      const removal: Promise<unknown> = client.removeChannel(channel).catch(() => undefined)
+        .finally(() => { if (closingInboxChannels.get(topic) === removal) closingInboxChannels.delete(topic); });
+      closingInboxChannels.set(topic, removal);
+    };
   }, [me]);
   return typing;
 }
@@ -174,8 +191,9 @@ function usePressWash(reduced: boolean) {
   return { style, handlers };
 }
 
-const NameLine = memo(function NameLine({ name, verified, profileId, unread }: { name: string; verified: boolean; profileId: string; unread?: boolean }) {
-  return <View style={s.nameRow}>
+const NameLine = memo(function NameLine({ name, verified, profileId, unread, stacked }: { name: string; verified: boolean; profileId: string; unread?: boolean; stacked?: boolean }) {
+  // `stacked`: the line sits in a column (above a handle), where `flex: 1` would stretch it vertically instead.
+  return <View style={[s.nameRow, stacked && s.nameRowStacked]}>
     <Text numberOfLines={1} style={[s.name, unread && s.nameUnread]}>{name}</Text>
     {verified ? <View accessible accessibilityLabel="Verified"><VerifiedBadge size={15} /></View> : null}
     <ProfileFlag profileId={profileId} size={12} />
@@ -189,7 +207,8 @@ type RowProps = {
 const InboxRow = memo(function InboxRow({ item, mine, unreadCount, typing, verified, animate, fresh, reduced, onOpen }: RowProps) {
   const wash = usePressWash(reduced);
   const unread = unreadCount > 0;
-  const body = item.body || (item.media_kind === 'video' ? 'Video' : 'Photo');
+  // A message deleted for everyone is a tombstone with no body or media: it must not read as "Photo".
+  const body = item.deleted_at ? 'Message deleted' : item.body || (item.media_kind === 'video' ? 'Video' : item.media_kind === 'photo' ? 'Photo' : 'Message');
   const preview = mine ? `You: ${body}` : body;
   const stamp = stampFor(item.created_at);
   const label = [item.display_name, unread ? `${unreadCount} unread` : null, typing ? 'typing' : preview, stamp].filter(Boolean).join(', ');
@@ -228,7 +247,7 @@ const PersonRow = memo(function PersonRow({ person, verified, reduced, onOpen }:
     <Reanimated.View style={[s.personRow, wash.style]}>
       <ProfileAvatar name={person.display_name} uri={person.avatar_url} size={40} round />
       <View style={s.personCopy}>
-        <NameLine name={person.display_name} verified={verified} profileId={person.profile_id} />
+        <NameLine stacked name={person.display_name} verified={verified} profileId={person.profile_id} />
         <Text numberOfLines={1} style={s.handle}>@{person.handle}</Text>
       </View>
     </Reanimated.View>
@@ -291,10 +310,12 @@ export function ChatsScreen({ navigation }: InboxProps) {
   const typingNow = useInboxTyping(me);
   const [typingPeers, setTypingPeers] = useState(typingNow);
   // Both stay subscribed underneath an open conversation, so the inbox is already current when you come back.
-  const { counts: liveCounts } = useUnreadCounts(me, { whileBlurred: true });
+  const { counts: liveCounts, loaded: countsLoaded } = useUnreadCounts(me, { whileBlurred: true });
   const [rows, setRows] = useState<Conversation[]>([]);
   const [older, setOlder] = useState<Conversation[]>([]);
   const [unreadCounts, setUnreadCounts] = useState(liveCounts);
+  // Applied together with the counts (both wait for a running slide), so rows never briefly lose their unread state.
+  const [countsReady, setCountsReady] = useState(countsLoaded);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -327,7 +348,7 @@ export function ChatsScreen({ navigation }: InboxProps) {
     }
   };
   useLiveRows(`inbox-${me ?? 'initial'}`, watches, refresh, { whileBlurred: true });
-  useEffect(() => { run('counts', () => setUnreadCounts(liveCounts), !loaded.current); }, [liveCounts, run]);
+  useEffect(() => { run('counts', () => { setUnreadCounts(liveCounts); setCountsReady(countsLoaded); }, !loaded.current); }, [liveCounts, countsLoaded, run]);
   // Typing dots wait for any slide to finish too, so no row re-renders mid-transition.
   useEffect(() => { run('typing', () => setTypingPeers(typingNow)); }, [typingNow, run]);
 
@@ -487,7 +508,7 @@ export function ChatsScreen({ navigation }: InboxProps) {
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         // List motion plays only when the inbox is focused and settled: never during a push or pop.
         itemLayoutAnimation={animate && !needle ? reorder : undefined}
-        extraData={[unreadCounts, typingPeers, badges, animate, fresh, others, peopleStatus]}
+        extraData={[unreadCounts, countsReady, typingPeers, badges, animate, fresh, others, peopleStatus]}
         refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refresh(); }}
         contentContainerStyle={s.listContent}
         ListHeaderComponent={header}
@@ -497,7 +518,9 @@ export function ChatsScreen({ navigation }: InboxProps) {
         renderItem={({ item }) => {
           const mine = item.sender_id === me;
           return <InboxRow item={item} mine={mine}
-            unreadCount={unreadCounts.get(item.profile_id) ?? (!mine && !item.read_at && !item.deleted_at ? 1 : 0)}
+            // The live count is authoritative once loaded (no entry = nothing unread). The row's last message is
+            // only a first-paint guess: it lags behind reads and sends, and showed an old message as "new".
+            unreadCount={unreadCounts.get(item.profile_id) ?? (!countsReady && !mine && !item.read_at && !item.deleted_at ? 1 : 0)}
             typing={typingPeers.has(item.profile_id)} verified={badges.has(item.profile_id)}
             animate={animate} fresh={fresh.has(item.profile_id)} reduced={reduced} onOpen={open} />;
         }} />
@@ -535,8 +558,9 @@ const s = StyleSheet.create({
   lineOne: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 23 },
   lineTwo: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 1 },
   nameRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 4 },
-  name: { flexShrink: 1, fontFamily: fonts.semibold, color: colors.ink, fontSize: 16.5, lineHeight: 23 },
-  nameUnread: { fontFamily: fonts.extraBold },
+  nameRowStacked: { flex: 0 },
+  name: { flexShrink: 1, fontFamily: fonts.regular, color: colors.ink, fontSize: 16.5, lineHeight: 23 },
+  nameUnread: { fontFamily: fonts.semibold },
   time: { color: colors.muted, fontSize: 14 },
   chevron: { marginLeft: -2, marginRight: -3 },
   // System font, matching the message bubbles; always two lines tall so every row is the same height.

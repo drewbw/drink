@@ -2,7 +2,7 @@ import { AppAlert as Alert } from './src/lib/dialogs';
 import { showPriceMarketUnavailable } from './src/lib/priceMarketAvailability';
 import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import { pageTransitionIsQuiet } from './src/lib/homeSwipe';
 import { createNavigationContainerRef, NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -49,7 +49,6 @@ import { GuestWelcome } from './src/components/GuestWelcome';
 import { AccountPrompt } from './src/components/AccountPrompt';
 import { EventAccessPrompts } from './src/components/EventAccessPrompts';
 import { AppUpdatePrompt } from './src/components/AppUpdatePrompt';
-import { RateAppPrompt } from './src/components/RateAppPrompt';
 import { ServiceNotices } from './src/components/ServiceNotices';
 import { NewYearCelebration } from './src/components/NewYearCelebration';
 import { acceptGuestUpgradeLink, finishGuestUpgrade } from './src/lib/guestUpgrade';
@@ -65,9 +64,11 @@ import type { RootStackParamList } from './src/navigation/types';
 import { colors } from './src/theme';
 import { withTimeout } from './src/lib/network';
 import { LoadFailure } from './src/components/LoadFailure';
+import { BootScreen } from './src/components/BootScreen';
 import { loadPreferences, resetPreferences, getPreferences } from './src/lib/preferences';
 import { initializeSounds, playMessageSound, playSound, releaseSounds } from './src/lib/sounds';
 import { AppErrorBoundary } from './src/components/AppErrorBoundary';
+import { openMomentQuickPost, parseMomentQuickPostLink, type MomentQuickPost } from './src/lib/momentQuickPost';
 import { AppDialogHost } from './src/components/AppDialogHost';
 import { onSharedMoment, takeSharedMoment } from './src/lib/shareToMoments';
 import { useReducedMotion } from './src/lib/motionPreferences';
@@ -139,7 +140,7 @@ function DrinkApp() {
   useEffect(() => {
     if (!supabase || !chatAccount) return;
     const client = supabase;
-    const channel = client.channel(`chat-alerts-${chatAccount}`)
+    const channel = client.channel(`chat-alerts-${chatAccount}-${Math.random().toString(36).slice(2, 10)}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `recipient_id=eq.${chatAccount}` },
         ({ new: row }) => playMessageSound(row.id)).subscribe();
     return () => { void client.removeChannel(channel); };
@@ -188,6 +189,7 @@ function DrinkApp() {
   };
   const [pendingInvite, setPendingInvite] = useState<{ token: string; role: EventRole | null; accountRequired: boolean } | null>(null);
   const [pendingNotification, setPendingNotification] = useState<NotificationDestination | null>(null);
+  const [pendingQuickPost, setPendingQuickPost] = useState<{ action: MomentQuickPost; at: number } | null>(null);
   const handledNotificationResponses = useRef(new Set<string>());
   const [wantsSignIn, setWantsSignIn] = useState(false);
 
@@ -262,6 +264,8 @@ function DrinkApp() {
   useEffect(() => {
     const captureLink = async (url: string | null | undefined) => {
       if (!url) return;
+      const quickPost = parseMomentQuickPostLink(url);
+      if (quickPost) { incomingIntent.current++; setPendingQuickPost({ action: quickPost, at: Date.now() }); return; }
       const momentLink = /^drink2:\/\/moments(?:\/([0-9a-f-]{36}))?\/?(?:\?.*)?$/i.exec(url);
       if (momentLink) {
         const postId = momentLink[1];
@@ -326,7 +330,10 @@ function DrinkApp() {
     });
     const listener = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        void restorePersistedSession().then((restored) => { if (active && restored) authenticate(restored); }).catch(() => undefined);
+        // Only a refreshed token is news: re-setting the same session on every foreground re-ran every session effect.
+        void restorePersistedSession().then((restored) => {
+          if (active && restored && restored.user.id === sessionRef.current?.user.id && restored.access_token !== sessionRef.current?.access_token) authenticate(restored);
+        }).catch(() => undefined);
         void loadPreferences().catch(() => undefined);
         if (getPreferences().push_enabled) void registerPushNotifications();
       }
@@ -366,6 +373,15 @@ function DrinkApp() {
     else navigationRef.navigate(pendingNotification.screen);
     setPendingNotification(null);
   }, [navigationReady, pendingNotification, session]);
+
+  // Moments quick post widget: Camera / Upload. Waits for sign-in (a cold start or a
+  // signed-out tap shows sign-in first) and goes stale after 5 minutes; guests skip it.
+  useEffect(() => {
+    if (!navigationReady || !session || !pendingQuickPost) return;
+    setPendingQuickPost(null);
+    if (session.user.is_anonymous || Date.now() - pendingQuickPost.at > 5 * 60_000) return;
+    void openMomentQuickPost(pendingQuickPost.action, (params) => { if (navigationRef.isReady()) navigationRef.navigate('MomentCamera', params); });
+  }, [navigationReady, pendingQuickPost, session]);
 
   // Photos and videos shared from other apps open in Moments as a draft, ready to send.
   useEffect(() => {
@@ -432,14 +448,8 @@ function DrinkApp() {
 
   if (startupError) return <SafeAreaProvider><LoadFailure onRetry={() => { setIsReady(false); setStartupError(false); setStartupAttempt((value) => value + 1); }} /></SafeAreaProvider>;
 
-  if (!isReady || !bootResume.checked || (!fontsLoaded && !fontError && !fontWaitExpired)) {
-    return (
-      <View style={styles.loadingScreen}>
-        <StatusBar style="dark" />
-        <ActivityIndicator color="#000000" />
-      </View>
-    );
-  }
+  // The wordmark is drawn from outlines, so this matches the native splash before (or without) Manrope loading.
+  if (!isReady || !bootResume.checked || (!fontsLoaded && !fontError && !fontWaitExpired)) return <BootScreen />;
 
   // Reduced motion: every native transition becomes a quick crossfade (the JS-driven pages fade themselves).
   const quiet = <T extends object>(options: T) => reducedMotion ? { ...options, animation: 'fade' as const, animationDuration: 160 } : options;
@@ -466,7 +476,9 @@ function DrinkApp() {
                   drifting 30% behind and an edge-only swipe back so it never fights swipe-to-reply on the bubbles. */}
               <Stack.Screen name="Chat" component={ChatScreen} getId={({ params }) => params.peerId} layout={cardLayout}
                 options={reducedMotion && Platform.OS !== 'android' ? { ...CHAT_OPTIONS, animation: 'fade' } : CHAT_OPTIONS} />
-              <Stack.Screen name="Profile" component={ProfileScreen} />
+              {/* Android: the same CardPage as a conversation (same spring both ways, edge swipe, Home drifting behind);
+                  iOS keeps the default system push. */}
+              <Stack.Screen name="Profile" component={ProfileScreen} layout={cardLayout} options={Platform.OS === 'android' ? CHAT_OPTIONS : undefined} />
               <Stack.Screen name="Settings" component={SettingsScreen} />
               <Stack.Screen name="Guide" component={GuideScreen} />
               <Stack.Screen name="Friends" component={FriendsScreen} />
@@ -503,18 +515,8 @@ function DrinkApp() {
       }} /> : null}
       {session?.user.is_anonymous ? <AccountPrompt onVisibleChange={setAccountPromptOpen} key={`account-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onSignIn={() => openAccount('SignIn')} onSignUp={() => openAccount('SignUp')} /> : null}
       <AppUpdatePrompt onVisibleChange={setUpdatePromptOpen} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && activeRoute !== 'DrinkRequest' && activeRoute !== 'MomentCamera' && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} />
-      {session ? <RateAppPrompt key={`rating-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && ['Home', 'EventWrapped'].includes(activeRoute ?? '')} onVisibleChange={setRatingOpen} /> : null}
       {session ? <ServiceNotices onOrderRound={(eventId, eventTitle, roundId) => navigationRef.navigate('DrinkRequest', { eventId, eventTitle, roundId })} key={`service-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !ratingOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onVisibleChange={setServiceNoticeOpen} /> : null}
       {session ? <NewYearCelebration key={`newyear-${session.user.id}`} userId={session.user.id} eventId={activeEventId} enabled={navigationReady && !ratingOpen && !serviceNoticeOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} onVisibleChange={setNewYearOpen} /> : null}
     </SafeAreaProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  loadingScreen: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.canvas,
-  },
-});

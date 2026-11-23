@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { LiquidSegmentedControl } from './LiquidSegmentedControl';
 import { ProfileAvatar } from './ProfileAvatar';
-import { SmoothModal } from './SmoothModal';
+import { SheetGrip, SmoothModal } from './SmoothModal';
 import { ROLE_LABELS, type EventRole } from '../lib/events';
 import { colors, fonts } from '../theme';
 
@@ -39,7 +39,9 @@ export function EventMeSheet({ visible, onClose, name, avatarUrl, role, eventTit
   useEffect(() => { setSelected(role); }, [role]);
 
   const pick = async (next: EventRole) => {
-    if (busy || next === role) { setSelected(next); return; }
+    // While a change is in flight, a second tap must not move the selector to a role nobody asked for.
+    if (busy) return;
+    if (next === role) { setSelected(next); return; }
     setSelected(next); setBusy(true); setNote(null);
     try {
       const result = await onChangeRole(next);
@@ -58,7 +60,7 @@ export function EventMeSheet({ visible, onClose, name, avatarUrl, role, eventTit
     <View style={s.host}>
       <Pressable accessibilityLabel="Close" onPress={onClose} style={StyleSheet.absoluteFill} />
       <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 10 }]}>
-        <View style={s.grip} />
+        <SheetGrip style={s.grip} />
         <View style={s.identity}>
           <ProfileAvatar name={name} uri={avatarUrl} size={60} />
           <View style={s.identityCopy}>
@@ -68,7 +70,7 @@ export function EventMeSheet({ visible, onClose, name, avatarUrl, role, eventTit
               <Text numberOfLines={1} style={s.eventTitle}>{eventTitle}</Text>
             </View>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={s.close}><Ionicons name="close" size={20} color={colors.ink} /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} onPress={onClose} style={s.close}><Ionicons name="close" size={20} color={colors.ink} /></Pressable>
         </View>
 
         {canChangeRole ? <View style={s.section}>

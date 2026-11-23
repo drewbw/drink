@@ -287,6 +287,11 @@ export type EventWrapped = {
   peak_hour_count: number;
   zero_proof: number;
   last_call: string | null;
+  /**
+   * Sum of drink_requests.serving_volume_ml over the same served drinks as total_drinks.
+   * Null until the database returns the column (older function versions do not).
+   */
+  total_volume_ml: number | null;
 };
 
 /** A failed recap must be retryable, never silently rendered as made-up zero statistics. */
@@ -309,6 +314,7 @@ export async function getEventWrapped(eventId: string) {
     avg_wait_seconds: count(row.avg_wait_seconds),
     peak_hour_count: count(row.peak_hour_count),
     zero_proof: count(row.zero_proof),
+    total_volume_ml: row.total_volume_ml == null || !Number.isFinite(Number(row.total_volume_ml)) ? null : Number(row.total_volume_ml),
   } as EventWrapped;
 }
 

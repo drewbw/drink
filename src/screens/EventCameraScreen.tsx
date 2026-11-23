@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Entrance, IconButton } from '../components/Motion';
@@ -18,7 +18,12 @@ type Props = NativeStackScreenProps<RootStackParamList, 'EventCamera'>;
 
 export function EventCameraScreen({ navigation, route }: Props) {
   const cameraRef = useRef<CameraView>(null);
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
+  // Back from the phone's Settings with camera access turned on: re-check, or the screen kept saying "Open settings".
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void getPermission().catch(() => undefined); });
+    return () => subscription.remove();
+  }, [getPermission]);
   const [facing, setFacing] = useState<CameraType>('back');
   const [saving, setSaving] = useState(false);
   const [flash, setFlash] = useState(false);
@@ -77,7 +82,8 @@ export function EventCameraScreen({ navigation, route }: Props) {
         <Ionicons color={colors.ink} name="camera-outline" size={32} />
         <Text accessibilityRole="header" style={styles.permissionTitle}>Use the drink2 camera.</Text>
         <Text style={styles.permissionText}>Camera access lets everyone at the event add photos directly to the shared gallery.</Text>
-        <Pressable onPress={() => void requestPermission()} style={styles.permissionButton}><Text style={styles.permissionButtonText}>Allow camera</Text></Pressable>
+        {/* Once Android stops asking (denied twice), the request resolves silently: send them to Settings instead. */}
+        <Pressable onPress={() => { if (permission.canAskAgain) void requestPermission(); else void Linking.openSettings().catch(() => undefined); }} style={styles.permissionButton}><Text style={styles.permissionButtonText}>{permission.canAskAgain ? 'Allow camera' : 'Open settings'}</Text></Pressable>
         <Pressable onPress={() => goBackSafely(navigation)} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable>
       </SafeAreaView>
     );

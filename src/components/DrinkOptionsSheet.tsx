@@ -1,5 +1,5 @@
 import { MotionSurface } from './MotionSurface';
-import { SmoothModal as Modal } from './SmoothModal';
+import { SheetGrip, SmoothModal as Modal } from './SmoothModal';
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { IconButton, WiggleIcon } from './Motion';
@@ -26,7 +26,7 @@ export function DrinkOptionsSheet({ visible, onClose, beer, alcoholic, ice, onIc
     <View style={styles.backdrop}>
       <Pressable accessible={false} onPress={dismiss} style={StyleSheet.absoluteFill} />
       <MotionSurface accessible={false} style={[styles.sheet, { marginBottom: keyboard, paddingBottom: keyboard ? 14 : 14 + insets.bottom, maxHeight: Math.max(180, height - insets.top - keyboard - 24) }]}>
-        <View style={styles.grip} />
+        <SheetGrip style={styles.grip} />
         <View style={styles.head}><Text accessibilityRole="header" style={styles.title}>Make it yours</Text><IconButton accessibilityLabel="Close" name="close" color={colors.ink} size={20} onPress={dismiss} style={styles.close} /></View>
         <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Text style={styles.label}>How would you like it?</Text>

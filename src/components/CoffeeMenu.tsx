@@ -247,7 +247,7 @@ const s = StyleSheet.create({
   previewMeta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 16, marginTop: 5 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 23, marginBottom: 12 },
   headingTitle: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 13, letterSpacing: -.2 },
-  headingDetail: { fontFamily: fonts.regular, color: colors.muted, fontSize: 9 },
+  headingDetail: { flexShrink: 1, fontFamily: fonts.regular, color: colors.muted, fontSize: 9 },
   grid: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', rowGap: 9, justifyContent: 'space-between' },
   tile: { width: '48%', backgroundColor: '#F6F5F0', borderRadius: 20, padding: 14, paddingTop: 4, borderWidth: 1.2, borderColor: 'transparent' },
   tileOn: { borderColor: colors.ink, backgroundColor: '#EEEEE5' },

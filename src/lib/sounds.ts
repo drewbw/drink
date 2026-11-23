@@ -35,6 +35,10 @@ export function playSound(kind: Sound = 'tap') {
       players.set(kind, player);
     }
     const target = player;
+    target.loop = false;
+    // Pause before rewinding: on Android a finished ExoPlayer keeps playWhenReady=true, so a bare
+    // seekTo(0) would restart the clip by itself (and again on every later seek). Play exactly once.
+    try { target.pause(); } catch { /* Not playing yet. */ }
     void target.seekTo(0).then(() => {
       if (run === generation && soundEnabled(kind) && AppState.currentState === 'active') target.play();
     }).catch(() => undefined);
@@ -54,7 +58,7 @@ export function playMessageSound(id: unknown) {
 
 export function releaseSounds() {
   generation += 1;
-  for (const player of players.values()) { try { player.remove(); } catch { /* Already disposed. */ } }
+  for (const player of players.values()) { try { player.pause(); player.remove(); } catch { /* Already disposed. */ } }
   players.clear();
   heardMessages.clear();
 }

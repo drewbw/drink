@@ -2,8 +2,8 @@ import { ProfileAvatar } from '../components/ProfileAvatar';
 import { ProfileFlag } from '../components/ProfileFlag';
 import { VerifiedBadge } from '../components/VerifiedBadge';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { goBackSafely } from '../navigation/actions';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { goBackSafely, pushProfile } from '../navigation/actions';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -69,7 +69,14 @@ export function FriendsScreen({ navigation, route }: Props) {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState(false);
   const [searchAttempt, setSearchAttempt] = useState(0);
-  const [workingId, setWorkingId] = useState<string | null>(null);
+  const [workingIds, setWorkingIds] = useState<ReadonlySet<string>>(new Set());
+  // A double tap on Accept/Add must not send the same friendship change twice (the second one errors).
+  // Locked per person, so a tap on someone else's button while one request is in flight still goes through.
+  const working = useRef(new Set<string>());
+  const setWorking = (profileId: string, on: boolean) => {
+    if (on) working.current.add(profileId); else working.current.delete(profileId);
+    setWorkingIds(new Set(working.current));
+  };
   const [addMode, setAddMode] = useState(false);
   const listedPeople = useMemo(() => viewedProfileId ? publicFriends : [...friends, ...requests], [viewedProfileId, publicFriends, friends, requests]);
   const verifiedFriends = useVerifiedProfiles(listedPeople);
@@ -131,7 +138,8 @@ export function FriendsScreen({ navigation, route }: Props) {
   };
 
   const add = async (person: FriendSearchResult) => {
-    setWorkingId(person.profile_id);
+    if (working.current.has(person.profile_id)) return;
+    setWorking(person.profile_id, true);
     try {
       const incoming = person.friendship_status === 'pending' && person.requested_by !== currentUserId;
       if (incoming && person.friendship_id) await respondFriendRequest(person.friendship_id, true);
@@ -141,23 +149,25 @@ export function FriendsScreen({ navigation, route }: Props) {
     } catch {
       Alert.alert('Could not update friendship', 'Try again in a moment.');
     } finally {
-      setWorkingId(null);
+      setWorking(person.profile_id, false);
     }
   };
 
   const answer = async (request: IncomingFriendRequest, accept: boolean) => {
-    setWorkingId(request.profile_id);
+    if (working.current.has(request.profile_id)) return;
+    setWorking(request.profile_id, true);
     try {
       await respondFriendRequest(request.friendship_id, accept);
       await Promise.allSettled([load(), refreshSearch()]);
     } catch {
       Alert.alert('Could not respond', 'This friend request may have changed.');
     } finally {
-      setWorkingId(null);
+      setWorking(request.profile_id, false);
     }
   };
 
-  if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
+  // Only a first load that failed takes over the page; a failed refresh on refocus keeps the list on screen.
+  if (loadError && !friends.length && !requests.length && !publicFriends.length) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -203,10 +213,10 @@ export function FriendsScreen({ navigation, route }: Props) {
                   avatarUrl={person.avatar_url}
                   handle={person.handle}
                   key={person.profile_id}
-                  loading={workingId === person.profile_id}
+                  loading={workingIds.has(person.profile_id)}
                   name={person.display_name}
                   onActionPress={() => void add(person)}
-                  onProfilePress={() => navigation.push('Profile', { profileId: person.profile_id })}
+                  onProfilePress={() => pushProfile(navigation, person.profile_id)}
                   verified={verifiedResults?.has(person.profile_id)}
                 />
               );
@@ -219,10 +229,10 @@ export function FriendsScreen({ navigation, route }: Props) {
             <Text style={styles.sectionLabel}>FRIEND REQUESTS</Text>
             {requests.map((request) => (
               <View key={request.friendship_id} style={styles.requestRow}>
-                <PersonIdentity profileId={request.profile_id} avatarUrl={request.avatar_url} handle={request.handle} name={request.display_name} onPress={() => navigation.push('Profile', { profileId: request.profile_id })} verified={verifiedFriends?.has(request.profile_id)} />
+                <PersonIdentity profileId={request.profile_id} avatarUrl={request.avatar_url} handle={request.handle} name={request.display_name} onPress={() => pushProfile(navigation, request.profile_id)} verified={verifiedFriends?.has(request.profile_id)} />
                 <IconButton accessibilityLabel={`Decline ${request.display_name}`} color={colors.muted} name="close" onPress={() => void answer(request, false)} size={17} style={styles.smallAction} />
                 <WigglePressable accessibilityLabel={`Accept ${request.display_name}`} onPress={() => void answer(request, true)} style={styles.acceptAction}>
-                  {workingId === request.profile_id ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="checkmark" size={18} />}
+                  {workingIds.has(request.profile_id) ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="checkmark" size={18} />}
                 </WigglePressable>
               </View>
             ))}
@@ -230,14 +240,14 @@ export function FriendsScreen({ navigation, route }: Props) {
         </SmoothReveal> : null}
 
         <View style={styles.section}>
-          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <Entrance distance={8}>{viewedProfileId ? publicFriends.length ? publicFriends.map((friend) => <PersonRow key={friend.item_id ?? friend.profile_id} profileId={friend.profile_id} avatarUrl={friend.avatar_url} handle={friend.handle ?? ''} name={friend.title} onProfilePress={() => { if (friend.profile_id) navigation.push('Profile', { profileId: friend.profile_id }); }} verified={Boolean(friend.profile_id && verifiedFriends?.has(friend.profile_id))} />) : <Text style={styles.emptyText}>No friends to show.</Text> : friends.length ? friends.map((friend) => (
+          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <Entrance distance={8}>{viewedProfileId ? publicFriends.length ? publicFriends.map((friend) => <PersonRow key={friend.item_id ?? friend.profile_id} profileId={friend.profile_id} avatarUrl={friend.avatar_url} handle={friend.handle ?? ''} name={friend.title} onProfilePress={() => { if (friend.profile_id) pushProfile(navigation, friend.profile_id); }} verified={Boolean(friend.profile_id && verifiedFriends?.has(friend.profile_id))} />) : <Text style={styles.emptyText}>No friends to show.</Text> : friends.length ? friends.map((friend) => (
             <PersonRow
               profileId={friend.profile_id}
               avatarUrl={friend.avatar_url}
               handle={friend.handle}
               key={friend.profile_id}
               name={friend.display_name}
-              onProfilePress={() => navigation.push('Profile', { profileId: friend.profile_id })}
+              onProfilePress={() => pushProfile(navigation, friend.profile_id)}
               verified={verifiedFriends?.has(friend.profile_id)}
             />
           )) : <Text style={styles.emptyText}>Add a friend and they will appear here.</Text>}</Entrance>}

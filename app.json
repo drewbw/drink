@@ -33,7 +33,7 @@
             {
               "scheme": "https",
               "host": "drink2.co",
-              "pathPrefix": "/"
+              "path": "/"
             }
           ],
           "category": [
@@ -134,6 +134,7 @@
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
+          "imageWidth": 288,
           "resizeMode": "contain",
           "backgroundColor": "#FFFFFF"
         }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode
 import { ActivityIndicator, BackHandler, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProfileAvatar } from './ProfileAvatar';
-import { SmoothModal } from './SmoothModal';
+import { SheetGrip, SmoothModal } from './SmoothModal';
 import { VerifiedBadge } from './VerifiedBadge';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -36,6 +36,9 @@ function momentThumbnail(reply: ReplyMoment, me: string | null, fresh = false) {
 function useMomentThumb(reply: ReplyMoment, me: string | null) {
   const [uri, setUri] = useState<string | null | undefined>(reply.thumbnail_url);
   const [attempt, setAttempt] = useState(0);
+  // A reused row showing a different moment starts again from that moment's own thumbnail.
+  const [forId, setForId] = useState(reply.id);
+  if (forId !== reply.id) { setForId(reply.id); setUri(reply.thumbnail_url); setAttempt(0); }
   useEffect(() => {
     if (reply.thumbnail_url && attempt === 0) return;
     let active = true;
@@ -383,7 +386,7 @@ export function SquishRow({ onPress, label, style, children }: { onPress: () => 
 export function JumpToLatest({ count, typing = false, bottom = 12, still = false, onPress }: { count: number; typing?: boolean; bottom?: number; still?: boolean; onPress: () => void }) {
   const reduced = useReducedMotion();
   const boop = useBoopStyle(count, .2);
-  const label = `${count ? `${count} new messages. ` : ''}${typing ? 'Typing. ' : ''}Jump to latest`;
+  const label = `${count ? `${count} new ${count === 1 ? 'message' : 'messages'}. ` : ''}${typing ? 'Typing. ' : ''}Jump to latest`;
   // `still`: already there while the screen arrives (or the thread first loads), so it is simply in place.
   return <Reanimated.View entering={still ? undefined : reduced ? FadeIn.duration(120) : ZoomIn.springify().damping(14).stiffness(260)}
     exiting={reduced ? FadeOut.duration(100) : ZoomOut.duration(160)} layout={reduced ? undefined : LinearTransition.springify().damping(18).stiffness(260)}
@@ -476,6 +479,8 @@ export function ChatMediaCard({ path, kind, pending, onPress, onLongPress }: { p
   const [uri, setUri] = useState<string | null>(() => kind === 'video' || pending ? null : signedMediaNow(path));
   const [failed, setFailed] = useState(false);
   const [ratio, setRatio] = useState(() => ratios.get(path) ?? .8);
+  const [forPath, setForPath] = useState(path);
+  if (forPath !== path) { setForPath(path); setFailed(false); setUri(kind === 'video' || pending ? null : signedMediaNow(path)); setRatio(ratios.get(path) ?? .8); }
   useEffect(() => {
     if (kind === 'video' || pending) return;
     let active = true;
@@ -488,10 +493,10 @@ export function ChatMediaCard({ path, kind, pending, onPress, onLongPress }: { p
   const loaded = useSharedValue(ratios.has(path) ? 1 : 0);
   const card = useAnimatedStyle(() => ({ height: h.value }));
   const photo = useAnimatedStyle(() => ({ opacity: Math.min(1, loaded.value * 1.5), transform: [{ scale: reduced ? 1 : .9 + .1 * loaded.value }] }));
-  return <Pressable accessibilityRole="button" accessibilityLabel={kind === 'video' ? 'Play video' : 'Open photo'} onPress={onPress} onLongPress={onLongPress} delayLongPress={280}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={kind === 'video' ? 'Play video' : 'Open photo'} onPress={onPress} onLongPress={onLongPress} delayLongPress={400}>
     {({ pressed }) => <Reanimated.View style={[s.card, card, pressed && s.cardPressed]}>
       {kind === 'video' ? <View style={s.videoCard}><View style={s.playLarge}><Ionicons name="play" size={22} color="#FFFFFF" /></View><Text style={s.videoLabel}>Video</Text></View>
-        : uri ? <Reanimated.View style={[s.cardImage, photo]}><Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk"
+        : uri && !failed ? <Reanimated.View style={[s.cardImage, photo]}><Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk"
           onLoad={(event) => {
             const { width, height: ih } = event.source;
             if (width && ih) { ratios.set(path, width / ih); setRatio(width / ih); }
@@ -643,18 +648,30 @@ export function ReactionPill({ reactions, me, mine, onPress, still = false, ente
   const emoji: string[] = [];
   for (const reaction of reactions) if (!emoji.includes(reaction.emoji)) emoji.push(reaction.emoji);
   const reacted = reactions.some((reaction) => reaction.profile_id === me);
-  const shown = emoji.slice(0, 3).join('');
+  // A thin space between emojis so several reactions don't touch.
+  const shown = emoji.slice(0, 3).join(' ');
   const emojiBoop = useBoopStyle(shown, .3);
   const countBoop = useBoopStyle(reactions.length, .35);
   // `still`: a static copy (the lifted bubble in the reaction menu) must look exactly like the original, so no entrance.
   // `enter={false}`: present when the thread loads (or while the screen slides in), so it appears in place.
-  return <Reanimated.View entering={still || !enter ? undefined : reduced ? FadeIn.duration(120) : ZoomIn.springify().damping(11).stiffness(300).mass(.6)}
-    exiting={still ? undefined : reduced ? FadeOut.duration(100) : ZoomOut.duration(150)} style={[x.pillWrap, mine ? x.pillMine : x.pillTheirs]}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`Reactions: ${emoji.join(' ')}`} hitSlop={6} onPress={onPress} style={[x.pill, reacted && x.pillReacted]}>
-      <Reanimated.Text style={[x.pillEmoji, emojiBoop]}>{shown}</Reanimated.Text>
-      {reactions.length > 1 ? <Reanimated.Text entering={reduced || still || !enter ? undefined : ZoomIn.springify().damping(12).stiffness(320)} style={[x.pillCount, countBoop]}>{reactions.length}</Reanimated.Text> : null}
-    </Pressable>
-  </Reanimated.View>;
+  // The pill used to be an absolute child of the bubble, and Yoga caps an absolute child's width at its (column)
+  // parent's width: on a short bubble ("ok") the emoji text wrapped and the second emoji was cut off by the pill's
+  // fixed height. Now it sits in a touch-transparent row slot spanning the bubble (+10 each side) and sizes to its
+  // own content (every emoji plus the count, one line, never shrunk). It hangs on its usual corner; if it is wider
+  // than the slot it flips to the other corner so it grows toward the middle of the screen, never off its edge.
+  const [slotWidth, setSlotWidth] = useState(0);
+  const [pillWidth, setPillWidth] = useState(0);
+  const flip = slotWidth > 0 && pillWidth > slotWidth;
+  return <View pointerEvents="box-none" onLayout={(event) => setSlotWidth(Math.round(event.nativeEvent.layout.width))}
+    style={[x.pillSlot, mine !== flip ? x.pillStart : x.pillEnd]}>
+    <Reanimated.View onLayout={(event) => setPillWidth(Math.round(event.nativeEvent.layout.width))} entering={still || !enter ? undefined : reduced ? FadeIn.duration(120) : ZoomIn.springify().damping(11).stiffness(300).mass(.6)}
+      exiting={still ? undefined : reduced ? FadeOut.duration(100) : ZoomOut.duration(150)} style={x.pillWrap}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${reactions.length} ${reactions.length === 1 ? 'reaction' : 'reactions'}: ${emoji.join(' ')}`} hitSlop={6} onPress={onPress} style={[x.pill, reacted && x.pillReacted]}>
+        <Reanimated.Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[x.pillEmoji, emojiBoop]}>{shown}</Reanimated.Text>
+        {reactions.length > 1 ? <Reanimated.Text numberOfLines={1} maxFontSizeMultiplier={1.3} entering={reduced || still || !enter ? undefined : ZoomIn.springify().damping(12).stiffness(320)} style={[x.pillCount, countBoop]}>{reactions.length}</Reanimated.Text> : null}
+      </Pressable>
+    </Reanimated.View>
+  </View>;
 }
 
 export type ReactionPerson = { name: string; avatarUrl: string | null; verified: boolean };
@@ -690,7 +707,7 @@ export function ReactionSheet({ reactions, people, me, onRemove, onClose }: {
     <View style={x.sheetHost}>
       <Pressable accessibilityRole="button" accessibilityLabel="Close reactions" onPress={onClose} style={StyleSheet.absoluteFill} />
       <View accessibilityViewIsModal style={[x.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 8, maxHeight: height * .7 }]}>
-        <View style={x.grip} />
+        <SheetGrip style={x.grip} />
         <View style={x.sheetHead}>
           <Text accessibilityRole="header" style={x.sheetTitle}>Reactions</Text>
           <View style={x.sheetSummary}>
@@ -699,7 +716,7 @@ export function ReactionSheet({ reactions, people, me, onRemove, onClose }: {
             </View>)}
           </View>
         </View>
-        <ScrollView bounces={false} contentContainerStyle={x.sheetList}>
+        <ScrollView keyboardShouldPersistTaps="handled" bounces={false} contentContainerStyle={x.sheetList}>
           {groups.flatMap(({ emoji, rows }) => rows.map((reaction) => {
             const person = people(reaction.profile_id);
             const mine = reaction.profile_id === me;
@@ -970,9 +987,8 @@ export function SwipeToReply({ enabled, onReply, children }: { enabled: boolean;
         const now = shown >= REPLY_AT;
         if (now !== armed.current) {
           armed.current = now;
+          // No haptics on swipes (owner's rule): the reply arrow's pop is the only signal.
           armedValue.value = now ? withSequence(withTiming(1.25, { duration: 90 }), withSpring(1, LIQUID.boop)) : withTiming(0, { duration: 120 });
-          if (now) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-          else void Haptics.selectionAsync().catch(() => undefined);
         }
       },
       onPanResponderTerminationRequest: () => false,
@@ -1016,16 +1032,17 @@ const x = StyleSheet.create({
   msgQuoteHead: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   msgQuoteWho: { fontSize: 11.5, fontWeight: '600', color: colors.muted },
   msgQuoteBody: { fontSize: 13.5, lineHeight: 18, color: '#3C3D42', marginTop: 1 },
-  pillWrap: { position: 'absolute', top: -15, zIndex: 2 },
-  pillMine: { left: -10 },
-  pillTheirs: { right: -10 },
+  pillSlot: { position: 'absolute', top: -15, left: -10, right: -10, zIndex: 2, flexDirection: 'row' },
+  pillStart: { justifyContent: 'flex-start' },
+  pillEnd: { justifyContent: 'flex-end' },
+  pillWrap: { flexShrink: 0 },
   pill: {
-    flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 28, height: 26, paddingHorizontal: 7, borderRadius: 13, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: colors.canvas,
+    flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0, minWidth: 28, minHeight: 26, paddingHorizontal: 7, borderRadius: 13, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: colors.canvas,
     shadowColor: '#000', shadowOpacity: .14, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 2,
   },
   pillReacted: { backgroundColor: '#E8EDFB' },
-  pillEmoji: { fontSize: 14, lineHeight: 18 },
-  pillCount: { fontSize: 11.5, fontWeight: '600', color: colors.muted, marginLeft: 1 },
+  pillEmoji: { fontSize: 14, lineHeight: 20, flexShrink: 0 },
+  pillCount: { fontSize: 11.5, fontWeight: '600', color: colors.muted, marginLeft: 3, flexShrink: 0 },
   overlay: { zIndex: 50, elevation: 50 },
   unmeasured: { opacity: 0 },
   dim: { backgroundColor: '#11110F52' },
@@ -1063,7 +1080,7 @@ const x = StyleSheet.create({
   sheetTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 19, letterSpacing: -.4 },
   sheetSummary: { flexShrink: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6 },
   summaryChip: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 28, paddingHorizontal: 9, borderRadius: 14, backgroundColor: colors.surface },
-  summaryEmoji: { fontSize: 14, lineHeight: 18 },
+  summaryEmoji: { fontSize: 14, lineHeight: 20 },
   summaryCount: { fontSize: 12, fontWeight: '600', color: colors.muted },
   sheetList: { paddingHorizontal: 8, paddingBottom: 4 },
   reactor: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62, paddingHorizontal: 12, borderRadius: 16 },

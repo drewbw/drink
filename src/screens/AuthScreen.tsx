@@ -28,7 +28,7 @@ import { authRedirectUrl, signInWithGoogle } from '../lib/googleAuth';
 import { signInWithPasswordResilient } from '../lib/emailAuth';
 import { isNetworkFailure } from '../lib/network';
 import { supabase, waitForPersistedSession } from '../lib/supabase';
-import { isValidHandle, normalizeHandle } from '../lib/profile';
+import { isHandleAvailable, isValidHandle, normalizeHandle } from '../lib/profile';
 import { prepareGuestUpgrade } from '../lib/guestUpgrade';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -122,11 +122,19 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
       const { data: existing } = await supabase.auth.getSession();
       await prepareGuestUpgrade();
       if (isSignUp && existing.session?.user.is_anonymous) {
+        // Check the handle before touching auth: a taken handle must not leave an email change pending.
+        if (!(await isHandleAvailable(cleanHandle, existing.session.user.id))) {
+          submitInFlight.current = false;
+          if (mounted.current) { setLoading(false); setMessage(`@${cleanHandle} is already taken.`); }
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          return;
+        }
         const upgraded = await supabase.auth.updateUser({ email: cleanEmail, password, data: { display_name: name.trim(), handle: cleanHandle } }, { emailRedirectTo: authRedirectUrl });
         result = { error: upgraded.error, data: { user: upgraded.data.user, session: null as Session | null } };
         if (!upgraded.error) {
           const { error } = await supabase.from('profiles').update({ display_name: name.trim(), handle: cleanHandle }).eq('id', existing.session.user.id);
-          if (error) throw error;
+          // A database error (e.g. the handle was claimed meanwhile) is not a network failure: report it as itself.
+          if (error) result = { error, data: { user: upgraded.data.user, session: null as Session | null } };
         }
       } else result = isSignUp
         ? await supabase.auth.signUp({
@@ -331,7 +339,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
                 icon="lock-closed-outline"
                 label="Password"
                 onChangeText={setPassword}
-                placeholder="Minimum 8 characters"
+                placeholder={isSignUp ? 'Minimum 8 characters' : 'Your password'}
                 rightAction={
                   <IconButton
                     accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}

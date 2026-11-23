@@ -114,6 +114,9 @@ export const MomentFeedPagerNative = forwardRef<MomentPagerHandle, MomentPagerPr
       const target = momentSwipeTarget(anchor.value, position.value - anchor.value * pageHeight, event.velocityY, pageHeight, count, event.canceled);
       const duration = target === anchor.value ? MOMENT_PAGE_RETURN_MS : MOMENT_PAGE_SETTLE_MS;
       const slope = event.canceled ? 0 : momentReleaseSlope(target * pageHeight - position.value, event.velocityY, duration);
+      // The destination takes touches as soon as it is chosen, not when the ~720ms settle ends: otherwise a tap on
+      // the moment already on screen lands on a face with pointerEvents none and does nothing.
+      if (target !== anchor.value) scheduleOnRN(moveWindow, target);
       position.value = withTiming(target * pageHeight, { duration: reduced ? 0 : duration, easing: Easing.bezier(.24, .24 * slope, .32, 1) }, finished => {
         if (finished) scheduleOnRN(landed, target);
       });

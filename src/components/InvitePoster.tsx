@@ -65,7 +65,7 @@ export function InvitePoster({ code, event, onClose, url, visible }: Props) {
           <View style={styles.headerButton} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           <Entrance delay={40}>
             <Text style={styles.title}>Stick it on the bar.</Text>
             <Text style={styles.body}>Anyone can scan it and order without finding you first. Prints clean on any black-and-white printer.</Text>

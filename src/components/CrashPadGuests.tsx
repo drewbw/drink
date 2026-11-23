@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
@@ -72,7 +72,7 @@ export function GuestsPanel({ stay, people, onAllocate, onHousehold, onMove, onR
     {unallocatedPeople > 0 && headcount > 0 ? <Reanimated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(150)} style={g.alert}>
       <View style={g.alertDot} />
       <Text style={g.alertText}>{plural(unallocatedPeople, 'person', 'people')} still {unallocatedPeople === 1 ? 'needs' : 'need'} a room</Text>
-      {!stay.rooms.length ? <Pressable hitSlop={6} onPress={onRooms}><Text style={g.alertLink}>Add rooms</Text></Pressable> : null}
+      {!stay.rooms.length ? <Pressable accessibilityRole="button" hitSlop={10} onPress={onRooms}><Text style={g.alertLink}>Add rooms</Text></Pressable> : null}
     </Reanimated.View> : null}
 
     {!people.length && !stay.households.length ? <View style={g.empty}>
@@ -232,7 +232,7 @@ export function AllocateSheet({ visible, subject, stay, people, eventId, onClose
         const left = room.sleeps - used;
         const over = after > room.sleeps;
         const selected = room.id === current;
-        return <SpringPressable accessibilityLabel={`${room.name}, ${used} of ${room.sleeps} used`} accessibilityState={{ selected }} disabled={Boolean(busy)} key={room.id} onPress={() => choose(room)} style={[g.option, selected && g.optionOn]}>
+        return <SpringPressable accessibilityLabel={`${room.name}, ${used} of ${room.sleeps} used`} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: Boolean(busy) }} disabled={Boolean(busy)} key={room.id} onPress={() => choose(room)} style={[g.option, selected && g.optionOn]}>
           <RoomPhoto radius={15} room={room} size={58} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={g.optionName}>{room.name}</Text>
@@ -246,7 +246,7 @@ export function AllocateSheet({ visible, subject, stay, people, eventId, onClose
         </SpringPressable>;
       })}
       {current ? <SpringPressable disabled={Boolean(busy)} onPress={() => void run(null)} style={g.unallocate}>{busy === 'none' ? <ActivityIndicator color={colors.muted} /> : <Ionicons color={colors.muted} name="remove-circle-outline" size={16} />}<Text style={g.unallocateText}>Unallocate</Text></SpringPressable> : null}
-      <Pressable hitSlop={6} onPress={() => { onClose(); onRooms(); }} style={g.manage}><Text style={g.manageText}>Add or edit rooms</Text></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={6} onPress={() => { onClose(); onRooms(); }} style={g.manage}><Text style={g.manageText}>Add or edit rooms</Text></Pressable>
     </View>}
   </CrashPadSheet>;
 }
@@ -266,6 +266,7 @@ export function HouseholdSheet({ visible, mode, stay, people, eventId, userId, i
   const [members, setMembers] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const saveLock = useRef(false);
   const initialMembers = useMemo(() => editing ? stay.guests.filter((guest) => guest.household_id === editing.id).map((guest) => guest.profile_id) : [], [editing, stay.guests]);
   useEffect(() => {
     if (!visible || !mode) return;
@@ -293,8 +294,9 @@ export function HouseholdSheet({ visible, mode, stay, people, eventId, userId, i
   };
 
   const save = async () => {
-    if (busy) return;
+    if (busy || saveLock.current) return;
     if (!name.trim()) { Alert.alert('Name the household', 'Something like “The Smiths” or “Sam + Alex”.'); return; }
+    saveLock.current = true;
     setBusy('save');
     try {
       const id = await saveHousehold(eventId, editing?.id ?? null, name.trim(), extra);
@@ -305,6 +307,7 @@ export function HouseholdSheet({ visible, mode, stay, people, eventId, userId, i
       }
       success(); onDone();
     } catch (error) { Alert.alert('Couldn’t save the household', errorText(error)); setBusy(null); }
+    finally { saveLock.current = false; }
   };
 
   const remove = () => {
@@ -350,7 +353,7 @@ export function HouseholdSheet({ visible, mode, stay, people, eventId, userId, i
         })}</View> : <Text style={g.faint}>Guests who join appear here.</Text>}
       </> : null}
       {editing?.room_id ? <Text style={[g.faint, { marginTop: 14 }]}>Sleeping in {stay.rooms.find((room) => room.id === editing.room_id)?.name ?? 'a room'}. New members join that room.</Text> : null}
-      {canDelete ? <Pressable disabled={Boolean(busy)} onPress={remove} style={g.delete}>{busy === 'delete' ? <ActivityIndicator color="#B3261E" /> : <Ionicons color="#B3261E" name="trash-outline" size={15} />}<Text style={g.deleteText}>Remove household</Text></Pressable> : null}
+      {canDelete ? <Pressable accessibilityRole="button" accessibilityState={{ busy: busy === 'delete', disabled: Boolean(busy) }} disabled={Boolean(busy)} onPress={remove} style={g.delete}>{busy === 'delete' ? <ActivityIndicator color="#B3261E" /> : <Ionicons color="#B3261E" name="trash-outline" size={15} />}<Text style={g.deleteText}>Remove household</Text></Pressable> : null}
     </CrashPadSheet>;
   }
 
@@ -432,8 +435,8 @@ export function GuestHouseholdCard({ stay, people, userId, onChoose, onEdit, dis
       <Text numberOfLines={1} style={y.houseName}>{household.name}</Text>
       <Text numberOfLines={1} style={y.houseMeta}>{plural(householdSize(stay, household), 'person', 'people')}{inside.length ? ` · with ${listJoin(inside.map((person) => firstName(person.name)))}` : ''}{household.extra_people ? ` · ${household.extra_people} without the app` : ''}</Text>
     </View>
-    <SpringPressable accessibilityLabel={`Edit ${household.name}`} disabled={disabled} onPress={() => onEdit(household)} style={y.houseButton}><Ionicons color={colors.ink} name="create-outline" size={15} /></SpringPressable>
-    <SpringPressable disabled={disabled} onPress={onChoose} style={y.houseButtonWide}><Text style={y.houseButtonText}>Change</Text></SpringPressable>
+    <SpringPressable accessibilityLabel={`Edit ${household.name}`} disabled={disabled} hitSlop={4} onPress={() => onEdit(household)} style={y.houseButton}><Ionicons color={colors.ink} name="create-outline" size={15} /></SpringPressable>
+    <SpringPressable accessibilityLabel={`Change household, now ${household.name}`} disabled={disabled} hitSlop={4} onPress={onChoose} style={y.houseButtonWide}><Text style={y.houseButtonText}>Change</Text></SpringPressable>
   </View></Entrance>;
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
@@ -21,9 +21,8 @@ import { colors, fonts } from '../theme';
 export function RoomPhoto({ room, size, radius = 14, style }: { room: Pick<HostRoom, 'photo_url' | 'name'>; size?: number; radius?: number; style?: StyleProp<ViewStyle> }) {
   const box = size ? { width: size, height: size } : null;
   return <View style={[{ borderRadius: radius, overflow: 'hidden', backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }, box, style]}>
-    {room.photo_url
-      ? <Image accessibilityLabel={`${room.name} photo`} cachePolicy="memory-disk" contentFit="cover" recyclingKey={room.photo_url} source={{ uri: room.photo_url }} style={StyleSheet.absoluteFill} transition={180} />
-      : <Ionicons color={colors.faint} name="bed-outline" size={size ? Math.max(16, size * .38) : 30} />}
+    <Ionicons color={colors.faint} name="bed-outline" size={size ? Math.max(16, size * .38) : 30} />
+    {room.photo_url ? <Image accessibilityLabel={`${room.name} photo`} cachePolicy="memory-disk" contentFit="cover" recyclingKey={room.photo_url} source={{ uri: room.photo_url }} style={StyleSheet.absoluteFill} transition={180} /> : null}
   </View>;
 }
 
@@ -42,6 +41,8 @@ export function RoomEditorSheet({ visible, room, onClose, onSaved, onDeleted }: 
   const [photo, setPhoto] = useState<RoomPhotoChange>(undefined);
   const [sleepsTouched, setSleepsTouched] = useState(false);
   const [saving, setSaving] = useState(false);
+  // A double tap lands before `saving` re-renders; without this a new room was created twice.
+  const savingRef = useRef(false);
   const [deleting, setDeleting] = useState(false);
   useEffect(() => {
     if (!visible) return;
@@ -75,15 +76,16 @@ export function RoomEditorSheet({ visible, room, onClose, onSaved, onDeleted }: 
   };
 
   const save = async () => {
-    if (saving) return;
+    if (saving || savingRef.current) return;
     if (!draft.name.trim()) { Alert.alert('Name the room', 'Something guests will recognise, like “Guest room” or “Lounge”.'); return; }
+    savingRef.current = true;
     setSaving(true);
     try {
       const saved = await saveRoom(room?.id ?? null, draft, photo);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       onSaved(saved);
     } catch (error) { Alert.alert('Couldn’t save the room', errorText(error)); }
-    finally { setSaving(false); }
+    finally { savingRef.current = false; setSaving(false); }
   };
 
   const remove = () => {
@@ -247,7 +249,7 @@ export function RoomsLibrarySheet({ visible, onClose, offered, occupancy, onTogg
   };
   return <CrashPadSheet kicker="SAVED TO YOUR ACCOUNT" onClose={onClose} title="My rooms" visible={visible}>
     <Text style={st.intro}>{offered ? 'Tick the rooms guests can use in this Stayover. Your rooms are reused every time you host.' : 'Set them up once, reuse them every time you host.'}</Text>
-    {library.failed ? <Pressable onPress={() => void library.reload()} style={st.failed}><Ionicons color={colors.muted} name="refresh" size={16} /><Text style={st.hint}>Rooms couldn’t load. Tap to retry.</Text></Pressable> : null}
+    {library.failed ? <Pressable accessibilityRole="button" onPress={() => void library.reload()} style={st.failed}><Ionicons color={colors.muted} name="refresh" size={16} /><Text style={st.hint}>Rooms couldn’t load. Tap to retry.</Text></Pressable> : null}
     {library.loading && !library.rooms.length ? <View style={st.pickerLoading}><ActivityIndicator color={colors.ink} /></View>
       : !library.rooms.length && !library.failed ? <EmptyRooms onAdd={() => setEditing('new')} />
       : <View style={st.library}>
@@ -279,7 +281,8 @@ export function RoomsLibrarySheet({ visible, onClose, offered, occupancy, onTogg
         const isNew = editing === 'new';
         library.upsert(room); setEditing(null); onRoomsChanged?.();
         // A room made from inside a Stayover is almost always meant for it.
-        if (isNew && offered && onToggleOffered && !offered.includes(room.id)) void onToggleOffered(room, true);
+        // Through toggle() so the busy guard covers it: a concurrent Offer tap would rebuild the set without this room.
+        if (isNew && offered && !offered.includes(room.id)) void toggle(room);
       }}
       room={editing === 'new' ? null : editing}
       visible={editing !== null}

@@ -11,7 +11,7 @@ import { ELITE, EliteBadge, EliteDiamond, EliteDiamondReveal, EliteSheen } from 
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { ProfileFriendButton } from '../components/ProfileFriendButton';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { goBackSafely, goHomeSafely } from '../navigation/actions';
+import { goBackSafely, goHomeSafely, pushProfile } from '../navigation/actions';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CountUp } from '../components/CountUp';
 import { AVATAR_TEMPLATES, avatarTemplateUri } from '../lib/avatarTemplates';
@@ -69,9 +69,12 @@ export function ProfileScreen({ navigation, route }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState(false);
+  const editingRef = useRef(false);
+  editingRef.current = editing;
   const [avatarDraft, setAvatarDraft] = useState<string | null>(null);
   const [statsReplay, setStatsReplay] = useState(0);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
@@ -111,17 +114,19 @@ export function ProfileScreen({ navigation, route }: Props) {
       if (!nextProfile) throw new Error('Profile not found.');
 
       setProfile(nextProfile);
-      setAvatarDraft(nextProfile.avatar_url);
       setIsGuest(guest);
-      setEditing(false);
-      setName(nextProfile?.display_name ?? '');
-      setHandle(nextProfile?.handle ?? '');
-      setBio(nextProfile?.bio ?? '');
-      setLocation(nextProfile.location ?? '');
       const flagged = nextProfile as Profile & { show_flag?: boolean; country_code?: string | null };
-      setShowFlag(flagged.show_flag === true);
-      setCountry(flagged.country_code ?? deviceCountry());
-      setShowEliteDiamond(nextProfile.show_elite_badge === true);
+      // A refocus (back from Friends/Events) or pull-to-refresh mid-edit must not wipe the unsaved drafts.
+      if (!editingRef.current) {
+        setAvatarDraft(nextProfile.avatar_url);
+        setName(nextProfile?.display_name ?? '');
+        setHandle(nextProfile?.handle ?? '');
+        setBio(nextProfile?.bio ?? '');
+        setLocation(nextProfile.location ?? '');
+        setShowFlag(flagged.show_flag === true);
+        setCountry(flagged.country_code ?? deviceCountry());
+        setShowEliteDiamond(nextProfile.show_elite_badge === true);
+      }
       if (typeof flagged.show_flag === 'boolean') seedProfileFlag(nextProfile.id, flagged.show_flag, flagged.country_code);
       // Identity is the page. Decorative counts must never keep it behind a spinner.
       setLoading(false);
@@ -143,7 +148,7 @@ export function ProfileScreen({ navigation, route }: Props) {
           setStatsLoaded(true);
         }
         if (divisionResult.status === 'fulfilled') setDivision(divisionResult.value);
-        if (statsResult.status === 'rejected') setLoadError('Profile statistics could not be refreshed. Tap to retry.');
+        if (statsResult.status === 'rejected') setLoadError('Profile statistics could not be refreshed.');
       }
     } catch (error) {
       if (version !== loadVersion.current) return;
@@ -195,8 +200,10 @@ export function ProfileScreen({ navigation, route }: Props) {
       Alert.alert('Check your profile', 'Use a display name and a 3–20 character handle containing letters, numbers, or underscores.');
       return;
     }
-    if (!supabase || !profile) return;
+    if (!supabase || !profile || savingRef.current) return;
 
+    // A quick double tap must not run the handle check and the update twice.
+    savingRef.current = true;
     setSaving(true);
     try {
       if (!(await isHandleAvailable(cleanHandle, profile.id))) {
@@ -222,13 +229,21 @@ export function ProfileScreen({ navigation, route }: Props) {
         ? 'That handle was just claimed. Choose another one.'
         : errorText(error, 'Your profile could not be saved. Try again.'));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
-  const signOut = async () => {
+  const signOut = async (skipUnregister = false) => {
     try {
-      await unregisterPushNotifications();
+      // Offline, the phone's push token would stay linked to this account and its pushes (DMs too) keep arriving.
+      if (!skipUnregister && !(await unregisterPushNotifications())) {
+        Alert.alert('Notifications still linked', 'This phone could not be unlinked from your notifications, so they may keep arriving after you log out. Check your connection and try again.', [
+          { text: 'Log out anyway', style: 'destructive', onPress: () => void signOut(true) },
+          { text: 'Try again', onPress: () => void signOut() },
+        ]);
+        return;
+      }
       const { error } = await withTimeout(supabase?.auth.signOut({ scope: 'local' }) ?? Promise.resolve({ error: null }), 15_000, 'Logout timed out. Please try again.');
       if (error) throw error;
     } catch (error) { Alert.alert('Could not log out', errorText(error)); }
@@ -250,12 +265,18 @@ export function ProfileScreen({ navigation, route }: Props) {
   };
 
   const changeProfilePhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: .82,
-    });
+    let result: ImagePicker.ImagePickerResult;
+    try {
+      result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: .82,
+      });
+    } catch {
+      Alert.alert('Photo not updated', 'Your photos could not be opened. Try again.');
+      return;
+    }
     if (result.canceled || !result.assets[0]?.uri) return;
 
     setUploadingAvatar(true);
@@ -274,7 +295,10 @@ export function ProfileScreen({ navigation, route }: Props) {
   const openStat = async (kind: ProfileActivityKind) => {
     if (!profile) return;
     if (kind === 'friends') {
-      navigation.navigate('Friends', isOwnProfile ? undefined : { profileId: profile.id, displayName: profile.display_name });
+      // Someone else's list is pushed: `navigate` jumped back to a Friends screen already in the stack (e.g. your own
+      // list you came from) and swapped its contents, so Back then skipped past it.
+      if (isOwnProfile) navigation.navigate('Friends');
+      else navigation.push('Friends', { profileId: profile.id, displayName: profile.display_name });
       return;
     }
     const version = ++activityVersion.current;
@@ -546,7 +570,7 @@ export function ProfileScreen({ navigation, route }: Props) {
           onOpenProfile={(profileId) => {
             activityVersion.current += 1;
             setActiveStat(null);
-            navigation.push('Profile', { profileId });
+            pushProfile(navigation, profileId);
           }}
           rows={activity}
         />
@@ -556,7 +580,7 @@ export function ProfileScreen({ navigation, route }: Props) {
 }
 
 function Stat({ label, onPress, value, replay }: { label: string; onPress: () => void; value: number; replay: number }) {
-  return <Pressable accessibilityHint={`Opens the ${label.toLowerCase()} list`} accessibilityLabel={`${value} ${label.toLowerCase()}`} accessibilityRole="button" hitSlop={5} onPress={onPress} style={({ pressed }) => [styles.stat, pressed && styles.statPressed]}><CountUp value={value} replay={replay} style={styles.statValue} /><Text style={styles.statLabel}>{label}</Text></Pressable>;
+  return <Pressable accessibilityHint={`Opens the ${label.toLowerCase()} list`} accessibilityLabel={`${value} ${value === 1 ? label.toLowerCase().replace(/s$/, '') : label.toLowerCase()}`} accessibilityRole="button" hitSlop={5} onPress={onPress} style={({ pressed }) => [styles.stat, pressed && styles.statPressed]}><CountUp value={value} replay={replay} style={styles.statValue} /><Text style={styles.statLabel}>{label}</Text></Pressable>;
 }
 
 const ACTIVITY_TITLES: Record<ProfileActivityKind, string> = {
@@ -599,7 +623,7 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
         </View>
         {loading ? <View style={styles.activityState}><ActivityIndicator color={colors.ink} /></View>
           : error ? <View style={styles.activityState}><Text style={styles.activityEmpty}>This list could not be loaded. Close it and try again.</Text></View>
-            : rows.length ? <FlatList
+            : rows.length ? <FlatList keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.activityList}
               data={rows}
               keyExtractor={(row, index) => `${row.activity_kind}-${row.item_id ?? index}`}

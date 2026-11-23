@@ -1,5 +1,6 @@
 import { getSessionUser, supabase } from './supabase';
 import { withTimeout } from './network';
+import { formatVolume } from './units';
 
 export type PricePoint = { at: string; cents: number; available?: boolean; breakBefore?: boolean };
 export type MarketOffer = {
@@ -88,7 +89,7 @@ export function freshOffer(offer: MarketOffer, now = Date.now(), maxAge = 2 * 36
   return offer.cents != null && Number.isFinite(offer.cents) && offer.cents > 0 && offer.available && age >= -60000 && age < maxAge;
 }
 export function bottleSize(product: MarketProduct) {
-  const size = product.size_ml >= 1000 ? `${product.size_ml / 1000} L` : `${product.size_ml} ml`;
+  const size = formatVolume(product.size_ml);
   return product.pack_count > 1 ? `${product.pack_count} × ${size}` : size;
 }
 const HISTORY_WINDOW = Number.POSITIVE_INFINITY;

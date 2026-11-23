@@ -1,54 +1,76 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import { GreatVibes_400Regular, useFonts } from '@expo-google-fonts/great-vibes';
 import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 import { ActivityIndicator, PixelRatio, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
+import Svg, { Circle, G, Path } from 'react-native-svg';
 import { captureRef } from 'react-native-view-shot';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BRAND_GLASS } from './BootScreen';
 import { LiquidSwitch } from './CoffeeMenu';
 import { Entrance, IconButton, SpringPressable, WiggleIcon } from './Motion';
 import { SmoothModal as Modal } from './SmoothModal';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { colors, fonts } from '../theme';
 
-// Portrait A4 (1 : 1.4142); letter prints the same drawing with a touch more margin. The art is
-// authored at DESIGN_WIDTH and every measurement scales off it, so the preview and export match.
+// Portrait A4 (1 : 1.4142). The art is authored at DESIGN_WIDTH and every measurement scales off it, so the
+// preview, the saved image and the printed page are the same drawing (printing prints the captured image).
 const RATIO = 1.4142;
 const DESIGN_WIDTH = 620;
 const EXPORT_WIDTH = 2480;
 const EXPORT_HEIGHT = Math.round(EXPORT_WIDTH * RATIO);
-const INK = '#11110F';
-const MUTED = '#6F706B';
+const INK = '#2B2A2F';
+const LAVENDER = '#ABA5B6';
+const QR_BADGE = '#3550A6';
+const SCRIPT = 'GreatVibes_400Regular';
 
 // expo-print ships in Expo Go, but stay graceful on any host without the native module.
 let Print: typeof import('expo-print') | null = null;
 try { Print = require('expo-print') as typeof import('expo-print'); } catch { Print = null; }
 
-type Props = { visible: boolean; onClose: () => void; title: string; hostName?: string; code: string; url: string | null; wifiName: string | null };
+export type SignContact = { name: string; phone: string };
+type Props = {
+  visible: boolean; onClose: () => void; title: string; hostName?: string; code: string; url: string | null; wifiName: string | null;
+  /** Host first, then the emergency contact; rows without a number are left off. */
+  contacts?: SignContact[];
+  address?: string | null;
+};
 
-export function CrashPadSign({ visible, onClose, title, code, url, wifiName }: Props) {
+const firstName = (name?: string | null) => name?.trim().split(/\s+/)[0] ?? '';
+/** The host's name for the line under "Be our Guest!", or the Stayover's title when only the generic fallback is known. */
+const signNames = (hostName: string | undefined, title: string) => { const clean = hostName?.trim(); return clean && !/^your host$/i.test(clean) ? clean : title; };
+
+export function CrashPadSign({ visible, onClose, title, hostName, code, url, wifiName, contacts = [], address = null }: Props) {
   const { width: screenWidth } = useWindowDimensions();
+  const [fontsLoaded] = useFonts({ GreatVibes_400Regular });
   const captureView = useRef<ViewInstance>(null);
-  const [showWifi, setShowWifi] = useState(false);
+  const [showWifi, setShowWifi] = useState(true);
+  const [showContacts, setShowContacts] = useState(true);
   const [busy, setBusy] = useState<'print' | 'share' | 'save' | null>(null);
   const [saved, setSaved] = useState(false);
+  // "Saved" describes this sign as shown now: reopening it or changing what it shows makes a new image.
+  useEffect(() => { if (visible) setSaved(false); }, [visible]);
   const previewWidth = Math.min(screenWidth - 56, 340);
-  // Drawn off-screen at the export's native pixel size, so the PNG is sharp rather than upscaled.
+  // Drawn off-screen at the export's native pixel size, so the image is sharp rather than upscaled.
   const captureWidth = Math.round(EXPORT_WIDTH / PixelRatio.get());
-  const wifi = showWifi ? wifiName : null;
-  const ready = Boolean(url);
+  const usable = contacts.filter((contact) => contact.name.trim() && contact.phone.trim());
+  const hasDetails = usable.length > 0 || Boolean(address?.trim());
+  const art = { url: url ?? '', names: signNames(hostName, title), wifiName: showWifi ? wifiName : null, contacts: showContacts ? usable : [], address: showContacts ? address : null };
+  const ready = Boolean(url) && fontsLoaded;
 
-  const capture = () => captureRef(captureView, { format: 'png', quality: 1, result: 'tmpfile', width: EXPORT_WIDTH, height: EXPORT_HEIGHT });
+  const capture = (result: 'tmpfile' | 'base64', format: 'png' | 'jpg' = 'png') => captureRef(captureView, { format, quality: format === 'jpg' ? .95 : 1, result, width: EXPORT_WIDTH, height: EXPORT_HEIGHT });
 
   const print = async () => {
-    if (!url || busy) return;
+    if (!ready || busy) return;
     if (!Print) { Alert.alert('Printing isn’t available here', 'Share the sign or save it to Photos, then print it from there.'); return; }
     setBusy('print');
     try {
-      await Print.printAsync({ html: signHtml({ title, code, url, wifiName: wifi }) });
+      // Print the very image the preview shows, full bleed on one A4 page.
+      const image = await capture('base64', 'jpg');
+      await Print.printAsync({ html: `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:0}html,body{margin:0;padding:0;background:#fff}img{display:block;width:210mm;height:297mm;object-fit:contain}</style></head><body><img src="data:image/jpeg;base64,${image}"/></body></html>` });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       if (!/cancel/i.test(message)) Alert.alert('Couldn’t open printing', 'Share the sign or save it to Photos and print it from there.');
@@ -56,29 +78,31 @@ export function CrashPadSign({ visible, onClose, title, code, url, wifiName }: P
   };
 
   const share = async () => {
-    if (!url || busy) return;
+    if (!ready || busy) return;
     setBusy('share');
     try {
       if (!(await Sharing.isAvailableAsync())) { Alert.alert('Sharing unavailable', 'Save the sign to Photos instead.'); return; }
-      await Sharing.shareAsync(await capture(), { dialogTitle: `Share the ${title} sign`, mimeType: 'image/png', UTI: 'public.png' });
+      await Sharing.shareAsync(await capture('tmpfile'), { dialogTitle: `Share the ${title} sign`, mimeType: 'image/png', UTI: 'public.png' });
     } catch { Alert.alert('Couldn’t share the sign', 'Try again in a moment.'); }
     finally { setBusy(null); }
   };
 
   const save = async () => {
-    if (!url || busy) return;
+    if (!ready || busy) return;
     setBusy('save');
     try {
       if (Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) < 33)) {
         const permission = await MediaLibrary.requestPermissionsAsync(true, []);
         if (!permission.granted) { Alert.alert('Save access needed', 'Allow drink2 to add the sign to your photo library.'); return; }
       }
-      await MediaLibrary.saveToLibraryAsync(await capture());
+      await MediaLibrary.saveToLibraryAsync(await capture('tmpfile'));
       setSaved(true);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     } catch { Alert.alert('Couldn’t save the sign', 'Try again in a moment.'); }
     finally { setBusy(null); }
   };
+
+  const toggle = (set: (value: boolean) => void) => (value: boolean) => { void Haptics.selectionAsync().catch(() => undefined); set(value); setSaved(false); };
 
   return <Modal motion="screen" onRequestClose={onClose} statusBarTranslucent transparent visible={visible}>
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
@@ -87,18 +111,19 @@ export function CrashPadSign({ visible, onClose, title, code, url, wifiName }: P
         <Text style={styles.wordmark}>PRINTABLE SIGN</Text>
         <View style={styles.headerButton} />
       </View>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Entrance delay={30}>
           <Text style={styles.title}>Pop it by the door.</Text>
-          <Text style={styles.body}>Guests scan to join. Prints crisp in black and white.</Text>
+          <Text style={styles.body}>Guests scan to join your Stayover and see the Wi-Fi and house details.</Text>
         </Entrance>
         <Entrance delay={90} distance={18}>
           <View style={styles.paper}>
-            {url ? <SignArt code={code} title={title} url={url} width={previewWidth} wifiName={wifi} /> : <View style={[styles.placeholder, { width: previewWidth, height: previewWidth * RATIO }]}><ActivityIndicator color={colors.ink} /></View>}
+            {ready ? <SignArt {...art} width={previewWidth} /> : <View style={[styles.placeholder, { width: previewWidth, height: previewWidth * RATIO }]}><ActivityIndicator color={colors.ink} /></View>}
           </View>
         </Entrance>
-        {wifiName ? <Entrance delay={150} distance={12}><View style={[styles.toggle, { width: previewWidth }]}>
-          <LiquidSwitch description="The password stays in the app." icon="wifi-outline" label="Show Wi-Fi name" onChange={(value) => { void Haptics.selectionAsync().catch(() => undefined); setShowWifi(value); }} value={showWifi} />
+        {wifiName || hasDetails ? <Entrance delay={150} distance={12}><View style={[styles.toggle, { width: previewWidth }]}>
+          {wifiName ? <LiquidSwitch description="The password stays in the app." icon="wifi-outline" label="Show Wi-Fi name" onChange={toggle(setShowWifi)} value={showWifi} /> : null}
+          {hasDetails ? <LiquidSwitch description="Phone numbers and the address." icon="call-outline" label="Show contact details" onChange={toggle(setShowContacts)} value={showContacts} /> : null}
         </View></Entrance> : null}
       </ScrollView>
       <View style={styles.footer}>
@@ -118,88 +143,93 @@ export function CrashPadSign({ visible, onClose, title, code, url, wifiName }: P
         </View>
       </View>
       {/* collapsable={false} keeps Android from folding the off-screen capture view away. */}
-      {url ? <View collapsable={false} pointerEvents="none" ref={captureView} style={styles.offscreen}>
-        <SignArt code={code} title={title} url={url} width={captureWidth} wifiName={wifi} />
+      {ready ? <View collapsable={false} pointerEvents="none" ref={captureView} style={styles.offscreen}>
+        <SignArt {...art} width={captureWidth} />
       </View> : null}
     </SafeAreaView>
   </Modal>;
 }
 
 /**
- * The sign itself, deliberately bare: a small wordmark, the Stayover's name, a big QR, one line and
- * the join code. Square corners, opaque white, black ink only.
+ * The sign: a tall script "Welcome" running up the left side in soft lavender; on the right "Be our Guest!", the
+ * host's name, phone and address rows, the Wi-Fi network name, a dotted QR card and "please scan above".
  */
-export function SignArt({ code, title, url, width, wifiName }: { code: string; title: string; url: string; width: number; wifiName: string | null }) {
+export function SignArt({ url, width, names, wifiName, contacts, address }: { url: string; width: number; names: string; wifiName: string | null; contacts: SignContact[]; address: string | null }) {
   const u = width / DESIGN_WIDTH;
   const t = (size: number) => size * u;
-  return <View style={{ width, height: Math.round(width * RATIO), backgroundColor: '#FFFFFF', paddingHorizontal: t(64), paddingTop: t(56), paddingBottom: t(60), alignItems: 'center' }}>
-    <Text allowFontScaling={false} style={{ color: INK, fontFamily: fonts.extraBold, fontSize: t(17), letterSpacing: t(-0.8) }}>drink2</Text>
-    <View style={{ flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' }}>
-      <Text adjustsFontSizeToFit allowFontScaling={false} minimumFontScale={.6} numberOfLines={2} style={{ color: INK, fontFamily: fonts.regular, fontSize: t(40), lineHeight: t(48), letterSpacing: t(-1.6), textAlign: 'center' }}>{title}</Text>
-      <View style={{ marginTop: t(44) }}>
-        <QRCode backgroundColor="#FFFFFF" color="#000000" ecl="M" quietZone={0} size={t(320)} value={url} />
-      </View>
-      <Text allowFontScaling={false} style={{ color: INK, fontFamily: fonts.medium, fontSize: t(17), marginTop: t(36) }}>Scan to join</Text>
+  const height = Math.round(width * RATIO);
+  // "Welcome" is set horizontally in a box, then turned to read bottom-to-top; RN rotates about the box's centre.
+  // Generous box: Android clips text to its own bounds, and the script's swashes reach well past each letter.
+  const run = { width: t(640), height: t(260) };
+  const centre = { x: t(140), y: t(470) };
+  const text = { color: INK, fontFamily: fonts.regular, fontSize: t(16.5), lineHeight: t(23) };
+  const lines = address?.split(/\s*,\s*|\n+/).map((line) => line.trim()).filter(Boolean) ?? [];
+  const addressText = lines.length > 1 ? `${lines.slice(0, -1).join(', ')},\n${lines[lines.length - 1]}` : lines[0] ?? '';
+  return <View style={{ width, height, backgroundColor: '#FFFFFF', overflow: 'hidden' }}>
+    <View style={{ position: 'absolute', left: centre.x - run.width / 2, top: centre.y - run.height / 2, width: run.width, height: run.height, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-90deg' }] }}>
+      {/* Android's TextView clips its drawing to the area inside its padding, so the swashes get room from a fixed
+          width much wider than the word (centred), never from padding. No numberOfLines/auto-shrink either. */}
+      <Text allowFontScaling={false} style={{ width: run.width, color: LAVENDER, fontFamily: SCRIPT, fontSize: t(150), lineHeight: run.height, textAlign: 'center', includeFontPadding: false }}>Welcome</Text>
     </View>
-    <Text adjustsFontSizeToFit allowFontScaling={false} numberOfLines={1} style={{ color: INK, fontFamily: fonts.semibold, fontSize: t(20), letterSpacing: t(6) }}>{code}</Text>
-    {wifiName ? <Text allowFontScaling={false} numberOfLines={1} style={{ color: MUTED, fontFamily: fonts.regular, fontSize: t(11), marginTop: t(10) }}>Wi-Fi  {wifiName}</Text> : null}
+    <View style={{ position: 'absolute', left: t(228), width: t(372), top: t(112) }}>
+      <Text allowFontScaling={false} style={{ width: t(420), marginHorizontal: t(-24), color: INK, fontFamily: SCRIPT, fontSize: t(52), lineHeight: t(86), textAlign: 'center', includeFontPadding: false }}>Be our Guest!</Text>
+      <Text allowFontScaling={false} numberOfLines={1} style={{ ...text, fontSize: t(16), textAlign: 'center', marginTop: t(-10) }}>{names}</Text>
+      {contacts.length || addressText ? <View style={{ marginTop: t(40), gap: t(18), paddingLeft: t(8) }}>
+        {contacts.map((contact) => <View key={`${contact.name}:${contact.phone}`} style={{ flexDirection: 'row', alignItems: 'center', gap: t(14) }}>
+          <View style={{ width: t(26), height: t(26), borderRadius: t(13), borderWidth: t(1.2), borderColor: INK, alignItems: 'center', justifyContent: 'center' }}><Ionicons color={INK} name="call-outline" size={t(14)} /></View>
+          <Text allowFontScaling={false} numberOfLines={2} style={[text, { flex: 1 }]}>{`${firstName(contact.name)}: ${contact.phone.trim()}`}</Text>
+        </View>)}
+        {addressText ? <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: t(14) }}>
+          <View style={{ width: t(26), alignItems: 'center', marginTop: t(-2) }}><Ionicons color={INK} name="home-outline" size={t(23)} /></View>
+          <Text allowFontScaling={false} numberOfLines={3} style={[text, { flex: 1 }]}>{addressText}</Text>
+        </View> : null}
+      </View> : null}
+      {wifiName ? <Text allowFontScaling={false} numberOfLines={1} style={{ ...text, textAlign: 'center', marginTop: t(34) }}>{wifiName}</Text> : null}
+      <View style={{ alignSelf: 'center', marginTop: t(wifiName ? 12 : 34), padding: t(14), borderRadius: t(20), backgroundColor: '#F3F3F5' }}>
+        <DotQr size={t(300)} value={url} />
+      </View>
+      <Text allowFontScaling={false} style={{ ...text, fontSize: t(14), lineHeight: t(18), textAlign: 'center', marginTop: t(16) }}>{wifiName ? 'Wi-Fi & house details:' : 'Your stay details:'}{'\n'}please scan above</Text>
+    </View>
   </View>;
 }
 
-// ---- Print (HTML). The QR is drawn as an inline SVG so it stays razor sharp on paper. -------------
-
 type QrLib = { create: (value: string, options: { errorCorrectionLevel: string }) => { modules: { size: number; data: ArrayLike<number> } } };
 
-function qrSvg(value: string, quiet = 2) {
-  const qr = (require('qrcode') as QrLib).create(value, { errorCorrectionLevel: 'M' });
-  const size = qr.modules.size;
-  let path = '';
-  for (let y = 0; y < size; y++) {
-    let run = 0;
-    for (let x = 0; x <= size; x++) {
-      const dark = x < size && Boolean(qr.modules.data[y * size + x]);
-      if (dark) run++;
-      if ((!dark || x === size) && run) { path += `M${x - run + quiet} ${y + quiet}h${run}v1h-${run}z`; run = 0; }
+/**
+ * A dotted QR: round modules, ring-and-dot finder eyes, and a blue badge with the drink2 glass in the middle
+ * (error correction H, so the badge costs nothing to scanning).
+ */
+function DotQr({ value, size }: { value: string; size: number }) {
+  const shape = useMemo(() => {
+    const qr = (require('qrcode') as QrLib).create(value, { errorCorrectionLevel: 'H' });
+    const n = qr.modules.size;
+    const badge = Math.max(5, Math.round(n * .26)) | 1; // odd, so it centres on a module
+    const lo = (n - badge) / 2;
+    const inEye = (x: number, y: number) => (x < 8 && y < 8) || (x >= n - 8 && y < 8) || (x < 8 && y >= n - 8);
+    const inBadge = (x: number, y: number) => x >= lo - .5 && x < lo + badge + .5 && y >= lo - .5 && y < lo + badge + .5;
+    let dots = '';
+    const r = .42;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      if (!qr.modules.data[y * n + x] || inEye(x, y) || inBadge(x, y)) continue;
+      const cx = x + .5; const cy = y + .5;
+      dots += `M${(cx - r).toFixed(2)} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
     }
-  }
-  const box = size + quiet * 2;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}" shape-rendering="crispEdges"><rect width="${box}" height="${box}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
-}
-
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
-
-// One "vh" here is 1% of a 270mm page: a box that fits both A4 (210x297) and Letter (216x279).
-// Physical units, because print WebViews disagree about what the viewport is.
-// Only the <style> block is converted, never the guest-facing text or the QR path.
-const toPage = (html: string) => {
-  const [head, rest] = html.split('</style>');
-  return `${head.replace(/(-?\d*\.?\d+)vh/g, (_, value: string) => `${(Number(value) * 2.7).toFixed(2)}mm`)}</style>${rest}`;
-};
-
-export function signHtml({ title, code, url, wifiName }: { title: string; code: string; url: string; wifiName: string | null }) {
-  return toPage(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;800&display=swap" rel="stylesheet">
-<style>
-@page { margin: 0; }
-* { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { background: #fff; }
-body { font-family: Manrope, -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif; color: ${INK}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.page { width: 200mm; height: 270mm; margin: 0 auto; padding: 8vh 20mm 8vh; display: flex; flex-direction: column; align-items: center; overflow: hidden; page-break-inside: avoid; }
-.brand { font-weight: 800; font-size: 2.4vh; letter-spacing: -0.1vh; }
-.stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; width: 100%; }
-h1 { font-weight: 400; font-size: 5.4vh; line-height: 1.2; letter-spacing: -0.22vh; text-align: center; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.qr { margin-top: 6vh; }
-.qr svg { display: block; width: 42vh; height: 42vh; }
-.long .qr svg { width: 38vh; height: 38vh; }
-.scan { font-weight: 500; font-size: 2.3vh; margin-top: 4.6vh; }
-.code { font-weight: 600; font-size: 2.8vh; letter-spacing: 0.8vh; padding-left: 0.8vh; white-space: nowrap; }
-.wifi { color: ${MUTED}; font-size: 1.5vh; margin-top: 1.3vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-</style></head><body><div class="page${title.length > 24 ? ' long' : ''}">
-<div class="brand">drink2</div>
-<div class="stage"><h1>${escapeHtml(title)}</h1><div class="qr">${qrSvg(url, 0)}</div><div class="scan">Scan to join</div></div>
-<div class="code">${escapeHtml(code)}</div>
-${wifiName ? `<div class="wifi">Wi-Fi&nbsp;&nbsp;${escapeHtml(wifiName)}</div>` : ''}
-</div></body></html>`);
+    return { n, dots, badge };
+  }, [value]);
+  const { n, dots, badge } = shape;
+  const eyes = [[0, 0], [n - 7, 0], [0, n - 7]];
+  const glassHeight = badge * .52;
+  const glassScale = glassHeight / BRAND_GLASS.height;
+  return <Svg height={size} viewBox={`0 0 ${n} ${n}`} width={size}>
+    <Path d={dots} fill="#111114" />
+    {eyes.map(([x, y]) => <G key={`${x}:${y}`}>
+      <Circle cx={x + 3.5} cy={y + 3.5} fill="none" r={3} stroke="#111114" strokeWidth={1} />
+      <Circle cx={x + 3.5} cy={y + 3.5} fill="#111114" r={1.5} />
+    </G>)}
+    <Circle cx={n / 2} cy={n / 2} fill={QR_BADGE} r={badge / 2} />
+    {/* Centred on the glass's stem (x ~696 of 1640), not its box: the garnish hangs off to the right. */}
+    <Path d={BRAND_GLASS.path} fill="#FFFFFF" transform={`translate(${n / 2 - 696 * glassScale} ${n / 2 - glassHeight / 2}) scale(${glassScale})`} />
+  </Svg>;
 }
 
 const styles = StyleSheet.create({

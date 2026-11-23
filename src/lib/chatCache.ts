@@ -83,7 +83,9 @@ export function prefetchThread(peerId: string, seed?: ChatSeed) {
   if (running) return running;
   const cached = threads.get(peerId);
   if (cached?.rows && Date.now() - cached.at < FRESH_MS) return Promise.resolve(cached);
-  const task = (async () => {
+  // Declared first: the task reads itself in its finally (always after its first await).
+  let task!: Promise<CachedThread | null>;
+  task = (async () => {
     try {
       const { data } = await getSessionUser();
       const me = data.user?.id;
@@ -105,7 +107,8 @@ export function prefetchThread(peerId: string, seed?: ChatSeed) {
       });
       return threads.get(peerId) ?? null;
     } catch { return null; }
-    finally { inflight.delete(peerId); }
+    // An account switch clears inflight; never drop a newer prefetch for the same peer that started since.
+    finally { if (inflight.get(peerId) === task) inflight.delete(peerId); }
   })();
   inflight.set(peerId, task);
   return task;

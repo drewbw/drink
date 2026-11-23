@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Updates from 'expo-updates';
-import { useAvailableUpdate } from '../lib/updateAvailability';
+import { recordOtaUpdateFailure, useAvailableUpdate } from '../lib/updateAvailability';
 import { AppAlert } from '../lib/dialogs';
 import { colors, fonts } from '../theme';
 import { WiggleIcon } from './Motion';
@@ -17,7 +17,17 @@ export function HomeUpdateBanner() {
     lock.current = true; setBusy(true);
     try {
       if (update.kind === 'store' && update.url) { if (update.url === PLAY_STORE_URL) await openPlayStore(); else await Linking.openURL(update.url); }
-      else { if (!isUpdatePending) { const downloaded = await Updates.fetchUpdateAsync(); if (!downloaded.isNew && !downloaded.isRollBackToEmbedded) throw new Error('Update unavailable'); } await Updates.reloadAsync(); }
+      else {
+        if (!isUpdatePending) {
+          try { const downloaded = await Updates.fetchUpdateAsync(); if (!downloaded.isNew && !downloaded.isRollBackToEmbedded) throw new Error('Update unavailable'); }
+          catch (error) {
+            // After repeated download failures this update is withdrawn on this phone (the banner hides itself).
+            if (await recordOtaUpdateFailure(update.key)) return;
+            throw error;
+          }
+        }
+        await Updates.reloadAsync();
+      }
     } catch { AppAlert.alert('Could not update', 'Check your connection and try again.'); }
     finally { lock.current = false; setBusy(false); }
   };

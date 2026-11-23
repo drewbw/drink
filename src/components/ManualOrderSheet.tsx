@@ -4,7 +4,7 @@ import { MotionSurface } from './MotionSurface';
 import { AnimatedDisclosure } from './AnimatedDisclosure';
 import { ProfileAvatar } from './ProfileAvatar';
 import { getProfile } from '../lib/profile';
-import { SmoothModal as Modal } from './SmoothModal';
+import { SheetGrip, SmoothModal as Modal } from './SmoothModal';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { LimitedDrinkComposer } from './LimitedDrinkComposer';
 import { BartenderRoundComposer } from './BartenderRoundComposer';
@@ -236,7 +236,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
     if (!visible || !supabase) return;
     const client = supabase;
     const channel = client
-      .channel(`manual-bar-${eventId}`)
+      .channel(`manual-bar-${eventId}-${Math.random().toString(36).slice(2, 10)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${eventId}` }, () => refresh.schedule())
       .subscribe();
     return () => { void client.removeChannel(channel); };
@@ -412,8 +412,10 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
     }
   };
 
+  const undoing = useRef(false);
   const undo = async () => {
-    if (!success) return;
+    if (!success || undoing.current) return;
+    undoing.current = true;
     if (closeTimer.current) clearTimeout(closeTimer.current);
     try {
       await cancelDrinkRequest(success.id);
@@ -426,6 +428,8 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
     } catch (error) {
       Alert.alert('Could not undo', errorText(error));
       closeTimer.current = setTimeout(onClose, 300);
+    } finally {
+      undoing.current = false;
     }
   };
 
@@ -444,8 +448,9 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
           marginBottom: keyboard,
           transform: [{ translateY: sheetY }],
         }]}>
-            <View accessibilityLabel="Swipe down to close" accessibilityRole="adjustable" {...drag.panHandlers} style={styles.dragHandle}>
-              <View style={styles.grip} />
+            {/* With native motion the modal's own UI-thread drag (follows the finger, springs off or back with its speed) owns the handle too. */}
+            <View accessibilityLabel="Swipe down to close" accessibilityRole="adjustable" {...(nativeMotionAvailable && !reducedMotion ? {} : drag.panHandlers)} style={styles.dragHandle}>
+              <SheetGrip style={styles.grip} />
             </View>
 
             {loadError ? <View style={{ padding: 28, alignItems: 'center', gap: 20 }}><Text style={{ color: colors.ink, fontFamily: fonts.medium }}>Menu unavailable.</Text><SpringPressable onPress={() => { setLoading(true); void load(); }}><Text style={{ color: colors.ink, fontFamily: fonts.semibold }}>Try again</Text></SpringPressable></View> : success ? <SuccessMoment animation={successAnim} name={success.name} onUndo={() => void undo()} /> : pending ? <Entrance distance={12} duration={240}><ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false} style={{ maxHeight: Math.max(180, windowHeight - insets.top - insets.bottom - keyboard - 100) }} showsVerticalScrollIndicator={false}>
@@ -472,7 +477,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
                 style={styles.input}
                 value={guestName}
               />
-              {people.length ? <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 10 }}>{people.map((person) => <Pressable key={person.user_id} accessibilityRole="button" accessibilityLabel={`Order for ${person.display_name}, @${person.handle}`} onPress={() => { setSelectedHandle('@' + person.handle); setGuestName('@' + person.handle); setPeople([]); Keyboard.dismiss(); }} style={styles.personCard}><ProfileAvatar name={person.display_name} uri={person.avatar_url} size={38} /><View><Text style={styles.personName}>{person.display_name}</Text><Text style={styles.personHandle}>@{person.handle}</Text></View></Pressable>)}</ScrollView> : null}
+              {people.length ? <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 10 }}>{people.map((person) => <Pressable key={person.user_id} accessibilityRole="button" accessibilityLabel={`Order for ${person.display_name}, @${person.handle}`} onPress={() => { setSelectedHandle('@' + person.handle); setGuestName('@' + person.handle); setPeople([]); Keyboard.dismiss(); }} style={({ pressed }) => [styles.personCard, pressed && { opacity: .7 }]}><ProfileAvatar name={person.display_name} uri={person.avatar_url} size={38} /><View style={{ maxWidth: 150 }}><Text numberOfLines={1} style={styles.personName}>{person.display_name}</Text><Text numberOfLines={1} style={styles.personHandle}>@{person.handle}</Text></View></Pressable>)}</ScrollView> : null}
               <View style={{ marginTop: 12 }}><FulfilmentPicker value={fulfilment} onChange={setFulfilment} disabled={sending} /></View>
               {pending.coffee ? <View style={styles.coffeePanel}><CoffeeOptions value={pending.coffee} onChange={setCoffee} stock={coffeeShelf} /></View> : <>
               {pending.built && pending.mixer ? <View style={styles.mixerBlock}>
@@ -570,7 +575,7 @@ function SuccessMoment({ animation, name, onUndo }: { animation: Animated.Value;
     </View>
     <Animated.Text style={[styles.successName, { opacity: copy, transform: [{ translateY: copy.interpolate({ inputRange: [0, 1], outputRange: [9, 0] }) }] }]}>{name}</Animated.Text>
     <Animated.Text style={[styles.successCaption, { opacity: copy }]}>On the board</Animated.Text>
-    <Animated.View style={{ opacity: copy }}><Pressable accessibilityRole="button" hitSlop={14} onPress={onUndo}><Text style={styles.successUndo}>Undo</Text></Pressable></Animated.View>
+    <Animated.View style={{ opacity: copy }}><Pressable accessibilityRole="button" accessibilityLabel={`Undo order for ${name}`} hitSlop={14} onPress={onUndo}><Text style={styles.successUndo}>Undo</Text></Pressable></Animated.View>
   </View>;
 }
 
@@ -584,7 +589,9 @@ function OptionRow<T extends string>({ label, onChange, options, value }: { labe
 
 function serviceSummary(pending: Pending) {
   const strength = pending.alcohol && pending.mixer ? `${pending.strengthPercent}% base` : null;
-  return [pending.ice === 'none' ? 'No ice' : `${pending.ice} ice`, pending.glass === 'auto' ? 'House glass' : pending.glass === 'highball' ? 'Tall glass' : pending.glass === 'rocks' ? 'Short glass' : 'Wine glass', strength].filter(Boolean).join('  ·  ');
+  const text = [pending.ice === 'none' ? 'No ice' : `${pending.ice} ice`, pending.glass === 'auto' ? 'House glass' : pending.glass === 'highball' ? 'Tall glass' : pending.glass === 'rocks' ? 'Short glass' : 'Wine glass', strength].filter(Boolean).join('  ·  ');
+  // Sentence case only: textTransform 'capitalize' turned this into 'House Glass  ·  40% Base'.
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 const styles = StyleSheet.create({
@@ -625,7 +632,7 @@ const styles = StyleSheet.create({
   input: { minHeight: 64, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 19, marginTop: 24, color: colors.ink, fontFamily: fonts.medium, fontSize: 17 },
   settingsToggle: { minHeight: 54, paddingHorizontal: 4, marginTop: 8, borderBottomWidth: 1, borderBottomColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   settingsToggleTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  settingsToggleMeta: { color: colors.faint, fontFamily: fonts.regular, fontSize: 10.5, lineHeight: 16, marginTop: 4, textTransform: 'capitalize' },
+  settingsToggleMeta: { color: colors.faint, fontFamily: fonts.regular, fontSize: 10.5, lineHeight: 16, marginTop: 4 },
   settingsPanel: { borderRadius: 20, backgroundColor: colors.surface, padding: 14, marginTop: 8, gap: 15 },
   optionBlock: { gap: 8 },
   optionLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.2 },

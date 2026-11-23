@@ -99,5 +99,17 @@ export function quietPageTransition(ms = 600) { quietUntil = Date.now() + ms; }
 export const chatCardOffset = makeMutable(1);
 /** How far the screen under a card drifts left as the card covers it (iOS push parallax). */
 export const CARD_PARALLAX = .3;
+/**
+ * Every move of a card (CardPage: a conversation, a profile): arriving, leaving, and settling back after a let-go
+ * edge swipe. Critically damped (ratio ~1.01) and clamped, so it starts fast, lands smoothly and never overshoots:
+ * half way in ~65ms, 90% in ~150ms, and the energy cut-off ends it ~3px short of rest at ~250ms instead of crawling
+ * through an invisible tail. The same spring takes the card out, so leaving is the exact reverse of arriving (moving
+ * from its very first frame, unlike an ease-in), and it carries on from the finger's speed on a release.
+ */
+export const CARD_SPRING = { stiffness: 800, damping: 57, mass: 1, overshootClamping: true, energyThreshold: 1.2e-4 } as const;
+/** A card tells its screen it has landed once this close to rest (~1.5% of the width: its last 2-3 frames). */
+export const CARD_LANDED_AT = .015;
+/** Android: whether a card sits directly over Home (set by Home as it loses focus), so Home drifts back under it. */
+export const homeUnderCard = makeMutable(false);
 /** Width of the left-edge strip that starts a swipe back on a card. */
 export const CARD_EDGE = 28;

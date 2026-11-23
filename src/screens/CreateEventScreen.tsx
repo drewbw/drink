@@ -75,6 +75,17 @@ function tomorrowAtSix() {
 function nextTonight() {
   const date = new Date();
   date.setHours(19, 0, 0, 0);
+  if (date.getTime() > Date.now()) return date;
+  // Already past 7 PM: "Tonight" is the next quarter hour, not 7 PM tomorrow.
+  const soon = new Date(Date.now() + 5 * 60_000);
+  soon.setMinutes(Math.ceil(soon.getMinutes() / 15) * 15, 0, 0);
+  return soon;
+}
+
+/** "Tonight" at the picked clock time: today, or after midnight when that time has already passed. */
+function tonightAt(time: Date) {
+  const date = new Date();
+  date.setHours(time.getHours(), time.getMinutes(), 0, 0);
   if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1);
   return date;
 }
@@ -316,7 +327,7 @@ export function CreateEventScreen({ navigation }: Props) {
             <View style={styles.choiceGrid}>{SCHEDULES.map((option) => {
               const on = schedule === option.value;
               return <ChoiceCard
-                caption={on && option.value !== 'now' ? `${option.value === 'custom' ? `${shortDate(selectedDate)} · ` : ''}${TIME_FORMATTER.format(selectedDate)}` : option.caption}
+                caption={on && option.value !== 'now' ? `${option.value === 'custom' ? `${shortDate(selectedDate)} · ` : ''}${TIME_FORMATTER.format(selectedDate)}` : option.value === 'tonight' ? TIME_FORMATTER.format(nextTonight()) : option.caption}
                 key={option.value}
                 label={option.label}
                 onPress={() => {
@@ -328,7 +339,7 @@ export function CreateEventScreen({ navigation }: Props) {
               />;
             })}</View>
             {schedule === 'custom' ? <MiniCalendar onSelect={setSelectedDate} selected={selectedDate} /> : null}
-            {schedule !== 'now' ? <TimePicker onChange={setSelectedDate} selected={selectedDate} /> : null}
+            {schedule !== 'now' ? <TimePicker onChange={(date) => setSelectedDate(schedule === 'tonight' ? tonightAt(date) : date)} selected={selectedDate} /> : null}
           </Entrance>
 
           <Entrance delay={235}><Text style={styles.label}>YOUR ROLE</Text><View style={styles.choiceGrid}>{ROLE_OPTIONS.map((role) => <ChoiceCard caption={role.caption} key={role.value} label={ROLE_LABELS[role.value].singular} onPress={() => setOwnRole(role.value)} selected={ownRole === role.value} />)}</View></Entrance>
@@ -434,11 +445,11 @@ export function TimePicker({ onChange, selected }: { onChange: (date: Date) => v
   };
   return <View style={styles.timePicker}>
     <View style={styles.timeHead}><Text style={styles.timeLabel}>START TIME</Text><Text style={styles.timeValue}>{TIME_FORMATTER.format(selected)}</Text></View>
-    <ScrollView contentContainerStyle={styles.timeTrack} horizontal showsHorizontalScrollIndicator={false}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.timeTrack} horizontal showsHorizontalScrollIndicator={false}>
       {Array.from({ length: 12 }, (_, index) => index + 1).map((hour) => <Pressable accessibilityRole="radio" accessibilityState={{ selected: hour === hour12 }} key={hour} onPress={() => setTime(hour)} style={[styles.timeChip, hour === hour12 && styles.timeChipOn]}><Text style={[styles.timeChipText, hour === hour12 && styles.timeChipTextOn]}>{hour}</Text></Pressable>)}
     </ScrollView>
     <View style={styles.minuteRow}>
-      <ScrollView contentContainerStyle={styles.minuteTrack} horizontal showsHorizontalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.minuteTrack} horizontal showsHorizontalScrollIndicator={false}>
         {Array.from({ length: 12 }, (_, index) => index * 5).map((minute) => <Pressable accessibilityLabel={`${minute} minutes`} accessibilityRole="radio" accessibilityState={{ selected: minute === selected.getMinutes() }} key={minute} onPress={() => setTime(hour12, minute)} style={[styles.minuteChip, minute === selected.getMinutes() && styles.timeChipOn]}><Text style={[styles.minuteText, minute === selected.getMinutes() && styles.timeChipTextOn]}>{String(minute).padStart(2, '0')}</Text></Pressable>)}
       </ScrollView>
       <View style={styles.periodPicker}>{(['AM', 'PM'] as const).map((value) => <Pressable key={value} onPress={() => setTime(hour12, selected.getMinutes(), value)} style={[styles.period, value === period && styles.periodOn]}><Text style={[styles.periodText, value === period && styles.periodTextOn]}>{value}</Text></Pressable>)}</View>
@@ -483,7 +494,7 @@ function RoleFriendPicker({ friends, loading, onClose, onToggle, role, selectedI
             <IconButton accessibilityLabel="Close friend picker" color={colors.ink} name="close" onPress={onClose} size={20} style={styles.pickerClose} />
           </View>
           {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : (
-            <ScrollView contentContainerStyle={styles.friendList}>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.friendList}>
               {friends.length ? friends.map((friend) => {
                 const selected = selectedIds.has(friend.profile_id);
                 return (

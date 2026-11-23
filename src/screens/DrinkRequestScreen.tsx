@@ -40,7 +40,12 @@ const MIXER_ORDER = ['coke', 'lemonade', 'still-water', 'diet-coke', 'tonic-wate
 const MIXER_RANK = new Map<string, number>(MIXER_ORDER.map((key, index) => [key, index]));
 export const recipeKey = (item: Recipe) => JSON.stringify([item.name, item.alcohol, item.mixer, item.strength, ...(item.mixer2 ? [item.mixer2] : [])]);
 
-export function DrinkRequestScreen({ navigation, route }: Props) {
+/** A notification can re-point this route at another event in place; remount so no menu or pick carries over. */
+export function DrinkRequestScreen(props: Props) {
+  return <DrinkRequestContent key={props.route.params.eventId} {...props} />;
+}
+
+function DrinkRequestContent({ navigation, route }: Props) {
   const { eventId, eventTitle } = route.params;
   const roundId = route.params.roundId;
   const [round, setRound] = useState<BartenderRound | null>(null);
@@ -74,6 +79,9 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
   const submitting = useRef(false);
   const confirming = useRef(false);
   const action = useRef<{ signature: string; key: string } | null>(null);
+  const sentOnce = useRef(false);
+  /** Once a menu is on screen, a failed background refresh keeps it instead of swapping the page for an error. */
+  const menuShown = useRef(getCachedEventBar(eventId) !== undefined);
   useEffect(() => { active.current = true; return () => { active.current = false; version.current++; }; }, []);
   const load = useCallback(async () => {
     const epoch = ++version.current;
@@ -81,12 +89,13 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     try {
       const [bar, unrestricted] = await withTimeout(Promise.all([getEventBar(eventId), getGuestFullMenu(eventId)]));
       if (epoch !== version.current) return;
+      menuShown.current = true;
       setStock(bar); setFullMenu(unrestricted); setLoading(false);
       const [history, kept] = await Promise.allSettled([getMyRecentDrinks(20, eventId), getSavedDrinks()]);
       if (epoch !== version.current) return;
       if (history.status === 'fulfilled') setRecent(history.value.map((item) => ({ name: item.drink_name, alcohol: item.alcohol, mixer: item.mixer, mixer2: item.mixer_2 ?? null, strength: item.strength })));
       if (kept.status === 'fulfilled') setSaved(kept.value.map((item) => ({ name: item.name, alcohol: item.alcohol, mixer: item.mixer, mixer2: item.mixer_2 ?? null, strength: item.strength })));
-    } catch { if (epoch === version.current) setFailed(true); }
+    } catch { if (epoch === version.current && !menuShown.current) setFailed(true); }
     finally { if (epoch === version.current) setLoading(false); }
   }, [eventId]);
   useEffect(() => {
@@ -95,14 +104,14 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     const refreshRound = async () => { try { const value = await getBartenderRound(roundId); if (live) { setRound(value); setRoundError(false); } } catch { if (live) setRoundError(true); } };
     void refreshRound();
     const timer = setInterval(() => { void refreshRound(); }, 15_000);
-    const channel = supabase?.channel(`request-round-${roundId}`).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'bartender_rounds', filter: `id=eq.${roundId}` }, () => { void refreshRound(); }).subscribe();
+    const channel = supabase?.channel(`request-round-${roundId}-${Math.random().toString(36).slice(2, 10)}`).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'bartender_rounds', filter: `id=eq.${roundId}` }, () => { void refreshRound(); }).subscribe();
     return () => { live = false; clearInterval(timer); if (channel) void supabase?.removeChannel(channel); };
   }, [roundId]);
   useFocusEffect(useCallback(() => { void load(); return () => { version.current++; }; }, [load]));
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
-    const channel = client.channel('guest-menu-' + eventId)
+    const channel = client.channel(`guest-menu-${eventId}-${Math.random().toString(36).slice(2, 10)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: 'event_id=eq.' + eventId }, () => { void load(); })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: 'id=eq.' + eventId }, () => { void load(); }).subscribe();
     return () => { void client.removeChannel(channel); };
@@ -173,6 +182,7 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
   const send = async (confirmed = false) => {
     if (!active.current || !order || !available || submitting.current) return;
     if (confirmed && (!currentOrder.current.available || !currentOrder.current.order || recipeKey(currentOrder.current.order) !== recipeKey(order))) return;
+    if (sentOnce.current) return;
     if (!confirmed && getPreferences().confirm_orders) {
       if (confirming.current) return;
       confirming.current = true;
@@ -185,6 +195,8 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     if (action.current?.signature !== signature) action.current = { signature, key: newOrderKey() };
     try {
       await createDrinkRequest(eventId, { ...order, roundId, clientOrderKey: action.current.key, fulfilmentMode: fulfilment, notes: orderNotes, serve: { ice: ice && !orderBeer && !isCoffee ? 'regular' : 'none', glass: orderGlass, ratio: order.alcohol && order.mixer ? (order.strength === 'strong' ? ratioForPercent(percentForStrength('strong')) : order.strength === 'light' ? '1:6' : '1:4') : order.alcohol ? '1:0' : '0:1' } });
+      // The order is in; the page leaves after the sent moment, so no second tap can file it again.
+      sentOnce.current = true;
       action.current = null; playSound('success'); void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       if (active.current) {
         setSent({ name: order.name, detail: fulfilment === 'pickup' ? 'We’ll let you know when it’s ready to collect.' : 'It’s on its way to the bar. We’ll bring it to you.' });
@@ -205,11 +217,11 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.header}>
         <IconButton name="arrow-back" size={21} color={colors.ink} accessibilityLabel="Go back" onPress={() => goBackSafely(navigation)} style={styles.iconButton} />
-        <Text style={styles.event}>{eventTitle}</Text>
+        <Text numberOfLines={1} style={styles.event}>{eventTitle}</Text>
         <IconButton name="bookmark-outline" size={20} color={order && !saving && mode !== 'coffee' ? colors.ink : colors.faint} accessibilityLabel="Save this drink" onPress={() => { void keep(); }} style={styles.iconButton} />
       </View>
       <View style={styles.intro}><Text accessibilityRole="header" style={styles.title}>Request a drink</Text></View>
-      {roundId ? <Text accessibilityLiveRegion="polite" style={[styles.meta, { marginHorizontal: 24, marginBottom: 12 }]}>{roundError ? 'Round status unavailable. Retrying…' : !round ? 'Checking round…' : roundIsOpen(round) ? `Bartender round · ${round.max_drinks - round.ordered_drinks} drinks left · one per person` : 'This bartender round has finished.'}</Text> : null}
+      {roundId ? <Text accessibilityLiveRegion="polite" style={[styles.meta, { marginHorizontal: 24, marginBottom: 12 }]}>{roundError ? 'Round status unavailable. Retrying…' : !round ? 'Checking round…' : roundIsOpen(round) ? `Bartender round · ${Math.max(0, round.max_drinks - round.ordered_drinks)} ${Math.max(0, round.max_drinks - round.ordered_drinks) === 1 ? 'drink' : 'drinks'} left · one per person` : 'This bartender round has finished.'}</Text> : null}
       <View style={styles.tabs}>
         <LiquidSegmentedControl accessibilityLabel="Drink menu" height={44} fontSize={11} options={MENU_TABS}
           value={mode} onChange={(next) => { if (next === mode) return; setMode(next); setSearch(''); setSelected(null); }} />
@@ -221,13 +233,13 @@ export function DrinkRequestScreen({ navigation, route }: Props) {
             <CocktailArtwork name={order?.name} shape={beer ? 'beer' : 'rocks'} height={126} tint={built ? recipeTint(built) : '#C69A59'} ice={ice && !beer} />
           </View>
           <SectionHeading title="Choose your base" detail="Swipe to explore" />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
+          <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
             {pours.map((item) => <IngredientTile key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={base?.item_key === item.item_key} outOfStock={!inStock(item)} onPress={() => { setBaseKey(item.item_key); void Haptics.selectionAsync(); }} />)}
             <IngredientTile label="Alcohol free" itemKey="soft" tint="#D8D8CF" selected={!base} onPress={() => { setBaseKey('soft'); void Haptics.selectionAsync(); }} />
           </ScrollView>
           {!beer ? <>
             <SectionHeading title="Add a mixer" detail={mixerHint ? 'Up to 2 mixers' : mixer ? [mixer.name, mixer2?.name].filter(Boolean).join(' & ') : 'Spirit only · pick up to 2'} />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
+            <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
               {base ? <IngredientTile compact label="No mixer" itemKey={ice ? 'ice' : 'neat'} tint={tintFor(base.item_key)} selected={!mixer} onPress={() => { setMixerPicks([]); void Haptics.selectionAsync(); }} /> : null}
               {mixers.map((item) => { const pick = chosenMixers.findIndex((chosen) => chosen.item_key === item.item_key); return <IngredientTile compact multi key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={pick >= 0} order={mixer2 && pick >= 0 ? pick + 1 : undefined} outOfStock={!inStock(item)} onPress={() => toggleMixer(item.item_key)} />; })}
             </ScrollView>

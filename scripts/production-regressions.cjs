@@ -1777,7 +1777,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const {AppDialogHost}=sourceModule('src/components/AppDialogHost.tsx',{...common,'../lib/dialogs':dialogs},fastClock);
     let tree;await act(async()=>{tree=create(React.createElement(AppDialogHost));dialogs.AppAlert.alert('Delete?','Confirm',[{text:'Keep',style:'cancel',onPress:()=>cancelled++},{text:'Delete',style:'destructive',onPress:()=>deleted++}]);});
     await act(async()=>{tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Close notice').props.onPress();await pause(4);});
-    assert.equal(cancelled,0, 'cancel waits for the exit animation');
+    assert.equal(cancelled,1, 'the cancel action runs as the exit starts');assert.equal(dialogs.getDialog()?.title,'Delete?', 'the dialog stays queued until its exit ends');
     await act(async()=>tree.root.findByType('Modal').props.onDismiss());
     assert.equal(cancelled,1);assert.equal(deleted,0);assert.equal(dialogs.getDialog(),null);
     await act(async()=>tree.unmount());

@@ -69,6 +69,9 @@ function requireClient() {
   return supabase;
 }
 
+/** Every drink is recorded as one 250 ml serve (drink_requests.serving_volume_ml, also its column default). */
+export const DEFAULT_SERVING_ML = 250;
+
 export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
   const client = requireClient();
   /**
@@ -98,7 +101,7 @@ export async function createDrinkRequest(eventId: string, order: DrinkOrder) {
     client_order_key: order.clientOrderKey ?? null,
     requested_fulfilment: order.fulfilmentMode ?? null,
     requested_ratio: order.serve?.ratio ?? null,
-    requested_volume_ml: 250,
+    requested_volume_ml: DEFAULT_SERVING_ML,
     // Only sent when there is one, so a single-mixer order is the exact payload older builds send.
     ...(order.mixer2?.trim() && order.mixer?.trim() ? { requested_mixer_2: order.mixer2.trim() } : {}),
   });

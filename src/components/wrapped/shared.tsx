@@ -2,6 +2,7 @@ import type { ComponentType, ReactNode, Ref } from 'react';
 import type { ImageStyle, LayoutChangeEvent, StyleProp, TextProps, TextStyle, ViewInstance } from 'react-native';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { colors, fonts } from '../../theme';
+import { bigVolume, getVolumeUnit } from '../../lib/units';
 
 // ---------------------------------------------------------------------------
 // Data contract
@@ -39,8 +40,14 @@ export type WrappedData = {
   photos: number;
   durationMinutes: number;
   peakHour: number | null;
+  /** Drinks served during the peak hour. Optional so older callers still type-check. */
+  peakHourCount?: number;
   zeroProof: number;
   avgWaitSeconds: number;
+  /** Litres of drink poured in total. Absent or null hides the stat. */
+  litres?: number | null;
+  /** True when `litres` comes from the default serving size rather than recorded volumes. */
+  litresEstimated?: boolean;
 };
 
 /** Optional imagery. Every style looks finished without it. */
@@ -231,40 +238,63 @@ export const VIBE_WORD: Record<Vibe, string> = {
 };
 
 // ---------------------------------------------------------------------------
-// Type fitting: Manrope advance widths, roughly, in em. Good enough to pick a size that
-// wraps to the line budget; adjustsFontSizeToFit is kept as a final safety net.
+// Type fitting: Manrope advance widths in em, read from the ExtraBold font file. Bold and
+// SemiBold are within 1% of them, so one table serves every weight the cards use.
+// adjustsFontSizeToFit is kept on the Text as a final safety net.
 // ---------------------------------------------------------------------------
 
-const NARROW = new Set(' .,:;\'!|'.split(''));
-function advance(char: string, weight: 'bold' | 'extraBold') {
-  const k = weight === 'extraBold' ? 1 : 0.97;
-  if (char === ' ') return 0.25 * k;
-  if (NARROW.has(char)) return 0.28 * k;
-  if (char === 'I' || char === 'J') return 0.36 * k;
-  if (char === 'M' || char === 'W') return 0.93 * k;
-  if (char === 'm' || char === 'w') return 0.86 * k;
+/** ExtraBold advances for printable ASCII (" " to "~"), in hundredths of an em, rounded up. */
+const ADVANCE = [
+  20, 38, 50, 94, 65, 90, 68, 28, 47, 47, 48, 57, 32, 42, 32, 45, 68, 46, 61, 60, 62, 59, 63, 55, 63, 63, 36, 36,
+  65, 75, 65, 57, 92, 69, 64, 75, 71, 59, 53, 75, 74, 30, 52, 67, 55, 86, 73, 76, 65, 76, 67, 68, 61, 73, 66, 99,
+  68, 63, 68, 43, 45, 43, 69, 66, 56, 59, 63, 59, 63, 61, 39, 63, 64, 30, 31, 56, 30, 92, 64, 63, 63, 63, 42, 55,
+  45, 64, 57, 82, 57, 57, 54, 46, 32, 46, 74,
+];
+/** Punctuation outside ASCII that the cards print. */
+const SPECIAL: Record<string, number> = { '—': 0.78, '–': 0.54, '’': 0.3, '‘': 0.3, '·': 0.28, '…': 0.74 };
+
+function advance(char: string): number {
   // Digits are measured as tabular figures, which is how every stat is set.
-  if (/[0-9]/.test(char)) return 0.66 * k;
-  if (/[A-Z]/.test(char)) return 0.71 * k;
-  if (/[iljft]/.test(char)) return 0.33 * k;
-  if (/[a-z]/.test(char)) return 0.57 * k;
-  return 0.72 * k;
+  if (char >= '0' && char <= '9') return 0.68;
+  const code = char.codePointAt(0) ?? 0;
+  if (code >= 32 && code <= 126) return ADVANCE[code - 32] / 100;
+  if (SPECIAL[char]) return SPECIAL[char];
+  // Emoji and other symbols come from a fallback font and run wide.
+  if (code >= 0x2190) return 1.25;
+  // Accented Latin letters are as wide as their base letter ("é" as "e"); anything else, generously.
+  const base = char.normalize('NFD')[0];
+  return base && base !== char ? advance(base) : base === 'ß' ? 0.65 : base === 'Æ' || base === 'æ' ? 0.95 : 0.78;
 }
 
 /** Estimated width of a single line at `size`, with `tracking` in points per glyph. */
-export function measure(text: string, size: number, tracking = 0, weight: 'bold' | 'extraBold' = 'extraBold') {
+export function measure(text: string, size: number, tracking = 0) {
   let em = 0;
-  for (const char of text) em += advance(char, weight);
+  for (const char of text) em += advance(char);
   return em * size + tracking * Math.max(0, [...text].length - 1);
 }
 
-/** Greedy word wrap. Returns the lines, or null when a single word cannot fit. */
-export function wrap(text: string, width: number, size: number, tracking = 0) {
+/**
+ * Greedy word wrap. Returns the lines, or null when a single word cannot fit, unless
+ * `breakWords`, which splits an over-long word across lines instead.
+ */
+export function wrap(text: string, width: number, size: number, tracking = 0, breakWords = false) {
   const words = text.split(' ').filter(Boolean);
   const lines: string[] = [];
   let line = '';
   for (const word of words) {
-    if (measure(word, size, tracking) > width) return null;
+    if (measure(word, size, tracking) > width) {
+      if (!breakWords) return null;
+      if (line) lines.push(line);
+      let rest = [...word];
+      while (measure(rest.join(''), size, tracking) > width) {
+        let n = 1;
+        while (n < rest.length - 1 && measure(rest.slice(0, n + 1).join(''), size, tracking) <= width) n++;
+        lines.push(rest.slice(0, n).join(''));
+        rest = rest.slice(n);
+      }
+      line = rest.join('');
+      continue;
+    }
     const next = line ? `${line} ${word}` : word;
     if (measure(next, size, tracking) <= width) line = next;
     else {
@@ -276,17 +306,32 @@ export function wrap(text: string, width: number, size: number, tracking = 0) {
   return lines;
 }
 
-/** Largest size (step 0.5) at which `text` wraps into `lines` lines inside `width`. */
-export function fit(text: string, width: number, opts: { max: number; min: number; lines?: number; tracking?: number }) {
+/** Fitting aims a touch inside the width, so the width estimate's rounding never forces a wrap. */
+const FIT_SLACK = 0.985;
+
+/**
+ * Largest size (step 0.5) at which `text` wraps into `lines` lines inside `width`, and,
+ * when `height` is given, whose lines (`leading` x size each) also stay within it.
+ * Rather than cut anything off, it then breaks over-long words and goes down to 70% of
+ * `min`; only text that still cannot fit is ellipsised.
+ */
+export function fit(text: string, width: number, opts: { max: number; min: number; lines?: number; tracking?: number; height?: number; leading?: number }) {
   const lines = opts.lines ?? 2;
-  for (let size = opts.max; size > opts.min; size -= 0.5) {
-    const tracking = (opts.tracking ?? 0) * size;
-    const wrapped = wrap(text, width, size, tracking);
-    if (wrapped && wrapped.length <= lines) return { size, lines: wrapped };
+  const room = width * FIT_SLACK;
+  const fits = (wrapped: string[] | null, size: number): wrapped is string[] =>
+    !!wrapped && wrapped.length <= lines && (!opts.height || wrapped.length * size * (opts.leading ?? 1.15) <= opts.height);
+  for (let size = opts.max; size >= opts.min; size -= 0.5) {
+    const wrapped = wrap(text, room, size, (opts.tracking ?? 0) * size);
+    if (fits(wrapped, size)) return { size, lines: wrapped };
   }
-  const tracking = (opts.tracking ?? 0) * opts.min;
-  const wrapped = wrap(text, width, opts.min, tracking) ?? [text];
-  return { size: opts.min, lines: clampLines(wrapped, lines, width, opts.min, tracking) };
+  const floor = Math.round(opts.min * 0.7 * 2) / 2;
+  for (let size = opts.min; size >= floor; size -= 0.5) {
+    const wrapped = wrap(text, room, size, (opts.tracking ?? 0) * size, true);
+    if (fits(wrapped, size)) return { size, lines: wrapped };
+  }
+  const tracking = (opts.tracking ?? 0) * floor;
+  const wrapped = wrap(text, room, floor, tracking, true) ?? [text];
+  return { size: floor, lines: clampLines(wrapped, lines, room, floor, tracking) };
 }
 
 /** Clamp to `max` lines, ellipsising the last one so it still fits. */
@@ -305,6 +350,54 @@ export function fitLine(text: string, width: number, maxSize: number, tracking =
   const glyphs = Math.max(0, [...text].length - 1);
   return Math.min(maxSize, width / (em + tracking * glyphs));
 }
+
+// ---------------------------------------------------------------------------
+// Ink safety. Android clips a Text's glyphs to its own box, and React Native sets a
+// custom lineHeight CSS-style: the leading (lineHeight minus Manrope's 1.066em ascent
+// plus 0.3em descent) is split evenly above and below. A tight lineHeight therefore
+// shaves the top of accents and the bottom of descenders and commas. inkSafe() pads
+// the box by exactly the overshoot and cancels it with negative margins, so the
+// layout stays where it was and every glyph is drawn.
+// ---------------------------------------------------------------------------
+
+const ASCENT = 1.066;
+const DESCENT = 0.3;
+// Punctuation that stays inside the ASCII glyph extents.
+const SAFE_SYMBOLS = /[–—·‘’“”…]/g;
+
+/** How far `text`'s glyphs reach above and below the baseline, in em (measured from Manrope ExtraBold). */
+export function inkExtent(text: string) {
+  const exotic = /[^\x00-\x7F]/.test(text.replace(SAFE_SYMBOLS, ''));
+  const top = exotic ? 1.02 : /[()[\]{}$]/.test(text) ? 0.9 : 0.74;
+  const bottom = exotic || /[gjpqy()[\]{}]/.test(text) ? 0.27 : /[,;@$_]/.test(text) ? 0.16 : 0.02;
+  return { top, bottom };
+}
+
+/**
+ * Padding (cancelled by negative margins) that keeps every glyph of `text` inside its
+ * Text box at `size` and `lineHeight` (both in points). Extra margins are added on top.
+ */
+export function inkSafe(text: string, size: number, lineHeight: number, marginTop = 0, marginBottom = 0) {
+  const half = (lineHeight / size - ASCENT - DESCENT) / 2;
+  const ink = inkExtent(text);
+  const paddingTop = Math.ceil(Math.max(0, ink.top - (ASCENT + half)) * size);
+  const paddingBottom = Math.ceil(Math.max(0, ink.bottom - (DESCENT + half)) * size);
+  return { paddingTop, paddingBottom, marginTop: marginTop - paddingTop, marginBottom: marginBottom - paddingBottom };
+}
+
+/**
+ * The night's volume in the phone's units: "12.4 L" below 100 litres, "1,240 L" from there up; with oz chosen in
+ * Settings, "419 oz" or "3.3 gal". Null when unknown.
+ */
+export function litresText(litres: number | null | undefined) {
+  if (typeof litres !== 'number' || !Number.isFinite(litres) || litres < 0) return null;
+  if (getVolumeUnit() === 'oz') { const big = bigVolume(litres); return `${big.value} ${big.unit}`; }
+  if (litres === 0) return '0 L';
+  const tenths = Math.round(litres * 10) / 10;
+  return tenths < 100 ? `${tenths.toFixed(1)} L` : `${grouped(Math.round(litres))} L`;
+}
+/** The word under the volume figure: "litres", or "ounces"/"gallons" with oz chosen. */
+export function volumeNoun(litres: number) { return getVolumeUnit() === 'oz' ? bigVolume(litres).noun : 'litres'; }
 
 // ---------------------------------------------------------------------------
 // Primitives

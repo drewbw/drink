@@ -1,12 +1,13 @@
 import { StyleSheet, View } from 'react-native';
 import Svg, { Ellipse, Path } from 'react-native-svg';
-import { count, fonts, LOGICAL_WIDTH, name, PosterRoot, T, type WrappedData, type WrappedStyleComponentProps } from './shared';
+import { count, fonts, litresText, LOGICAL_WIDTH, name, PosterRoot, T, type WrappedData, type WrappedStyleComponentProps } from './shared';
 
 /**
  * "Classic": the original drink2 Wrapped card from release 1.1.0, ported to the
  * style registry. Same cream paper, sage ink, watercolour glass, big total and
  * three highlight rows. Post is the original 4:5 card; Story keeps every
  * proportion and spends the extra height on a taller illustration and a fourth row.
+ * The litres of drink poured sit under the total, in the same quiet label type.
  */
 
 type Highlight = { label: string; value: string | null; count: number };
@@ -59,7 +60,11 @@ export function ClassicStyle({ width, format, receipt, posterRef, onLayout }: Wr
   const date = longDate(receipt.stampDate || receipt.date);
   const rows = highlights(receipt, story);
   const art = story ? 214 : 132;
-  const description = `${title}. ${date}. ${totalText} drinks served. ${rows.map((item) => `${item.label}: ${item.value || 'None yet'}${item.count ? `, ${item.count}` : ''}`).join('. ')}. Hosted by ${host}.`;
+  const litres = litresText(receipt.litres);
+  const litresLine = litres ? `${litres} of drink` : null;
+  // Story centres the total block on the art; the litres line (17) makes it taller.
+  const block = 120 + (litresLine ? 17 : 0);
+  const description = `${title}. ${date}. ${totalText} ${total === 1 ? 'drink' : 'drinks'} served.${litresLine ? ` ${litresLine}.` : ''} ${rows.map((item) => `${item.label}: ${item.value || 'None yet'}${item.count ? `, ${item.count}` : ''}`).join('. ')}. Hosted by ${host}.`;
 
   return <PosterRoot width={width} format={format} background={PAPER} posterRef={posterRef} onLayout={onLayout} label={description}>
     <View style={{ flex: 1, padding: 20 * s, paddingTop: (story ? 28 : 20) * s, paddingBottom: (story ? 26 : 20) * s }}>
@@ -75,9 +80,10 @@ export function ClassicStyle({ width, format, receipt, posterRef, onLayout }: Wr
 
       <View style={{ height: art * s, marginTop: (story ? 10 : 2) * s }}>
         <Illustration />
-        <View style={{ position: 'absolute', left: 0, top: (story ? (art - 120) / 2 : 2) * s, width: 194 * s }}>
-          <T numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.4} style={[styles.total, { fontSize: totalSize * s, lineHeight: 96 * s, letterSpacing: -totalSize * .035 * s }]}>{totalText}</T>
+        <View style={{ position: 'absolute', left: 0, top: (story ? (art - block) / 2 : 2) * s, width: 194 * s }}>
+          <T numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.4} style={[styles.total, { fontSize: totalSize * s, lineHeight: 96 * s, letterSpacing: -totalSize * .035 * s, paddingRight: totalSize * .035 * s }]}>{totalText}</T>
           <T style={[styles.totalLabel, { fontSize: 11 * s, lineHeight: 15 * s }]}>{total === 1 ? 'drink served' : 'drinks served'}</T>
+          {litresLine ? <T numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.7} style={[styles.totalLabel, { fontSize: 11 * s, lineHeight: 15 * s, marginTop: 2 * s }]}>{litresLine}</T> : null}
         </View>
       </View>
 
@@ -87,7 +93,7 @@ export function ClassicStyle({ width, format, receipt, posterRef, onLayout }: Wr
           return <View key={item.label} style={[styles.highlight, { columnGap: 14 * s, minHeight: (story ? 52 : 46) * s, paddingVertical: 4 * s, borderBottomWidth: index < rows.length - 1 ? Math.max(1, s * .9) : 0 }]}>
             <View style={styles.copy}>
               <T style={[styles.label, { fontSize: 7 * s, lineHeight: 10 * s, letterSpacing: .8 * s }]}>{item.label}</T>
-              <T numberOfLines={1} style={[styles.value, { fontSize: (long ? 12 : 16) * s, lineHeight: (long ? 17 : 23) * s, marginTop: 3 * s }]}>{item.value || '—'}</T>
+              <T numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={[styles.value, { fontSize: (long ? 12 : 16) * s, lineHeight: (long ? 17 : 23) * s, marginTop: 3 * s }]}>{item.value || '—'}</T>
             </View>
             {item.count > 0 ? <T numberOfLines={1} adjustsFontSizeToFit style={[styles.count, { maxWidth: 70 * s, fontSize: Math.min(21, 90 / item.count.toLocaleString().length) * s }]}>{item.count.toLocaleString()}</T> : null}
           </View>;

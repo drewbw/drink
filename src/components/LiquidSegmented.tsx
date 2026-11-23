@@ -74,8 +74,10 @@ export function LiquidSegmented<T extends string>({ options, value, onChange, ac
   };
   const previous = useRef({ index: initialIndex, reduced });
   const origin = useRef(0);
+  // Past the platform touch slop (~8dp) before a drag may take the touch from the option under the finger: at 6px a
+  // tap with a little sideways jitter was stolen, and its release snapped back to the old option instead of choosing.
   const drag = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (_, gesture) => !latest.current.disabled && latest.current.segment > 0 && Math.abs(gesture.dx) > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.25,
+    onMoveShouldSetPanResponder: (_, gesture) => !latest.current.disabled && latest.current.segment > 0 && Math.abs(gesture.dx) > 12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.25,
     onPanResponderGrant: () => {
       origin.current = Math.max(0, latest.current.index);
       position.stopAnimation((current) => { origin.current = current; });
@@ -144,11 +146,11 @@ export function LiquidSegmented<T extends string>({ options, value, onChange, ac
     {options.map((option, i) => <Pressable key={option.value} disabled={disabled} accessibilityLabel={option.label} accessibilityRole="tab" accessibilityState={{ selected: index === i, disabled: Boolean(disabled) }} onPressIn={() => press(true)} onPressOut={() => press(false)} onPress={() => choose(i)} style={styles.option}>
       <View style={[styles.copy, vertical && styles.vertical]}>
         {option.icon ? <Ionicons name={option.icon} size={iconSize} color={inactiveColor} /> : null}
-        {!option.iconOnly ? <Text style={[styles.text, { fontSize, color: inactiveColor }]}>{option.label}</Text> : null}
+        {!option.iconOnly ? <Text numberOfLines={1} style={[styles.text, { fontSize, color: inactiveColor }]}>{option.label}</Text> : null}
       </View>
       {index >= 0 ? <Animated.View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, styles.copy, vertical && styles.vertical, { opacity: opacities[i] }]}>
         {option.icon ? <Ionicons name={option.icon} size={iconSize} color={activeColor} /> : null}
-        {!option.iconOnly ? <Text style={[styles.text, { fontSize, color: activeColor }]}>{option.label}</Text> : null}
+        {!option.iconOnly ? <Text numberOfLines={1} style={[styles.text, { fontSize, color: activeColor }]}>{option.label}</Text> : null}
       </Animated.View> : null}
     </Pressable>)}
   </View>;

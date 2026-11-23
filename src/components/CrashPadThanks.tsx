@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { colors, fonts } from '../theme';
 import { SpringPressable } from './Motion';
-import { SmoothModal } from './SmoothModal';
+import { SheetGrip, SmoothModal } from './SmoothModal';
 import { Confetti } from './VerifiedCelebration';
 
 const EASE = Easing.bezier(.16, 1, .3, 1);
@@ -61,7 +61,7 @@ function ThanksCard({ hostName, onDone }: { hostName: string; onDone: () => void
   const action = line(.24);
 
   return <View accessibilityViewIsModal style={[s.card, { paddingBottom: Math.max(insets.bottom, 12) + 18 }]}>
-    <View style={s.grip} />
+    <SheetGrip style={s.grip} />
     <Reanimated.View style={[s.stage, icon]}><Ionicons color={colors.ink} name="bed-outline" size={30} /></Reanimated.View>
     <Reanimated.Text accessibilityRole="header" style={[s.title, title]}>Thanks for staying with us</Reanimated.Text>
     <Reanimated.Text style={[s.body, body]}>{hostName} hopes you had a great stay.</Reanimated.Text>

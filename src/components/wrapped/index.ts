@@ -1,10 +1,10 @@
 import type { WrappedReceipt } from '../EventWrappedCard';
+import { BigNumberStyle } from './BigNumberStyle';
 import { ClassicStyle } from './ClassicStyle';
-import { FilmStyle } from './FilmStyle';
-import { HeadlineStyle } from './HeadlineStyle';
-import { ReceiptStyle } from './ReceiptStyle';
+import { InColourStyle } from './InColourStyle';
+import { PeakHourStyle } from './PeakHourStyle';
 import type { WrappedData, WrappedStyle } from './shared';
-import { SnapshotStyle } from './SnapshotStyle';
+import { TopFiveStyle } from './TopFiveStyle';
 
 export type { WrappedData, WrappedFormat, WrappedMedia, WrappedStyle, WrappedStyleComponentProps, WrappedStyleProps } from './shared';
 export { LOGICAL_HEIGHT, LOGICAL_WIDTH, posterHeight, WRAPPED_STYLE_FORMATS } from './shared';
@@ -15,14 +15,18 @@ export { WrappedStylePicker } from './WrappedStylePicker';
 const receiptFitsStyles = (receipt: WrappedReceipt): WrappedData => receipt;
 void receiptFitsStyles;
 
-/** Five distinct looks: the original card, the bar tab, a type-led poster, a photo-led print and the night laid out on a light table. */
+/**
+ * Five looks: the original card, then four bold story cards, each its own composition:
+ * the total as a giant hero, the night's number ones as a ranked list, the stats as
+ * stacked colour bands, and the peak hour on an hour-by-hour strip.
+ */
 export const WRAPPED_STYLES: WrappedStyle[] = [
   // The original 1.1.0 card stays first, so it is the default.
   { id: 'classic', name: 'Classic', Component: ClassicStyle },
-  { id: 'receipt', name: 'Receipt', Component: ReceiptStyle },
-  { id: 'headline', name: 'Headline', Component: HeadlineStyle },
-  { id: 'snapshot', name: 'Snapshot', Component: SnapshotStyle },
-  { id: 'film', name: 'Film', Component: FilmStyle },
+  { id: 'big-number', name: 'Big Number', Component: BigNumberStyle },
+  { id: 'top-five', name: 'Top 5', Component: TopFiveStyle },
+  { id: 'in-colour', name: 'In Colour', Component: InColourStyle },
+  { id: 'peak-hour', name: 'Peak Hour', Component: PeakHourStyle },
 ];
 
 export function getWrappedStyle(id: string | null | undefined) {

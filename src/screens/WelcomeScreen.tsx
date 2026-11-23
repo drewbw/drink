@@ -18,7 +18,7 @@ export function WelcomeScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
         <View style={styles.header}>
           <Text accessibilityRole="header" style={styles.wordmark}>drink2</Text>
         </View>

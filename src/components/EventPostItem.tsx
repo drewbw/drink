@@ -68,6 +68,7 @@ type Props = {
 export function EventPostItem({ post, viewerId, reactions, reads, onReact, onDelete, fresh = false, first = false }: Props) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const reduced = useReducedMotion();
+  useStampClock(post.created_at);
   const row = useRef<ComponentRef<typeof View>>(null);
   const [menu, setMenu] = useState<BubbleRect | null>(null);
   const [readers, setReaders] = useState(false);
@@ -112,6 +113,17 @@ export function EventPostItem({ post, viewerId, reactions, reads, onReact, onDel
   </View>;
 }
 
+/** While a post's stamp is still relative ("now", "12m", "3h"), re-render each minute so it keeps counting. */
+function useStampClock(iso: string) {
+  const [, setTick] = useState(0);
+  const recent = Date.now() - new Date(iso).getTime() < 12 * 3_600_000;
+  useEffect(() => {
+    if (!recent) return;
+    const timer = setInterval(() => setTick((value) => value + 1), 60_000);
+    return () => clearInterval(timer);
+  }, [recent]);
+}
+
 function PostContent({ post, fresh = false, onProfile, onDelete }: { post: FeedPost; fresh?: boolean; onProfile?: () => void; onDelete?: () => void }) {
   const verified = useVerifiedMember(post.author?.id);
   const author = post.author;
@@ -123,9 +135,9 @@ function PostContent({ post, fresh = false, onProfile, onDelete }: { post: FeedP
       <View style={s.byline}>
         <Text numberOfLines={1} onPress={onProfile} style={s.name}>{author?.display_name ?? 'Event member'}</Text>
         {verified ? <VerifiedBadge size={15} /> : null}
-        <Text numberOfLines={1} style={s.handle}>{author?.handle ? `@${author.handle}` : ''}<Text style={s.dotSep}> · </Text>{postStamp(post.created_at)}</Text>
+        <Text numberOfLines={1} style={s.handle}>{author?.handle ? <>@{author.handle}<Text style={s.dotSep}> · </Text></> : null}{postStamp(post.created_at)}</Text>
         {fresh ? <View accessibilityLabel="New" style={s.freshDot} /> : null}
-        {onDelete ? <Pressable accessibilityLabel="Announcement options" accessibilityRole="button" hitSlop={10} onPress={onDelete} style={({ pressed }) => [s.more, pressed && s.chipPressed]}><Ionicons color={colors.faint} name="ellipsis-horizontal" size={16} /></Pressable> : null}
+        {onDelete ? <Pressable accessibilityLabel="Delete announcement" accessibilityRole="button" hitSlop={10} onPress={onDelete} style={({ pressed }) => [s.more, pressed && s.chipPressed]}><Ionicons color={colors.faint} name="ellipsis-horizontal" size={16} /></Pressable> : null}
       </View>
       <Text selectable={false} style={s.body}>{post.body}</Text>
     </View>
@@ -217,7 +229,7 @@ const s = StyleSheet.create({
   chipMine: { backgroundColor: '#E8EEFB', borderColor: '#BFD0F4' },
   chipPressed: { opacity: .7 },
   chipInner: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  chipEmoji: { fontSize: 15, lineHeight: 19 },
+  chipEmoji: { fontSize: 15, lineHeight: 20 },
   chipCount: { fontSize: 12.5, fontWeight: '600', color: colors.muted },
   chipCountMine: { color: '#1F4FB8' },
   addChip: { width: 38, height: 30, borderRadius: 15, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' },
@@ -231,7 +243,7 @@ const s = StyleSheet.create({
   reader: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, paddingHorizontal: 8, marginHorizontal: -8 },
   readerPressed: { backgroundColor: colors.surface },
   readerEmoji: { position: 'absolute', right: -4, bottom: -3, width: 22, height: 22, borderRadius: 11, backgroundColor: colors.canvas, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: .12, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
-  readerEmojiText: { fontSize: 12, lineHeight: 15 },
+  readerEmojiText: { fontSize: 12, lineHeight: 16 },
   readerCopy: { flex: 1, minWidth: 0, gap: 2 },
   readerName: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   readerWhen: { alignItems: 'flex-end', gap: 2 },

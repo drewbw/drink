@@ -27,3 +27,14 @@ export function slideHomeFromMoments(navigation: Navigation & { popTo?: (name: '
   else if (state?.index === 0 && state.routeNames.includes('Home') && navigation.replace) navigation.replace('Home');
   else goHomeSafely(navigation);
 }
+
+/**
+ * Push a profile card, unless that same profile is already the top route: a second tap that lands while the first
+ * push is still animating in would otherwise stack an identical card on top (and need two backs to leave).
+ */
+export function pushProfile(navigation: Pick<NavigationProp<RootStackParamList>, 'getState'> & { push: (name: 'Profile', params: { profileId: string }) => void }, profileId: string) {
+  const state = navigation.getState?.();
+  const top = state?.routes[state.index];
+  if (top?.name === 'Profile' && (top.params as { profileId?: string } | undefined)?.profileId === profileId) return;
+  navigation.push('Profile', { profileId });
+}

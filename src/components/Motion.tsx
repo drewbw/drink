@@ -210,6 +210,7 @@ export function WigglePressable({ children, onPress, onPressIn, haptic = true, .
   const pulse = useRef(new Animated.Value(0)).current;
   return (
     <Pressable
+      accessibilityRole="button"
       {...props}
       onPress={(event) => { if (onPress) { playSound(); if (haptic) tapHaptic(); onPress(event); } }}
       onPressIn={(event) => {
@@ -239,6 +240,7 @@ export function SpringPressable({ children, containerStyle, onPress, onPressIn, 
   return (
     <Animated.View style={[styles.container, containerStyle, motion]}>
       <Pressable
+        accessibilityRole="button"
         {...props}
         onPress={(event) => { if (onPress) { playSound(); if (haptic) tapHaptic(); onPress(event); } }}
         onPressIn={(event) => {

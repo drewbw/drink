@@ -1,6 +1,6 @@
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely } from '../navigation/actions';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ActivityIndicator, AppState, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,6 +15,7 @@ import { getNotificationAccess, previewNotificationBell, registerPushNotificatio
 import { playSound } from '../lib/sounds';
 import { withTimeout } from '../lib/network';
 import { setShowPresence } from '../lib/presence';
+import { setVolumeUnit, useVolumeUnit } from '../lib/units';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
@@ -30,6 +31,7 @@ const CATEGORIES: Array<{ key: keyof NotificationPreferences; label: string; det
 ];
 
 export function SettingsScreen({ navigation }: Props) {
+  const volumeUnit = useVolumeUnit();
   const [preferences, setPreferences] = useState<NotificationPreferences>(DEFAULT_PREFERENCES);
   const [messageAccess, setMessageAccess] = useState<MessageAccess>('on');
   const [allowRequests, setAllowRequests] = useState(true);
@@ -38,6 +40,7 @@ export function SettingsScreen({ navigation }: Props) {
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [registering, setRegistering] = useState(false);
   const [deviceStatus, setDeviceStatus] = useState('Enable notifications on this phone.');
   // Phone-level notification access, re-checked when returning from phone settings.
@@ -79,11 +82,15 @@ export function SettingsScreen({ navigation }: Props) {
     try {
       const result = await registerPushNotifications(true);
       setDeviceStatus(result.registered ? 'This phone is registered for notifications.' : result.reason ?? 'Could not register this phone.');
+      // The permission prompt may have just been answered: the "Turn on notifications" card follows it.
+      setAccess(await getNotificationAccess());
     } finally { setRegistering(false); }
   };
 
   const save = async () => {
-    if (saving) return;
+    // A quick double tap must not save twice and then go back twice (past the page underneath).
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       await withTimeout(updateProfileSettings({ profile_visibility: 'everyone', allow_friend_requests: allowRequests, message_access: messageAccess, friend_request_alerts: preferences.friend_requests }));
@@ -96,7 +103,7 @@ export function SettingsScreen({ navigation }: Props) {
       }
       goBackSafely(navigation);
     } catch { Alert.alert('Could not save all settings', 'Check your connection and try again.'); }
-    finally { setSaving(false); }
+    finally { savingRef.current = false; setSaving(false); }
   };
 
   if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => setAttempt((value) => value + 1)} />;
@@ -105,7 +112,7 @@ export function SettingsScreen({ navigation }: Props) {
     <View style={styles.header}><IconButton accessibilityLabel="Go back" name="arrow-back" color={colors.ink} onPress={() => goBackSafely(navigation)} style={styles.headerButton} /><Text style={styles.wordmark}>SETTINGS</Text><View style={styles.headerButton} /></View>
     {/* The header stays put while settings load; the list then rises (or fades, if slow) into the same frame. */}
     {loading ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : <Entrance distance={8} style={styles.body}>
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       {access === 'off' || access === 'blocked' ? <View style={styles.enableCard}>
         <View style={styles.enableIcon}><Ionicons name="notifications-outline" size={22} color={colors.ink} /></View>
         <View style={styles.enableCopy}>
@@ -121,6 +128,17 @@ export function SettingsScreen({ navigation }: Props) {
         <SettingSwitch label="Runner mode by default" detail="Return to the drink picker after each order." value={preferences.runner_mode} onChange={(value) => change('runner_mode', value)} disabled={saving} />
         <SettingSwitch label="Confirm orders" detail="Review before sending a drink to the bar." value={preferences.confirm_orders} onChange={(value) => change('confirm_orders', value)} disabled={saving} />
         <SettingSwitch label="Instant page entrances" detail="Show page content without entrance animations." value={preferences.quiet_entrances} onChange={(value) => change('quiet_entrances', value)} disabled={saving} />
+      </View>
+      {/* A phone setting, not an account one: it applies the moment it's tapped, without Save. */}
+      <View style={[styles.group, { marginTop: 20, paddingVertical: 14, gap: 8 }]}>
+        <Text style={styles.smallText}>Units</Text>
+        <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 8 }}>
+          {(['ml', 'oz'] as const).map((option) => <SpringPressable key={option} accessibilityRole="radio" accessibilityLabel={option === 'ml' ? 'Millilitres' : 'Ounces'}
+            accessibilityState={{ checked: volumeUnit === option }} onPress={() => setVolumeUnit(option)}
+            style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 16, backgroundColor: volumeUnit === option ? colors.ink : colors.canvas }}>
+            <Text style={{ color: volumeUnit === option ? colors.inverse : colors.ink, fontFamily: fonts.semibold, fontSize: 12 }}>{option === 'ml' ? 'mL' : 'oz'}</Text>
+          </SpringPressable>)}
+        </View>
       </View>
       <View style={[styles.group, { marginTop: 20, paddingVertical: 14, gap: 8 }]}>
         <Text style={styles.smallText}>Anyone can message me</Text>

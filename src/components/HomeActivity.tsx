@@ -17,6 +17,7 @@ export function HomeActivity({ onOpen }: { onOpen: (destination: NotificationDes
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const focused = useRef(false);
   const version = useRef(0);
   const working = useRef(false);
@@ -28,7 +29,7 @@ export function HomeActivity({ onOpen }: { onOpen: (destination: NotificationDes
       const boundary = next.items[next.items.length - 1];
       const older = next.items.length === 30 && boundary ? old.filter((item) => item.created_at < boundary.created_at || item.created_at === boundary.created_at && item.id < boundary.id) : [];
       return [...next.items, ...older].map((item) => seenReads.current.has(item.id) ? { ...item, read_at: item.read_at ?? new Date().toISOString() } : item);
-    }); setUnread(next.unread); setMore(next.items.length === 30); setFailed(false); } }
+    }); setUnread(next.unread); setMore(next.items.length === 30); setFailed(false); setLoaded(true); } }
     catch { if (focused.current && current === version.current) setFailed(true); }
   }, 300), []);
   useFocusEffect(useCallback(() => {
@@ -37,11 +38,14 @@ export function HomeActivity({ onOpen }: { onOpen: (destination: NotificationDes
     const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') refresh.schedule(); });
     const timer = setInterval(() => { if (AppState.currentState === 'active') refresh.schedule(); }, 30_000);
     let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
-    void getSessionUser().then(({ data }) => { if (!current || !supabase || !data.user) return; channel = supabase.channel(`home-activity-${data.user.id}`).on('postgres_changes', { event: '*', schema: 'public', table: 'activity_notifications', filter: `recipient=eq.${data.user.id}` }, () => refresh.schedule()).subscribe(); }).catch(() => undefined);
+    void getSessionUser().then(({ data }) => { if (!current || !supabase || !data.user) return; channel = supabase.channel(`home-activity-${data.user.id}-${Math.random().toString(36).slice(2, 10)}`).on('postgres_changes', { event: '*', schema: 'public', table: 'activity_notifications', filter: `recipient=eq.${data.user.id}` }, () => refresh.schedule()).subscribe(); }).catch(() => undefined);
     return () => { current = false; focused.current = false; version.current++; refresh.cancelPending(); clearInterval(timer); foreground.remove(); if (channel && supabase) void supabase.removeChannel(channel); };
   }, [refresh]));
   const read = async (item?: ActivityItem) => {
     if (working.current) return;
+    // Opening a direct event invite must not consume it: it stays until the person joins or declines on Home.
+    // Bartender invites (screen Home / inviteRequestId) are answered elsewhere and never listed on Home, so they still mark read here.
+    if (item?.kind === 'event-invite' && item.data.screen !== 'Home' && !item.data.inviteRequestId) { const destination = getNotificationDestination(item.data); if (destination) onOpen(destination); return; }
     working.current = true;
     try {
       await markActivityRead(item ? [item.id] : undefined);
@@ -63,10 +67,10 @@ export function HomeActivity({ onOpen }: { onOpen: (destination: NotificationDes
     finally { working.current = false; if (focused.current) setLoading(false); }
   };
   return <View style={styles.section}>
-    <View style={styles.heading}><View style={styles.headingCopy}><Text style={styles.title}>Notifications</Text>{unread ? <View style={styles.badge}><Text style={styles.badgeText}>{unread}</Text></View> : null}</View>{unread ? <Pressable accessibilityRole="button" onPress={() => { void read(); }} style={styles.mark}><Text style={styles.markText}>Mark all read</Text></Pressable> : null}</View>
+    <View style={styles.heading}><View style={styles.headingCopy}><Text style={styles.title}>Notifications</Text>{unread ? <View style={styles.badge}><Text style={styles.badgeText}>{unread > 99 ? '99+' : unread}</Text></View> : null}</View>{unread ? <Pressable accessibilityRole="button" onPress={() => { void read(); }} style={styles.mark}><Text style={styles.markText}>Mark all read</Text></Pressable> : null}</View>
     {failed ? <Pressable accessibilityRole="button" onPress={() => { void refresh.run(); }} style={styles.empty}><Text style={styles.meta}>Activity couldn’t refresh. Tap to retry.</Text></Pressable> : null}
-    {!items.length && !failed ? <View style={styles.empty}><Ionicons name="checkmark-circle-outline" color={colors.muted} size={18} /><Text style={styles.meta}>You’re all caught up.</Text></View> : null}
-    {(expanded ? items : items.slice(0, 5)).map((item) => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${item.read_at ? '' : 'Unread: '}${item.title}. ${item.body}`} onPress={() => { void read(item); }} style={styles.row}>
+    {loaded && !items.length && !failed ? <View style={styles.empty}><Ionicons name="checkmark-circle-outline" color={colors.muted} size={18} /><Text style={styles.meta}>You’re all caught up.</Text></View> : null}
+    {(expanded ? items : items.slice(0, 5)).map((item) => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${item.read_at ? '' : 'Unread: '}${item.title}. ${item.body}`} onPress={() => { void read(item); }} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
       <View style={[styles.icon, !item.read_at && styles.iconUnread]}><Ionicons name={item.kind === 'drink-ready' ? 'wine-outline' : item.kind === 'new-order' ? 'receipt-outline' : item.kind.includes('invite') ? 'mail-outline' : item.kind === 'event-ended' ? 'flag-outline' : item.kind === 'stay-announcement' ? 'megaphone-outline' : item.kind === 'stay-room' ? 'bed-outline' : item.kind === 'stay-amenity-request' ? 'gift-outline' : item.kind === 'stay-amenity-on-the-way' ? 'walk-outline' : item.kind === 'stay-amenity-delivered' ? 'checkmark-done-outline' : 'notifications-outline'} color={colors.ink} size={18} /></View>
       <View style={styles.copy}><Text style={[styles.itemTitle, !item.read_at && styles.unread]}>{item.title}</Text>{item.body ? <Text style={styles.meta}>{item.body}</Text> : null}<Text style={styles.time}>{new Date(item.created_at).toLocaleString('en-NZ', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</Text></View>{!item.read_at ? <View style={styles.dot} /> : null}
     </Pressable>)}
@@ -76,5 +80,5 @@ export function HomeActivity({ onOpen }: { onOpen: (destination: NotificationDes
 }
 const styles = StyleSheet.create({
   section: { marginBottom: 18 }, heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }, headingCopy: { flexDirection: 'row', alignItems: 'center', gap: 8 }, title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14 }, badge: { minWidth: 21, minHeight: 21, paddingHorizontal: 6, borderRadius: 11, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, badgeText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 9 }, mark: { minHeight: 44, justifyContent: 'center' }, markText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 10 },
-  row: { flexDirection: 'row', gap: 11, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }, icon: { width: 35, height: 35, borderRadius: 12, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }, iconUnread: { backgroundColor: colors.surfacePressed }, copy: { flex: 1, gap: 4 }, itemTitle: { color: colors.ink, fontFamily: fonts.medium, fontSize: 12 }, unread: { fontFamily: fonts.bold }, meta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 16 }, time: { color: colors.faint, fontFamily: fonts.regular, fontSize: 8, marginTop: 3 }, dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.ink, marginTop: 7 }, empty: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 9 }, more: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', gap: 11, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }, icon: { width: 35, height: 35, borderRadius: 12, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }, iconUnread: { backgroundColor: colors.surfacePressed }, copy: { flex: 1, gap: 4 }, itemTitle: { color: colors.ink, fontFamily: fonts.medium, fontSize: 12 }, unread: { fontFamily: fonts.bold }, meta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 16 }, time: { color: colors.faint, fontFamily: fonts.regular, fontSize: 8, marginTop: 3 }, pressed: { opacity: .6 }, dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.ink, marginTop: 7 }, empty: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 9 }, more: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });

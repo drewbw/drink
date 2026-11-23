@@ -112,14 +112,16 @@ export async function getUnreadCounts(me: string) {
 /** Live unread counts (per person and total), kept fresh by realtime while the screen is in view. */
 export function useUnreadCounts(me: string | null, options?: { whileBlurred?: boolean }) {
   const [counts, setCounts] = useState<Map<string, number>>(new Map());
+  // Once a count has arrived it is the truth (an absent person means 0 unread); before that callers may guess.
+  const [loaded, setLoaded] = useState(false);
   const watches = useMemo(() => me ? [{ table: 'direct_messages', filter: `recipient_id=eq.${me}` }] : [], [me]);
   useLiveRows(`unread-${me ?? 'none'}`, watches, async () => {
     if (!me) return;
-    try { setCounts(await getUnreadCounts(me)); } catch { /* Keep the last known counts offline. */ }
+    try { setCounts(await getUnreadCounts(me)); setLoaded(true); } catch { /* Keep the last known counts offline. */ }
   }, options);
   let total = 0;
   for (const value of counts.values()) total += value;
-  return { counts, total };
+  return { counts, total, loaded };
 }
 
 export async function readMessages(ids: string[]) {

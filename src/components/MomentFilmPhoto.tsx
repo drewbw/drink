@@ -1,4 +1,4 @@
-import { memo, useCallback, useId, useRef } from 'react';
+import { memo, useCallback, useId, useRef, useState } from 'react';
 import { Image as Texture, Platform, StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import Svg, { Defs, FeColorMatrix, Filter, Image as SvgImage, RadialGradient, Rect, Stop } from 'react-native-svg';
@@ -22,10 +22,21 @@ export const MomentFilmPhoto = memo(function MomentFilmPhoto({ uri, film, fit = 
     loaded.current.grain = true;
     if (loaded.current.photo && !loaded.current.notified) { loaded.current.notified = true; onReady(); }
   }, [renderKey, onReady]);
+  // Film keeps the same framing as the unfiltered photo: in 'contain' the filtered layer is sized to the photo
+  // itself (centred), so it is never zoomed and the grain never lands on the bars around it.
+  const [aspect, setAspect] = useState<number | null>(null);
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   if (!film) return <Image source={{ uri }} contentFit={fit} style={StyleSheet.absoluteFill} transition={0} onLoad={(event) => { const { width, height } = event.source ?? {}; if (onAspect && width && height) onAspect(width / height); onReady(); }} onError={onError} />;
-  return <View style={StyleSheet.absoluteFill} collapsable={false}>
+  const fitted = fit === 'contain' && aspect && box ? (box.width / box.height > aspect ? { width: box.height * aspect, height: box.height } : { width: box.width, height: box.width / aspect }) : null;
+  const sourceLoaded = (event?: { nativeEvent?: { source?: { width?: number; height?: number } } }) => {
+    const { width, height } = event?.nativeEvent?.source ?? {};
+    if (width && height) { setAspect(width / height); onAspect?.(width / height); }
+    photoLoaded();
+  };
+  return <View style={[StyleSheet.absoluteFill, s.centre]} collapsable={false} onLayout={(event) => { const { width, height } = event.nativeEvent.layout; setBox((old) => old && old.width === width && old.height === height ? old : { width, height }); }}>
     {/* Native Image emits onLoad even when Fresco already cached the SVG bitmap. */}
-    <Texture source={{ uri }} resizeMode="cover" style={[StyleSheet.absoluteFill, { opacity: 0 }]} onLoad={photoLoaded} onError={onError} />
+    <Texture source={{ uri }} resizeMode="cover" style={[StyleSheet.absoluteFill, { opacity: 0 }]} onLoad={sourceLoaded} onError={onError} />
+    {fit === 'contain' && !fitted ? null : <View style={fitted ?? StyleSheet.absoluteFill} collapsable={false}>
     <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
       <Defs>
         <Filter {...colorSpace} id={`film${id}`} x="0%" y="0%" width="100%" height="100%">
@@ -38,5 +49,8 @@ export const MomentFilmPhoto = memo(function MomentFilmPhoto({ uri, film, fit = 
       <Rect width="100%" height="100%" fill={`url(#lens${id})`} />
     </Svg>
     <Texture pointerEvents="none" source={FILM_GRAIN} resizeMode="repeat" onLoad={grainLoaded} onError={onError} style={[StyleSheet.absoluteFill, { opacity: .12 }]} />
+    </View>}
   </View>;
 });
+
+const s = StyleSheet.create({ centre: { alignItems: 'center', justifyContent: 'center' } });

@@ -19,5 +19,5 @@ export const MomentFeedPager = forwardRef<MomentPagerHandle, MomentPagerProps>(f
   }, []);
   if (NativePager && !screenReader) return <NativePager {...props} ref={ref} />;
   const { pageHeight, headerHeight: _headerHeight, enabled, reduced: _reduced, onSwipeStart, ...listProps } = props;
-  return <FlatList {...listProps} ref={ref as Ref<FlatList<Moment>>} scrollEnabled={enabled} snapToInterval={pageHeight} disableIntervalMomentum decelerationRate="normal" onScrollBeginDrag={onSwipeStart} />;
+  return <FlatList keyboardShouldPersistTaps="handled" {...listProps} ref={ref as Ref<FlatList<Moment>>} scrollEnabled={enabled} snapToInterval={pageHeight} disableIntervalMomentum decelerationRate="normal" onScrollBeginDrag={onSwipeStart} />;
 });

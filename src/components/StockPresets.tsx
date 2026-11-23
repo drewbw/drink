@@ -53,8 +53,8 @@ export function StockPresets({ eventId, stock, onApplied }: { eventId: string; s
   const valid = name.trim().length > 0 && Object.keys(picked).length > 0 && Object.values(picked).every((item) => item.quantity > 0 && item.quantity <= 999);
   return <View style={styles.section}>
     <Text style={styles.label}>STOCK PRESETS</Text>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf}>
-      {[DEFAULT_STOCK_PRESET, ...saved].map((preset, index) => <Pressable accessibilityRole="button" accessibilityLabel={`${preset.name}, ${preset.items.length} items`} key={preset.id} onPress={() => { setError(''); setSelected(preset); }} style={styles.slot}><PresetBottle tint={['#B8BAA4', '#E6A777', '#AEC7CD'][index % 3]} /><Text style={styles.name}>{preset.name}</Text><Text style={styles.count}>{preset.items.length} items</Text></Pressable>)}
+    <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf}>
+      {[DEFAULT_STOCK_PRESET, ...saved].map((preset, index) => <Pressable accessibilityRole="button" accessibilityLabel={`${preset.name}, ${preset.items.length} ${preset.items.length === 1 ? 'item' : 'items'}`} key={preset.id} onPress={() => { setError(''); setSelected(preset); }} style={styles.slot}><PresetBottle tint={['#B8BAA4', '#E6A777', '#AEC7CD'][index % 3]} /><Text style={styles.name}>{preset.name}</Text><Text style={styles.count}>{preset.items.length} {preset.items.length === 1 ? 'item' : 'items'}</Text></Pressable>)}
       <Pressable accessibilityRole="button" onPress={start} style={styles.slot}><View style={styles.addBottle}><WiggleIcon name="add" size={23} color={colors.muted} /></View><Text style={styles.name}>Add your own + preset</Text></Pressable>
     </ScrollView>
     {loadError ? <Pressable accessibilityRole="button" onPress={() => setAttempt((value) => value + 1)}><Text style={styles.error}>Couldn’t load your presets. Tap to retry.</Text></Pressable> : null}

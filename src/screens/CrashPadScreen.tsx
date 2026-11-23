@@ -6,7 +6,7 @@ import * as Haptics from 'expo-haptics';
 import QRCode from 'react-native-qrcode-svg';
 import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Reanimated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Reanimated, { Extrapolation, FadeIn, FadeOut, interpolate, LinearTransition, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
 import { AmenityRequestSheet, GuestAmenityRequests, HostAmenityInbox } from '../components/CrashPadAmenities';
 import { CrashPadAnnouncements, SkeletonBlock } from '../components/CrashPadAnnouncements';
@@ -54,7 +54,12 @@ function openDirections(address: string) {
   void Linking.openURL(Platform.OS === 'ios' ? `http://maps.apple.com/?daddr=${query}` : `https://www.google.com/maps/dir/?api=1&destination=${query}`).catch(() => undefined);
 }
 
-export function CrashPadScreen({ navigation, route }: Props) {
+/** A notification can re-point this route at another Stayover in place; remount so nothing from the last one shows. */
+export function CrashPadScreen(props: Props) {
+  return <CrashPadContent key={props.route.params.eventId} {...props} />;
+}
+
+function CrashPadContent({ navigation, route }: Props) {
   const { eventId } = route.params;
   const [event, setEvent] = useState<DrinkEvent | null>(null);
   const [people, setPeople] = useState<EventPerson[]>([]);
@@ -64,6 +69,7 @@ export function CrashPadScreen({ navigation, route }: Props) {
   const [host, setHost] = useState<CrashPadHost | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [invites, setInvites] = useState<EventInvite[]>([]);
+  const [invitesReady, setInvitesReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -110,8 +116,10 @@ export function CrashPadScreen({ navigation, route }: Props) {
       ]);
       if (current !== version.current) return;
       if (hostCard.status === 'fulfilled') setHost(hostCard.value);
-      if (profiles.status === 'fulfilled') setAvatars(Object.fromEntries(((profiles.value.data ?? []) as Array<{ id: string; avatar_url: string | null }>).map((row) => [row.id, row.avatar_url])));
+      // PostgREST resolves (never rejects) on failure: an errored read must not wipe every avatar.
+      if (profiles.status === 'fulfilled' && !('error' in profiles.value && profiles.value.error)) setAvatars(Object.fromEntries(((profiles.value.data ?? []) as Array<{ id: string; avatar_url: string | null }>).map((row) => [row.id, row.avatar_url])));
       if (links.status === 'fulfilled') setInvites(links.value);
+      setInvitesReady(true);
       if (!rooms) void reloadStay();
     } catch {
       if (current === version.current) { setLoadError(true); setLoading(false); setRefreshing(false); }
@@ -276,8 +284,8 @@ export function CrashPadScreen({ navigation, route }: Props) {
     {thanksSheet}
     <EditSheet event={event} details={details} offered={stay.rooms} stay={stay} onClose={() => setEditing(false)} onSaved={(next, title) => { setDetails(next); setEvent((current) => current ? { ...current, title } : current); setEditing(false); void reloadStay(); }} visible={editing && isHost} />
     {isHost ? <AddressSheet initial={details?.address ?? ''} onClose={() => setAddressOpen(false)} onSave={(address) => void saveAddress(address)} visible={addressOpen} /> : null}
-    <InviteSheet code={event.join_code} onClose={() => setInviting(false)} onSign={() => setSigning(true)} title={event.title} url={inviteUrl} visible={inviting} />
-    <CrashPadSign code={event.join_code} hostName={hostName} onClose={() => setSigning(false)} title={event.title} url={inviteUrl} visible={signing} wifiName={details?.wifi_name ?? null} />
+    <InviteSheet code={event.join_code} ready={invitesReady} onClose={() => setInviting(false)} onSign={() => setSigning(true)} title={event.title} url={inviteUrl} visible={inviting} />
+    <CrashPadSign address={details?.address ?? null} code={event.join_code} contacts={[{ name: hostName, phone: details?.host_phone ?? '' }, { name: details?.emergency_name ?? '', phone: details?.emergency_phone ?? '' }]} hostName={hostName} onClose={() => setSigning(false)} title={event.title} url={inviteUrl} visible={signing} wifiName={details?.wifi_name ?? null} />
     {isHost ? <>
       <RoomsLibrarySheet occupancy={(id) => roomOccupancy(stay, id)} offered={stay.rooms.map((room) => room.id)} onClose={() => setRoomsOpen(false)} onRoomsChanged={() => void reloadStay()} onToggleOffered={toggleOffered} visible={roomsOpen} />
       <AllocateSheet eventId={event.id} onClose={() => setAllocation((current) => ({ ...current, open: false }))} onDone={() => { setAllocation((current) => ({ ...current, open: false })); void reloadStay(); }} onRooms={() => setRoomsOpen(true)} people={stayers} stay={stay} subject={allocation.subject} visible={allocation.open} />
@@ -389,7 +397,7 @@ export function CrashPadScreen({ navigation, route }: Props) {
             {details?.wifi_name ? <DetailCard delay={140} icon="wifi-outline" title="Wi-Fi" trailing={<Pressable accessibilityLabel={showQr ? 'Hide Wi-Fi QR code' : 'Show Wi-Fi QR code'} accessibilityRole="button" hitSlop={8} onPress={() => { void Haptics.selectionAsync().catch(() => undefined); setShowQr((value) => !value); }} style={styles.qrToggle}><Ionicons color={colors.ink} name={showQr ? 'close' : 'qr-code-outline'} size={16} /></Pressable>}>
               <CopyRow copied={copied === 'wifi-name'} label="Network" onPress={() => copy('wifi-name', details.wifi_name!)} value={details.wifi_name} />
               {details.wifi_password ? <CopyRow copied={copied === 'wifi-password'} label="Password" onPress={() => copy('wifi-password', details.wifi_password!)} value={details.wifi_password} /> : <Text style={styles.caption}>Open network, no password.</Text>}
-              {showQr ? <View style={styles.wifiQr}><QRCode backgroundColor="#FFFFFF" color="#000000" quietZone={8} size={176} value={wifiQrValue(details.wifi_name, details.wifi_password)} /><Text style={styles.caption}>Point a camera here to join</Text></View> : null}
+              <ExpandReveal open={showQr}><View style={styles.wifiQr}><QRCode backgroundColor="#FFFFFF" color="#000000" quietZone={8} size={176} value={wifiQrValue(details.wifi_name, details.wifi_password)} /><Text style={styles.caption}>Point a camera here to join</Text></View></ExpandReveal>
             </DetailCard> : null}
 
             {details?.address ? <DetailCard delay={160} icon="location-outline" title="Address" trailing={isHost && !ended ? <EditPencil label="Edit address" onPress={() => setAddressOpen(true)} /> : null}>
@@ -484,6 +492,29 @@ function DetailCard({ children, delay, icon, title, trailing }: { children: Reac
   </View></Entrance>;
 }
 
+/** Soft, never-overshooting spring: the card grows like liquid, with no bounce or jump. */
+const EXPAND_SPRING = { damping: 26, stiffness: 190, mass: 1, overshootClamping: true } as const;
+/**
+ * Expands to the measured height of its content (always mounted, so the height is known before the
+ * first open). The negative margin cancels the parent card's 12pt gap while closed, so nothing shifts.
+ */
+function ExpandReveal({ open, children }: { open: boolean; children: ReactNode }) {
+  const reduced = useReducedMotion();
+  const height = useSharedValue(0);
+  const progress = useSharedValue(open ? 1 : 0);
+  useEffect(() => {
+    progress.value = reduced ? withTiming(open ? 1 : 0, { duration: 160 }) : withSpring(open ? 1 : 0, EXPAND_SPRING);
+  }, [open, progress, reduced]);
+  const frame = useAnimatedStyle(() => ({ height: height.value * progress.value }));
+  const content = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.value, [0, .35, 1], [0, .55, 1], Extrapolation.CLAMP),
+    transform: [{ translateY: (1 - progress.value) * -8 }, { scale: .97 + progress.value * .03 }],
+  }));
+  return <Reanimated.View accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'} pointerEvents={open ? 'box-none' : 'none'} style={[styles.expandFrame, frame]}>
+    <Reanimated.View onLayout={(event) => { height.value = event.nativeEvent.layout.height; }} style={[styles.expandContent, content]}>{children}</Reanimated.View>
+  </Reanimated.View>;
+}
+
 function CopyRow({ copied, label, onPress, value }: { copied: boolean; label: string; onPress: () => void; value: string }) {
   return <SpringPressable accessibilityHint="Copies to the clipboard" accessibilityLabel={`Copy ${label.toLowerCase()}`} onPress={onPress} style={styles.copyRow}>
     <View style={styles.flex}><Text style={styles.overline}>{label.toUpperCase()}</Text><Text selectable style={styles.copyValue}>{value}</Text></View>
@@ -546,6 +577,8 @@ function EditSheet({ details, event, offered, stay, onClose, onSaved, visible }:
   const [roomIds, setRoomIds] = useState<string[]>(() => offered.map((room) => room.id));
   const [newRoom, setNewRoom] = useState(false);
   const [saving, setSaving] = useState(false);
+  // A quick double tap on Save must not run the title update and the save twice.
+  const savingRef = useRef(false);
   const library = useMyRooms(visible);
   useEffect(() => {
     if (!visible) return;
@@ -560,6 +593,8 @@ function EditSheet({ details, event, offered, stay, onClose, onSaved, visible }:
     if (draft.check_in_at && draft.check_out_at && new Date(draft.check_out_at) <= new Date(draft.check_in_at)) { Alert.alert('Check the times', 'Check-out needs to be after check-in.'); return; }
     const withdrawn = offered.filter((room) => !roomIds.includes(room.id) && roomOccupancy(stay, room.id) > 0);
     const commit = async () => {
+      if (savingRef.current) return;
+      savingRef.current = true;
       setSaving(true);
       try {
         const nextTitle = title.trim() || 'Stayover';
@@ -575,7 +610,7 @@ function EditSheet({ details, event, offered, stay, onClose, onSaved, visible }:
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
         onSaved(saved, nextTitle);
       } catch (error) { Alert.alert('Could not save', errorText(error)); }
-      finally { setSaving(false); }
+      finally { savingRef.current = false; setSaving(false); }
     };
     if (withdrawn.length) {
       Alert.alert('Some guests will lose their room', `${withdrawn.map((room) => room.name).join(', ')} ${withdrawn.length === 1 ? 'has' : 'have'} people in ${withdrawn.length === 1 ? 'it' : 'them'}. Save anyway?`, [
@@ -597,11 +632,14 @@ function EditSheet({ details, event, offered, stay, onClose, onSaved, visible }:
   </CrashPadSheet>;
 }
 
-function InviteSheet({ code, url, onClose, onSign, title, visible }: { code: string; url: string | null; onClose: () => void; onSign: () => void; title: string; visible: boolean }) {
+function InviteSheet({ code, url, ready, onClose, onSign, title, visible }: { code: string; url: string | null; ready: boolean; onClose: () => void; onSign: () => void; title: string; visible: boolean }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 1600); return () => clearTimeout(timer); }, [copied]);
   return <CrashPadSheet kicker="INVITE GUESTS" onClose={onClose} title="Scan to stay." visible={visible}>
-    {url ? <View style={styles.inviteQr}><QRCode backgroundColor={colors.inverse} color={colors.ink} quietZone={10} size={200} value={url} /></View> : <View style={styles.inviteQrLoading}><ActivityIndicator color={colors.ink} /></View>}
+    {/* Once the invite links have loaded (or failed), a missing link is a dead end: say so instead of spinning forever. */}
+    {url ? <View style={styles.inviteQr}><QRCode backgroundColor={colors.inverse} color={colors.ink} quietZone={10} size={200} value={url} /></View> : <View style={styles.inviteQrLoading}>{ready
+      ? <><Ionicons color={colors.faint} name="qr-code-outline" size={26} /><Text style={styles.inviteHint}>The scan code isn’t available right now. Share the code below instead.</Text></>
+      : <ActivityIndicator color={colors.ink} />}</View>}
     <EventCode code={code} />
     <Text style={styles.inviteHint}>Only people in this Stayover can see the Wi-Fi, address, rooms and door code.</Text>
     {url ? <View style={styles.inviteActions}>
@@ -683,6 +721,7 @@ const styles = StyleSheet.create({
   waitingText: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 },
   qrToggle: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   wifiQr: { alignItems: 'center', gap: 8, paddingTop: 8 },
+  expandFrame: { marginTop: -12, overflow: 'hidden' }, expandContent: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 12 },
   copyRow: { minHeight: 56, borderRadius: 12, backgroundColor: colors.surface, paddingLeft: 16, paddingRight: 8, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
   copyValue: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 15, marginTop: 4, letterSpacing: .2 },
   copyBadge: { minHeight: 32, borderRadius: 16, paddingHorizontal: 12, backgroundColor: colors.canvas, flexDirection: 'row', alignItems: 'center', gap: 4 },

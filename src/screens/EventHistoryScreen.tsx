@@ -73,11 +73,12 @@ export function EventHistoryScreen({ navigation }: Props) {
     .filter((event) => filter === 'past' ? (event.status === 'completed' || event.status === 'cancelled') : event.status === 'upcoming' || event.status === 'live')
     .sort((a, b) => filter === 'past' ? new Date(b.starts_at).getTime() - new Date(a.starts_at).getTime() : new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()), [events, filter]);
 
-  if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); setAttempt((value) => value + 1); }} />;
+  // A failed refresh on refocus keeps the list; only an empty first load becomes the error page.
+  if (loadError && !events.length) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); setAttempt((value) => value + 1); }} />;
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <View style={styles.header}><IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} /><Text style={styles.wordmark}>EVENTS</Text><View style={styles.headerButton} /></View>
     <View style={styles.titleWrap}><Text accessibilityRole="header" style={styles.title}>Your events.</Text><LiquidFilter filter={filter} onChange={setFilter} /></View>
-    {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <Entrance distance={8} style={styles.body}><ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>{visible.length ? visible.map((event) => <View key={event.id} style={styles.row}>
+    {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <Entrance distance={8} style={styles.body}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>{visible.length ? visible.map((event) => <View key={event.id} style={styles.row}>
       <WigglePressable onPress={() => { if (isCrashPad(event)) navigation.navigate('CrashPad', { eventId: event.id }); else navigation.navigate('EventDetails', { eventId: event.id }); }} style={styles.rowMain}>
         <View style={styles.date}><Text style={styles.day}>{new Intl.DateTimeFormat('en-NZ', { day: '2-digit' }).format(new Date(event.starts_at))}</Text><Text style={styles.month}>{new Intl.DateTimeFormat('en-NZ', { month: 'short' }).format(new Date(event.starts_at)).toUpperCase()}</Text></View>
         <View style={styles.copy}><Text style={styles.eventTitle}>{event.title}</Text><Text style={styles.meta}>{event.status.toUpperCase()}</Text></View>

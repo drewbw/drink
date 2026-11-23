@@ -23,7 +23,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Animated, AppState, BackHandler, Dimensions, Easing, FlatList, PanResponder, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, AppState, BackHandler, Dimensions, Easing, FlatList, PanResponder, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -107,13 +107,21 @@ const TABS: TabSpec[] = [
 ];
 /** Only the people pouring get the stock tab, so a guest's dashboard stays four tabs wide. */
 const STOCK_TAB: TabSpec = { value: 'stock', label: 'Stock', icon: 'beer-outline' };
-/** How many bottles the meter can express before it just shows the number. */
+/** Stock meter bars: 10% of the open container each, or one can each (a typed count can go past it). */
 const PIPS = 10;
 const ORDER_GRID_BATCH = 20;
 const ORDER_EMPTY_TIMING = { duration: ORDER_COLLAPSE_DURATION, curve: ORDER_COLLAPSE_CURVE };
 const ROLES: EventRole[] = ['host', 'bartender', 'guest'];
 
-export function EventDetailsScreen({ navigation, route }: Props) {
+/**
+ * A notification or link can re-point this same route at another event (navigate updates the focused
+ * route's params in place). Remount per event so no queue, invites, stock or roster from the last one leaks in.
+ */
+export function EventDetailsScreen(props: Props) {
+  return <EventDetailsContent key={props.route.params.eventId} {...props} />;
+}
+
+function EventDetailsContent({ navigation, route }: Props) {
   const { height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const exitPending = useRef(false);
@@ -388,7 +396,7 @@ export function EventDetailsScreen({ navigation, route }: Props) {
     }, 350);
     void stockRefresh.run();
     const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') reload(); });
-    const channel = client.channel(`event-live-${eventId}-${route.key}`)
+    const channel = client.channel(`event-live-${eventId}-${route.key}-${Math.random().toString(36).slice(2, 10)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'drink_requests', filter: `event_id=eq.${eventId}` }, () => queueRefresh.schedule())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_photos', filter: `event_id=eq.${eventId}` }, () => void getEventPhotos(eventId, 18).then(setPhotos).catch(() => undefined))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${eventId}` }, () => stockRefresh.schedule())
@@ -649,7 +657,7 @@ export function EventDetailsScreen({ navigation, route }: Props) {
       <View style={styles.header}>
         <View style={{flexDirection:'row',alignItems:'center'}}><IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={returnHome} size={21} style={styles.headerButton} />
         </View>
-        <Text style={styles.wordmark}>EVENT</Text>
+        <Text pointerEvents="none" style={styles.wordmark}>EVENT</Text>
         <View style={styles.headerActions}>
           <IconButton accessibilityLabel="Event statistics" color={colors.muted} name="stats-chart-outline" onPress={() => setStatsOpen(true)} size={17} style={styles.headerButton} />
           <IconButton accessibilityLabel="Show the invite QR code" color={colors.ink} name="qr-code-outline" onPress={() => setInviteRole('guest')} size={19} style={styles.headerButton} />
@@ -792,7 +800,7 @@ function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, can
       <View style={[styles.hero, styles.comingHero]}>
         <View style={styles.comingHead}><PulseDot /><Text style={styles.comingKicker}>BEING MADE NOW</Text></View>
         <Text style={styles.heroHeadline}>{incoming.drink_name}</Text>
-        <Text style={styles.heroBody}>{incoming.assigned_bartender_name === 'Event bar' ? 'Sitting in the bar queue' : `${incoming.assigned_bartender_name} is on it`} · ordered {formatWait(incoming.created_at)} ago</Text>
+        <Text style={styles.heroBody}>{incoming.assigned_bartender_name === 'Event bar' ? 'Sitting in the bar queue' : `${incoming.assigned_bartender_name} is on it`} · {formatWait(incoming.created_at) === 'now' ? 'ordered just now' : `ordered ${formatWait(incoming.created_at)} ago`}</Text>
         <SweepBar />
       </View>
       <View style={styles.comingActions}>
@@ -832,10 +840,10 @@ function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, can
         <Text style={styles.crowdGroupLabel}>{(group.members.length === 1 ? ROLE_LABELS[group.role].singular : ROLE_LABELS[group.role].plural).toUpperCase()}</Text>
         <Text style={styles.crowdGroupCount}>{group.members.length}</Text>
       </View>
-      <ScrollView contentContainerStyle={styles.crowdList} horizontal showsHorizontalScrollIndicator={false}>{group.members.slice(0, visiblePeople[group.role]).map((person, index) => <Entrance delay={Math.min(groupIndex * 60 + index * 35, 260)} key={person.id} style={styles.crowdPerson}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.crowdList} horizontal showsHorizontalScrollIndicator={false}>{group.members.slice(0, visiblePeople[group.role]).map((person, index) => <Entrance delay={Math.min(groupIndex * 60 + index * 35, 260)} key={person.id} style={styles.crowdPerson}>
         <Pressable accessibilityRole="button" accessibilityLabel={person.user_id === currentUserId ? `${person.name}, your profile and event role` : `${person.name}, view profile`} accessibilityHint={dashboard.can_manage && person.user_id !== currentUserId && person.user_id !== event.owner_id ? 'Hold to remove from the event' : undefined} delayLongPress={500} onLongPress={live || person.user_id === currentUserId ? () => onKick(person) : undefined} onPress={() => onPerson(person)} style={{ alignItems: 'center' }}>
           <Avatar name={person.name} size={52} uri={person.avatar_url} />
-          <Text style={styles.crowdName}>{person.name}</Text>
+          <Text numberOfLines={2} style={styles.crowdName}>{person.name}</Text>
         </Pressable>
       </Entrance>)}</ScrollView>
       {group.members.length > visiblePeople[group.role] ? <Pressable accessibilityRole="button" onPress={() => setVisiblePeople((current) => ({ ...current, [group.role]: current[group.role] + 24 }))} style={styles.morePeople}>
@@ -944,7 +952,7 @@ function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRe
     </View>
 
   </>;
-  return <FlatList
+  return <FlatList keyboardShouldPersistTaps="handled"
     data={rows}
     keyExtractor={(row) => grid ? 'order-grid' : row[0].request_id}
     onEndReached={grid && gridLimit < open.length ? () => setGridLimit((limit) => Math.min(open.length, limit + ORDER_GRID_BATCH)) : undefined}
@@ -1295,7 +1303,7 @@ function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings
     {/* Silent degradation is worse than a plain sentence when the schema is a migration behind. */}
     {bottleCountsReady() ? null : <View style={styles.barNotice}>
       <WiggleIcon color={colors.muted} name="information-circle-outline" size={15} />
-      <Text style={styles.barNoticeText}>Bottle counts are off until the latest database migration is pushed.</Text>
+      <Text style={styles.barNoticeText}>Stock levels are off until the latest database migration is pushed.</Text>
     </View>}
 
     <View style={styles.stockList}>
@@ -1326,36 +1334,64 @@ function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings
   </>;
 }
 
-function unitFor(item: BarItem) {
-  return item.item_key === ICE ? 'bag' : ['v-energy','v-blue','red-bull','beer','cider','hard-seltzer'].includes(item.item_key) ? 'can' : 'bottle';
-}
+/** Cans are counted whole; everything else (bottles, cartons, beans, sugar, ice) is read as how full it is. */
+const CAN_KEYS = ['v-energy', 'v-blue', 'red-bull', 'beer', 'cider', 'hard-seltzer'];
+const isCanned = (item: BarItem) => CAN_KEYS.includes(item.item_key);
+
+/**
+ * Stock is stored as a number of containers (0.7 = 70% of one; the server deducts fractions as drinks are
+ * served). A level line is a single container from empty to 100%, with no spares: anything stored above a full
+ * container (older whole-bottle counts) reads as 100%.
+ */
+const levelOf = (quantity: number) => Math.max(0, Math.min(1, quantity));
 
 function StockRow({ item, onCommit, disabled }: { item: BarItem; disabled: boolean; onCommit: (item: BarItem, next: number) => void }) {
   /**
    * The dragged value stays local. Pushing every pip up to the screen re-rendered the whole
    * dashboard mid-gesture, which is what made the meter stutter; the parent only hears about it
-   * when the thumb lifts.
+   * when the thumb lifts. The draft is in pips (0-10).
    */
-  const [draft, setDraft] = useState<{ base: number; value: number } | null>(null);
+  const [draft, setDraft] = useState<{ base: number; pips: number } | null>(null);
+  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState('');
   const stored = item.quantity ?? 1;
   useEffect(() => { setDraft(null); }, [disabled, stored]);
-  const value = !disabled && draft?.base === stored ? draft.value : stored;
+  const canned = isCanned(item);
+  const level = levelOf(stored);
+  // Cans: one pip per can (the number can go past the meter). Level lines: one pip per 10% of the container.
+  const storedPips = canned ? Math.min(PIPS, Math.round(stored)) : Math.round(level * PIPS);
+  const pips = !disabled && draft?.base === stored ? draft.pips : storedPips;
+  const value = !disabled && draft?.base === stored ? (canned ? draft.pips : draft.pips / PIPS) : canned ? stored : level;
   const live = value > 0;
+  const low = canned ? value <= 2 : value <= .2;
+  const percent = Math.round((canned ? 0 : value) * 100);
+  const cans = Number(value.toFixed(1));
+  const label = canned ? `${cans} ${cans === 1 ? 'can' : 'cans'}` : `${percent}%`;
+  const settle = (next: number) => onCommit(item, canned ? next : next / PIPS);
+  const submitTyped = () => {
+    setTyping(false);
+    const next = Math.round(Number(typed.replace(/[^0-9]/g, '')));
+    if (typed.trim() && Number.isFinite(next)) onCommit(item, Math.max(0, Math.min(999, next)));
+  };
 
   return <View style={[styles.stockRow, !live && styles.stockRowOut]}>
     {item.item_key === ICE
-      ? <IceBag level={Math.min(1, value / PIPS)} />
+      ? <IceBag level={pips / PIPS} />
       : item.item_key === 'v-energy' || item.item_key === 'v-blue' ? <VEnergyCan blue={item.item_key === 'v-blue'} height={70} />
-      : <Bottle level={Math.min(1, value / PIPS)} tint={tintFor(item.item_key)} />}
+      : <Bottle level={canned ? Math.min(1, value / PIPS) : pips / PIPS} tint={tintFor(item.item_key)} />}
     <View style={styles.stockCopy}>
       <View style={styles.stockNameRow}>
         <Text style={styles.stockName}>{item.name}</Text>
         {!live ? <View style={styles.outPill}><Text style={styles.outPillText}>OUT</Text></View>
-          : value <= 2 ? <View style={styles.lowPill}><Text style={styles.pillText}>LOW</Text></View>
+          : low ? <View style={styles.lowPill}><Text style={styles.pillText}>LOW</Text></View>
           : null}
       </View>
-      <BottleMeter disabled={disabled} onChange={(next) => setDraft({ base: stored, value: next })} onSettle={(next) => onCommit(item, next)} value={Math.min(PIPS, value)} />
-      <Text style={{ fontFamily: fonts.regular, fontSize: 9, color: colors.muted, marginTop: 4 }}>{Number(value.toFixed(4))} {unitFor(item)}{value === 1 ? '' : 's'}{disabled ? ' · auto' : ''}</Text>
+      <BottleMeter disabled={disabled || (canned && stored > PIPS)} label={canned ? 'Cans in stock' : 'How full it is'} onChange={(next) => setDraft({ base: stored, pips: next })} onSettle={settle} value={pips} />
+      {/* Cans can hold any count: tapping the number turns it into a small field. Deliberately quiet. */}
+      {canned && typing ? <TextInput autoFocus keyboardType="number-pad" maxLength={3} onBlur={submitTyped} onChangeText={setTyped} returnKeyType="done" selectTextOnFocus style={styles.stockCountInput} value={typed} accessibilityLabel={`Number of ${item.name} cans`} />
+        : <Pressable accessibilityHint={canned && !disabled ? 'Type an exact number of cans' : undefined} accessibilityRole={canned && !disabled ? 'button' : 'text'} disabled={!canned || disabled} hitSlop={10} onPress={() => { setTyped(String(Math.round(stored))); setTyping(true); }} style={styles.stockCountPress}>
+          <Text style={styles.stockCount}>{label}{disabled ? ' · auto' : ''}</Text>
+        </Pressable>}
     </View>
   </View>;
 }
@@ -1363,7 +1399,7 @@ function StockRow({ item, onCommit, disabled }: { item: BarItem; disabled: boole
 /**
  * Relative horizontal dragging avoids jumps on touch-down and lets vertical touches scroll.
  */
-export function BottleMeter({ onChange, onSettle, value, disabled = false }: { onChange: (next: number) => void; onSettle: (next: number) => void; value: number; disabled?: boolean }) {
+export function BottleMeter({ onChange, onSettle, value, disabled = false, label = 'Stock level' }: { onChange: (next: number) => void; onSettle: (next: number) => void; value: number; disabled?: boolean; label?: string }) {
   const [width, setWidth] = useState(0);
   const live = useRef({ width, value, onChange, onSettle, origin: 0, disabled });
   live.current = { ...live.current, width, value, onChange, onSettle, disabled };
@@ -1395,7 +1431,7 @@ export function BottleMeter({ onChange, onSettle, value, disabled = false }: { o
     live.current.onChange(next);
   }
 
-  return <View accessible accessibilityRole={disabled ? 'progressbar' : 'adjustable'} accessibilityState={{ disabled }} accessibilityLabel={disabled ? 'Automatically tracked stock' : 'Bottles in stock'} accessibilityValue={{ min: 0, max: PIPS, now: value }} accessibilityActions={disabled ? [] : [{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={({ nativeEvent }) => { if (live.current.disabled) return; settle(live.current.value + (nativeEvent.actionName === 'increment' ? 1 : -1)); live.current.onSettle(live.current.value); }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.meter} {...pan.panHandlers}>
+  return <View accessible accessibilityRole={disabled ? 'progressbar' : 'adjustable'} accessibilityState={{ disabled }} accessibilityLabel={disabled ? 'Automatically tracked stock' : label} accessibilityValue={{ min: 0, max: PIPS, now: value }} accessibilityActions={disabled ? [] : [{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={({ nativeEvent }) => { if (live.current.disabled) return; settle(live.current.value + (nativeEvent.actionName === 'increment' ? 1 : -1)); live.current.onSettle(live.current.value); }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.meter} {...pan.panHandlers}>
     {Array.from({ length: PIPS }, (_, at) => (
       <View key={at} style={[styles.pip, at < Math.ceil(value) && styles.pipOn, at === Math.ceil(value) - 1 && styles.pipEdge]} />
     ))}
@@ -1474,7 +1510,7 @@ function InviteSheet({ canManage, event, invite, onClose, onPoster, onRole, role
     void Haptics.selectionAsync();
     onRole(nextRole);
   };
-  return <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><MotionSurface style={[styles.inviteSheet, { maxHeight: '94%', minHeight: 0 }]}><ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+  return <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><MotionSurface style={[styles.inviteSheet, { maxHeight: '94%', minHeight: 0 }]}><ScrollView keyboardShouldPersistTaps="handled" bounces={false} showsVerticalScrollIndicator={false}>
     <View style={styles.sheetHead}><Text style={styles.sheetTitle}>Scan to join.</Text><IconButton accessibilityLabel="Close" color={colors.ink} name="close" onPress={onClose} size={19} style={styles.sheetClose} /></View>
     {/* Only the bar team hands out host and bartender roles; a guest can still bring friends in. */}
     {canManage ? <View style={{ marginTop: 26 }}><LiquidSegmentedControl accessibilityLabel="Invite role" options={ROLES.map((item) => ({ value: item, label: ROLE_LABELS[item].singular }))} value={role} onChange={selectRole} height={44} fontSize={10} /></View> : null}
@@ -1517,7 +1553,8 @@ function orderFor(request: DrinkRequest) {
 
 function formatWait(createdAt: string) {
   const minutes = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 60000));
-  return minutes < 1 ? 'now' : `${minutes}m`;
+  // A long wait reads as hours ("1h 25m"), not "85m".
+  return minutes < 1 ? 'now' : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`;
 }
 
 const styles = StyleSheet.create({
@@ -1602,6 +1639,9 @@ const styles = StyleSheet.create({
   stockRow: { borderRadius: 26, borderWidth: 1, borderColor: colors.line, paddingLeft: 18, paddingRight: 18, paddingVertical: 15, flexDirection: 'row', alignItems: 'center' },
   stockRowOut: { backgroundColor: colors.surface, borderColor: colors.surface },
   stockCopy: { flex: 1, marginLeft: 18 },
+  stockCountPress: { alignSelf: 'flex-start', marginTop: 4 },
+  stockCount: { fontFamily: fonts.regular, fontSize: 11, lineHeight: 15, color: colors.muted },
+  stockCountInput: { alignSelf: 'flex-start', minWidth: 44, marginTop: 2, paddingVertical: 0, paddingHorizontal: 0, fontFamily: fonts.regular, fontSize: 11, lineHeight: 15, color: colors.ink, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.muted },
   stockNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stockName: { flexShrink: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 17, letterSpacing: -.6 },
   lowPill: { minHeight: 20, paddingHorizontal: 8, borderRadius: 7, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },

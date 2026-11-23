@@ -104,7 +104,7 @@ export function BarStockScreen({ navigation, route }: Props) {
     if (!supabase) return;
     const client = supabase;
     const channel = client
-      .channel(`bar-stock-${eventId}`)
+      .channel(`bar-stock-${eventId}-${Math.random().toString(36).slice(2, 10)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${eventId}` },
         () => refresh.schedule())
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
@@ -322,7 +322,8 @@ export function BarStockScreen({ navigation, route }: Props) {
     } },
   ]);
 
-  if (loadError) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
+  // A background refresh (realtime, refocus) that fails must not swap a loaded shelf for the error page.
+  if (loadError && !items.length) return <LoadFailure onBack={() => goBackSafely(navigation)} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
@@ -334,7 +335,7 @@ export function BarStockScreen({ navigation, route }: Props) {
 
       {/* The header holds still while stock loads; the shelves then arrive as one reveal. */}
       {loading ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : <Entrance distance={8} style={styles.body}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text accessibilityRole="header" style={styles.title}>Stock the bar.</Text>
         <StockPresets eventId={eventId} stock={items} onApplied={() => { void load(); }} />
 
@@ -349,7 +350,7 @@ export function BarStockScreen({ navigation, route }: Props) {
           />
         </View>
 
-        <ScrollView contentContainerStyle={styles.switchTrack} horizontal showsHorizontalScrollIndicator={false} style={styles.switchRail}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.switchTrack} horizontal showsHorizontalScrollIndicator={false} style={styles.switchRail}>
           {SHELVES.map((item) => {
             const on = item.kind === shelf;
             return <WigglePressable
@@ -370,7 +371,7 @@ export function BarStockScreen({ navigation, route }: Props) {
             <Text style={styles.tallyNumber}>{counts[shelf]}</Text>
             <Text> of {total} {active.unit} on the menu</Text>
           </Text>
-          {counts[shelf] ? <WigglePressable onPress={clear} style={styles.clear}><Text style={styles.clearText}>Clear</Text></WigglePressable> : null}
+          {counts[shelf] ? <WigglePressable hitSlop={8} onPress={clear} style={styles.clear}><Text style={styles.clearText}>Clear</Text></WigglePressable> : null}
         </View>
 
         {shelf === 'cocktail'

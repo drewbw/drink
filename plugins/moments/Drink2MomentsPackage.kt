@@ -4,6 +4,7 @@ import android.app.*
 import android.app.job.*
 import android.appwidget.*
 import android.content.*
+import android.content.res.Configuration
 import android.graphics.*
 import android.net.Uri
 import android.os.Build
@@ -14,6 +15,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.util.AtomicFile
 import android.util.Base64
+import android.util.SizeF
 import android.view.WindowManager
 import android.widget.RemoteViews
 import androidx.work.BackoffPolicy
@@ -78,6 +80,17 @@ private object MomentsStore {
   // Author chip avatar: a tiny circle-cropped PNG (~37 KB decoded), drawn into
   // the tile itself, so it adds nothing to the RemoteViews bitmap budget.
   private const val AVATAR_PX = 96
+  // Quick post widget: its frame is smaller than the photo widget and shares the
+  // update with two label bitmaps, so it gets a slightly smaller ceiling.
+  private const val QUICK_FRAME_PX = 320
+  private const val LABEL_DP = 20f
+  const val CAMERA_LINK = "drink2://moments/camera"
+  const val UPLOAD_LINK = "drink2://moments/upload"
+  // App palette (src/theme.ts).
+  private const val INK = 0xFF11110F.toInt()
+  private const val MUTED = 0xFF6F706B.toInt()
+  private const val SURFACE = 0xFFF5F5F2.toInt()
+  private const val LINE = 0xFFE6E6E1.toInt()
   private val AVATAR_FILE = Regex("a-[0-9a-f]{32}\\.png")
   private val HEX_COLOR = Regex("#[0-9A-Fa-f]{6}")
   private val GOOGLE_HOST = Regex("lh[0-9]+\\.googleusercontent\\.com")
@@ -85,8 +98,11 @@ private object MomentsStore {
   private val running = AtomicBoolean(false)
   @Volatile private var again = false
 
+  /** The photo widget ("Moments"). */
   fun widgetIds(c: Context): IntArray = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, MomentsWidgetReceiver::class.java)) ?: IntArray(0)
-  fun hasWidgets(c: Context) = widgetIds(c).isNotEmpty()
+  /** The "Moments quick post" widget, which also shows the latest moment and so shares the same snapshot. */
+  fun quickIds(c: Context): IntArray = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, MomentsQuickWidgetReceiver::class.java)) ?: IntArray(0)
+  fun hasWidgets(c: Context) = widgetIds(c).isNotEmpty() || quickIds(c).isNotEmpty()
   fun prefs(c: Context): SharedPreferences = c.getSharedPreferences(KEY, Context.MODE_PRIVATE)
   private fun dir(c: Context) = File(c.noBackupFilesDir, "moments-widget").apply { mkdirs() }
   private fun snapshotFile(c: Context) = AtomicFile(File(dir(c), "snapshot.json"))
@@ -232,6 +248,17 @@ private object MomentsStore {
       val skew = if (serverMs > 0L) now - serverMs else 0L
       val list = json.optJSONArray("posts") ?: JSONArray().apply { json.optJSONObject("post")?.let { put(it) } }
       val host = Uri.parse(endpoint).host
+      // Last good avatar per author: a failed avatar download (flaky network, a
+      // filtered host, a new ?v= URL) keeps showing the cached photo, not the initial.
+      val previousAvatars = HashMap<String, String>()
+      synchronized(lock) { readSnapshot(c) }?.optJSONArray("posts")?.let { old ->
+        for (i in 0 until old.length()) {
+          val item = old.optJSONObject(i) ?: continue
+          val author = item.text("author_id")?.takeIf { it.matches(ID) } ?: continue
+          val name = item.text("avatar")?.takeIf { it.matches(AVATAR_FILE) } ?: continue
+          if (File(dir(c), name).length() > 0L) previousAvatars[author] = name
+        }
+      }
       val fresh = JSONArray()
       var wanted = 0
       for (i in 0 until minOf(list.length(), MAX_POSTS)) {
@@ -246,10 +273,14 @@ private object MomentsStore {
           if (runCatching { download(post.optString("image_url"), host, file) }.isFailure) continue
         }
         val item = JSONObject().put("id", id).put("author", post.optString("author")).put("kind", post.optString("kind")).put("expires_ms", expires)
-        // Author avatar (newer servers only). Any failure falls back to the initial.
+        val authorId = post.text("author_id")?.takeIf { it.matches(ID) }
+        authorId?.let { item.put("author_id", it) }
+        // Author avatar (newer servers only). On failure: the author's last cached
+        // avatar, else the initial on a filled circle.
         post.text("avatar_url")?.let { url ->
           val avatar = avatarFile(c, url)
           if ((avatar.exists() && avatar.length() > 0L) || runCatching { downloadAvatar(url, host, avatar) }.isSuccess) item.put("avatar", avatar.name)
+          else authorId?.let { previousAvatars[it] }?.let { item.put("avatar", it) }
         }
         post.text("avatar_color")?.takeIf { it.matches(HEX_COLOR) }?.let { item.put("avatar_color", it) }
         post.text("avatar_ink")?.takeIf { it.matches(HEX_COLOR) }?.let { item.put("avatar_ink", it) }
@@ -353,11 +384,12 @@ private object MomentsStore {
     return runCatching { JSONObject(String(file.readFully(), Charsets.UTF_8)) }.getOrNull()
   }
 
-  /** Draws the newest non-expired cached moment, or a clear signed-out / empty / error / loading state. */
-  fun render(c: Context) {
-    val ids = widgetIds(c)
-    if (ids.isEmpty()) return
-    val now = System.currentTimeMillis()
+  /** What both widgets draw, read once per render from the local snapshot only. */
+  private class Scene(val post: JSONObject?, val photo: Bitmap?, val avatar: Bitmap?, val title: String, val lines: List<String>) {
+    fun recycle() { photo?.recycle(); avatar?.recycle() }
+  }
+
+  private fun scene(c: Context, now: Long): Scene {
     var shown: JSONObject? = null
     var bitmap: Bitmap? = null
     var avatarBitmap: Bitmap? = null
@@ -392,35 +424,115 @@ private object MomentsStore {
         else { title = "Loading moments"; lines = listOf("Your circle, right here.") }
       }
     }
-    val post = shown
-    val photo = bitmap
-    val avatar = avatarBitmap
+    return Scene(shown, bitmap, avatarBitmap, title, lines)
+  }
+
+  /** Draws the newest non-expired cached moment, or a clear signed-out / empty / error / loading state, on both widgets. */
+  fun render(c: Context) {
+    val ids = widgetIds(c)
+    val quick = quickIds(c)
+    if (ids.isEmpty() && quick.isEmpty()) return
+    val scene = scene(c, System.currentTimeMillis())
+    val post = scene.post
     // Re-render right after the shown moment expires so it never lingers.
     val alarm = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     if (post != null) expiryIntent(c, PendingIntent.FLAG_UPDATE_CURRENT)?.let { runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, post.optLong("expires_ms") + 1_000L, it) } }
     else expiryIntent(c, PendingIntent.FLAG_NO_CREATE)?.let { alarm.cancel(it) }
 
     val link = "drink2://moments" + (if (post != null) "/${post.optString("id")}" else "")
-    val description = if (post != null) "Moment from ${post.optString("author")}. Tap to open." else "$title. ${lines.joinToString(" ")}"
+    val description = if (post != null) "Moment from ${post.optString("author")}. Tap to open." else "${scene.title}. ${scene.lines.joinToString(" ")}"
     try {
-      for (size in intArrayOf(maxTileSize(c), TILE_PX_FALLBACK)) {
-        val tile = drawTile(size, photo, avatar, post, title, lines)
+      if (ids.isNotEmpty()) renderPhotoWidgets(c, ids, scene, link, description)
+      if (quick.isNotEmpty()) renderQuickWidgets(c, quick, scene, link, description)
+    } finally { scene.recycle() }
+  }
+
+  private fun openApp(c: Context, requestCode: Int, link: String): PendingIntent {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link), c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    return PendingIntent.getActivity(c, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+  }
+
+  private fun renderPhotoWidgets(c: Context, ids: IntArray, scene: Scene, link: String, description: String) {
+    val manager = AppWidgetManager.getInstance(c)
+    for (size in intArrayOf(maxTileSize(c), TILE_PX_FALLBACK)) {
+      val tile = drawTile(c, size, scene, light = false, radius = 84f)
+      try {
+        for (id in ids) {
+          val views = RemoteViews(c.packageName, R.layout.moments_widget)
+          views.setImageViewBitmap(R.id.moments_photo, tile)
+          views.setContentDescription(R.id.moments_photo, description)
+          views.setOnClickPendingIntent(R.id.moments_root, openApp(c, id, link))
+          manager.updateAppWidget(id, views)
+        }
+        return
+      } catch (_: Exception) {
+        // Usually TransactionTooLargeException: retry once with a smaller tile.
+      } finally { tile.recycle() }
+    }
+  }
+
+  /**
+   * Quick post layouts, keyed by the smallest size (dp) each one needs. Android 12+
+   * receives all of them at once and picks the closest fit itself while the user
+   * resizes; older versions get the one [quickLayoutFor] picks from the options.
+   */
+  private enum class QuickLayout(val layout: Int, val minWidth: Float, val minHeight: Float) {
+    ICONS(R.layout.moments_quick_widget_icons, 100f, 40f),
+    ROW(R.layout.moments_quick_widget_row, 180f, 40f),
+    STACK(R.layout.moments_quick_widget_stack, 100f, 108f),
+    WIDE(R.layout.moments_quick_widget_wide, 220f, 108f),
+  }
+
+  private fun quickLayoutFor(widthDp: Int, heightDp: Int): QuickLayout = when {
+    widthDp <= 0 || heightDp <= 0 -> QuickLayout.WIDE
+    heightDp >= QuickLayout.STACK.minHeight -> if (widthDp >= QuickLayout.WIDE.minWidth) QuickLayout.WIDE else QuickLayout.STACK
+    widthDp >= QuickLayout.ROW.minWidth -> QuickLayout.ROW
+    else -> QuickLayout.ICONS
+  }
+
+  private fun renderQuickWidgets(c: Context, ids: IntArray, scene: Scene, link: String, description: String) {
+    val manager = AppWidgetManager.getInstance(c)
+    val camera = drawLabel(c, "Camera", Color.WHITE)
+    val upload = drawLabel(c, "Upload", INK)
+    try {
+      for (size in intArrayOf(minOf(maxTileSize(c), QUICK_FRAME_PX), TILE_PX_FALLBACK)) {
+        val frame = drawTile(c, size, scene, light = true, radius = 64f)
         try {
-          val manager = AppWidgetManager.getInstance(c)
           for (id in ids) {
-            val views = RemoteViews(c.packageName, R.layout.moments_widget)
-            views.setImageViewBitmap(R.id.moments_photo, tile)
-            views.setContentDescription(R.id.moments_photo, description)
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link), c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            views.setOnClickPendingIntent(R.id.moments_root, PendingIntent.getActivity(c, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            val views = if (Build.VERSION.SDK_INT >= 31) {
+              RemoteViews(QuickLayout.values().associate { SizeF(it.minWidth, it.minHeight) to quickViews(c, id, it, frame, camera, upload, link, description) })
+            } else {
+              // Portrait reports min width x max height; landscape the reverse.
+              val options = manager.getAppWidgetOptions(id)
+              val landscape = c.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+              val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+              val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+              quickViews(c, id, quickLayoutFor(width, height), frame, camera, upload, link, description)
+            }
             manager.updateAppWidget(id, views)
           }
           return
         } catch (_: Exception) {
-          // Usually TransactionTooLargeException: retry once with a smaller tile.
-        } finally { tile.recycle() }
+          // Usually TransactionTooLargeException: retry once with a smaller frame.
+        } finally { frame.recycle() }
       }
-    } finally { photo?.recycle(); avatar?.recycle() }
+    } finally { camera.recycle(); upload.recycle() }
+  }
+
+  private fun quickViews(c: Context, id: Int, layout: QuickLayout, frame: Bitmap, camera: Bitmap, upload: Bitmap, link: String, description: String): RemoteViews {
+    val views = RemoteViews(c.packageName, layout.layout)
+    views.setOnClickPendingIntent(R.id.quick_camera, openApp(c, id, CAMERA_LINK))
+    views.setOnClickPendingIntent(R.id.quick_upload, openApp(c, id, UPLOAD_LINK))
+    if (layout != QuickLayout.ICONS) {
+      views.setImageViewBitmap(R.id.quick_camera_label, camera)
+      views.setImageViewBitmap(R.id.quick_upload_label, upload)
+    }
+    if (layout == QuickLayout.WIDE) {
+      views.setImageViewBitmap(R.id.quick_frame, frame)
+      views.setContentDescription(R.id.quick_frame, description)
+      views.setOnClickPendingIntent(R.id.quick_frame, openApp(c, id, link))
+    }
+    return views
   }
 
   private fun maxTileSize(c: Context): Int {
@@ -430,58 +542,109 @@ private object MomentsStore {
     return minOf(TILE_PX, kotlin.math.sqrt(.5 * mode.physicalWidth * mode.physicalHeight).toInt()).coerceAtLeast(96)
   }
 
-  private fun drawTile(size: Int, bitmap: Bitmap?, avatar: Bitmap?, post: JSONObject?, title: String, lines: List<String>): Bitmap {
+  /**
+   * Manrope from res/font. RemoteViews inflate app layouts in a restricted context
+   * that ignores android:fontFamily="@font/...", so every widget word is drawn
+   * into a bitmap here instead. Resources.getFont needs API 26; older phones
+   * (minSdk 24) fall back to the closest system face.
+   */
+  private val typefaces = java.util.concurrent.ConcurrentHashMap<Int, Typeface>()
+  private fun font(c: Context, res: Int, fallback: String): Typeface = typefaces.getOrPut(res) {
+    (if (Build.VERSION.SDK_INT >= 26) runCatching { c.resources.getFont(res) }.getOrNull() else null) ?: Typeface.create(fallback, Typeface.NORMAL)
+  }
+
+  /** A pill label: text in Manrope SemiBold, 14dp, in a 20dp-tall bitmap the layout scales by height. */
+  private fun drawLabel(c: Context, text: String, color: Int): Bitmap {
+    val metrics = c.resources.displayMetrics
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+      this.color = color; textSize = 14f * metrics.density; typeface = font(c, R.font.manrope_semibold, "sans-serif-medium")
+    }
+    val height = kotlin.math.ceil(LABEL_DP * metrics.density).toInt().coerceAtLeast(1)
+    val width = kotlin.math.ceil(paint.measureText(text)).toInt() + 2
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    bitmap.density = metrics.densityDpi
+    Canvas(bitmap).drawText(text, 1f, height / 2f - (paint.descent() + paint.ascent()) / 2f, paint)
+    return bitmap
+  }
+
+  private fun drawTile(c: Context, size: Int, scene: Scene, light: Boolean, radius: Float): Bitmap {
+    val bitmap = scene.photo
+    val post = scene.post
     val tile = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(tile)
     canvas.scale(size / 600f, size / 600f)
     val bounds = RectF(0f, 0f, 600f, 600f)
-    canvas.clipPath(Path().apply { addRoundRect(bounds, 84f, 84f, Path.Direction.CW) })
-    canvas.drawColor(Color.rgb(20, 20, 20))
+    canvas.clipPath(Path().apply { addRoundRect(bounds, radius, radius, Path.Direction.CW) })
+    canvas.drawColor(if (light && bitmap == null) SURFACE else Color.rgb(20, 20, 20))
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 44f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 44f; typeface = font(c, R.font.manrope_semibold, "sans-serif-medium") }
     if (bitmap != null) {
       val side = minOf(bitmap.width, bitmap.height)
       val left = (bitmap.width - side) / 2; val top = (bitmap.height - side) / 2
       canvas.drawBitmap(bitmap, Rect(left, top, left + side, top + side), bounds, paint)
       paint.shader = LinearGradient(0f, 360f, 0f, 600f, intArrayOf(Color.TRANSPARENT, 0xC9000000.toInt()), null, Shader.TileMode.CLAMP)
       canvas.drawRect(bounds, paint)
+      paint.shader = null
       val author = post?.optString("author")?.trim() ?: ""
-      drawAuthorChip(canvas, avatar, author, post)
+      drawAuthorChip(c, canvas, scene.avatar, author, post)
       label.textSize = 38f
       label.setShadowLayer(6f, 0f, 1f, 0x66000000)
       canvas.drawText(TextUtils.ellipsize(author, label, 426f, TextUtils.TruncateAt.END).toString(), 126f, 545f, label)
       label.clearShadowLayer()
-      if (post?.optString("kind") == "video") { label.textSize = 40f; canvas.drawText("▶", 504f, 88f, label) }
+      if (post?.optString("kind") == "video") {
+        // Play badge: a drawn triangle, never a glyph that could render as an emoji.
+        val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
+        canvas.drawCircle(530f, 70f, 34f, badge)
+        badge.color = Color.WHITE
+        canvas.drawPath(Path().apply { moveTo(520f, 52f); lineTo(520f, 88f); lineTo(550f, 70f); close() }, badge)
+      }
     } else {
       label.textAlign = Paint.Align.CENTER; label.textSize = 52f
-      val top = 300f - lines.size * 22f
-      canvas.drawText(TextUtils.ellipsize(title, label, 520f, TextUtils.TruncateAt.END).toString(), 300f, top, label)
-      label.textSize = 30f; label.color = 0xFFAFAFAB.toInt()
-      lines.forEachIndexed { index, line -> canvas.drawText(TextUtils.ellipsize(line, label, 520f, TextUtils.TruncateAt.END).toString(), 300f, top + 56f + index * 42f, label) }
+      label.color = if (light) INK else Color.WHITE
+      label.typeface = font(c, R.font.manrope_bold, "sans-serif-medium")
+      val top = 300f - scene.lines.size * 22f
+      canvas.drawText(TextUtils.ellipsize(scene.title, label, 520f, TextUtils.TruncateAt.END).toString(), 300f, top, label)
+      label.textSize = 30f; label.color = if (light) MUTED else 0xFFAFAFAB.toInt()
+      label.typeface = font(c, R.font.manrope_medium, "sans-serif")
+      scene.lines.forEachIndexed { index, line -> canvas.drawText(TextUtils.ellipsize(line, label, 520f, TextUtils.TruncateAt.END).toString(), 300f, top + 56f + index * 42f, label) }
+      if (light) {
+        // Hairline edge so the light frame reads as a frame on the white widget.
+        val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f; color = LINE }
+        canvas.drawRoundRect(RectF(2f, 2f, 598f, 598f), radius - 2f, radius - 2f, edge)
+      }
     }
     return tile
   }
 
-  /** Small author avatar in the bottom-left corner (~1/10 of the tile) with a thin white ring and a soft shadow; initial when there is no photo. */
-  private fun drawAuthorChip(canvas: Canvas, avatar: Bitmap?, author: String, post: JSONObject?) {
+  /** Small author avatar in the bottom-left corner (~1/10 of the tile) with a thin white ring and a soft shadow; the initial on a filled circle when there is no photo. */
+  private fun drawAuthorChip(c: Context, canvas: Canvas, avatar: Bitmap?, author: String, post: JSONObject?) {
     val cx = 80f; val cy = 532f; val r = 30f
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    paint.color = 0x40000000; canvas.drawCircle(cx, cy + 2f, r + 6f, paint)
+    val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40000000 }
+    canvas.drawCircle(cx, cy + 2f, r + 6f, shadow)
     if (avatar != null) {
-      canvas.drawBitmap(avatar, null, RectF(cx - r, cy - r, cx + r, cy + r), paint)
+      // A fresh, fully opaque paint: drawBitmap applies the paint's alpha, and the
+      // old shared paint still carried the 25% shadow alpha, which left the photo
+      // almost invisible inside the ring (the "hollow" avatar).
+      val photo = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+      // Clip as well, in case a cached avatar predates the circle crop.
+      canvas.save()
+      canvas.clipPath(Path().apply { addCircle(cx, cy, r, Path.Direction.CW) })
+      canvas.drawBitmap(avatar, null, RectF(cx - r, cy - r, cx + r, cy + r), photo)
+      canvas.restore()
     } else {
       val fill = post?.text("avatar_color")?.let { runCatching { Color.parseColor(it) }.getOrNull() }
       val ink = post?.text("avatar_ink")?.let { runCatching { Color.parseColor(it) }.getOrNull() }
-      paint.color = fill ?: Color.rgb(58, 58, 60); canvas.drawCircle(cx, cy, r, paint)
+      val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill ?: Color.rgb(58, 58, 60) }
+      canvas.drawCircle(cx, cy, r, disc)
       val initial = if (author.isEmpty()) "?" else author.substring(0, author.offsetByCodePoints(0, 1)).uppercase()
       val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = if (fill != null) ink ?: Color.rgb(40, 40, 40) else Color.WHITE
-        textSize = 30f; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textSize = 30f; textAlign = Paint.Align.CENTER; typeface = font(c, R.font.manrope_semibold, "sans-serif-medium")
       }
       canvas.drawText(initial, cx, cy - (text.descent() + text.ascent()) / 2f, text)
     }
-    paint.style = Paint.Style.STROKE; paint.strokeWidth = 3.5f; paint.color = 0xF2FFFFFF.toInt()
-    canvas.drawCircle(cx, cy, r, paint)
+    val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3.5f; color = 0xF2FFFFFF.toInt() }
+    canvas.drawCircle(cx, cy, r, ring)
   }
 
   private fun java.io.InputStream.readBytesLimited(limit: Int): ByteArray {
@@ -494,13 +657,31 @@ private object MomentsStore {
 
 class MomentsWidgetReceiver : AppWidgetProvider() {
   override fun onEnabled(c: Context) { MomentsStore.schedule(c) }
-  override fun onDisabled(c: Context) { MomentsStore.cancel(c) }
+  // The quick post widget shows the same snapshot: keep refreshing while one remains.
+  override fun onDisabled(c: Context) { if (!MomentsStore.hasWidgets(c)) MomentsStore.cancel(c) }
   override fun onUpdate(c: Context, manager: AppWidgetManager, ids: IntArray) { MomentsStore.render(c); MomentsStore.schedule(c) }
   override fun onAppWidgetOptionsChanged(c: Context, manager: AppWidgetManager, id: Int, options: Bundle) { MomentsStore.render(c) }
   override fun onReceive(c: Context, intent: Intent) {
     super.onReceive(c, intent)
     when (intent.action) {
       MomentsStore.EXPIRE -> { MomentsStore.render(c); MomentsStore.schedule(c, replace = true) }
+      Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> { MomentsStore.render(c); MomentsStore.schedule(c) }
+    }
+  }
+}
+/**
+ * "Moments quick post": Camera and Upload pills that deep-link into the app, plus
+ * the latest moment in a frame when there is room. Responsive: see QuickLayout.
+ */
+class MomentsQuickWidgetReceiver : AppWidgetProvider() {
+  override fun onEnabled(c: Context) { MomentsStore.schedule(c) }
+  override fun onDisabled(c: Context) { if (!MomentsStore.hasWidgets(c)) MomentsStore.cancel(c) }
+  override fun onUpdate(c: Context, manager: AppWidgetManager, ids: IntArray) { MomentsStore.render(c); MomentsStore.schedule(c) }
+  // Before Android 12 the layout is chosen from these sizes; 12+ also re-renders harmlessly.
+  override fun onAppWidgetOptionsChanged(c: Context, manager: AppWidgetManager, id: Int, options: Bundle) { MomentsStore.render(c) }
+  override fun onReceive(c: Context, intent: Intent) {
+    super.onReceive(c, intent)
+    when (intent.action) {
       Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> { MomentsStore.render(c); MomentsStore.schedule(c) }
     }
   }
@@ -554,7 +735,7 @@ class Drink2MomentsModule(private val c: ReactApplicationContext) : ReactContext
       try {
         val map = Arguments.createMap()
         map.putBoolean("configured", MomentsStore.configuredFor(c, owner))
-        map.putInt("widgets", MomentsStore.widgetIds(c).size)
+        map.putInt("widgets", MomentsStore.widgetIds(c).size + MomentsStore.quickIds(c).size)
         promise.resolve(map)
       } catch (e: Exception) { promise.reject("MOMENTS_WIDGET", e.message, e) }
     }

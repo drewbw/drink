@@ -191,7 +191,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         'Stock a spirit and a mixer and the cocktails you can pour appear on their own. Add your own drinks and house cocktails too.',
         '**Let guests order anything** opens the full menu to guests.',
         '**Stock presets** apply a whole bar in one tap. Save your own to reuse at every event.',
-        '**Auto quantity** sets bottle counts for you, with an adjustable usage rate.',
+        '**Auto quantity** keeps stock levels up to date for you, with an adjustable usage rate.',
       ] },
       { type: 'sub', text: 'Coffee' },
       { type: 'p', text: 'Add espresso beans and a milk in the Coffee section to switch the coffee menu on for guests.' },

@@ -5,7 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
 import { LinearGradient } from 'expo-linear-gradient';
-import { CARD_EDGE, CARD_PARALLAX, PAGER, PAGE_SIDE, PAGE_SPRING, SWIPE, chatCardOffset, pageClosers, pageCommits, pageOffset, pagePhase, quietPageTransition, type SidePage } from '../lib/homeSwipe';
+import { CARD_EDGE, CARD_LANDED_AT, CARD_PARALLAX, CARD_SPRING, PAGER, PAGE_SIDE, PAGE_SPRING, SWIPE, chatCardOffset, pageClosers, pageCommits, pageOffset, pagePhase, quietPageTransition, type SidePage } from '../lib/homeSwipe';
+import { SHEET_CONTENT_TRAIL, SHEET_EXIT, SHEET_FLING, SHEET_FLING_MAX_VELOCITY, SHEET_PAGE_SKIRT, SHEET_PAGE_SPRING, SHEET_SNAP_BACK } from '../lib/modalTransition';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { colors } from '../theme';
 
@@ -41,6 +42,9 @@ export function SwipePage({ name, navigation, enabled = true, onClose, children 
   const side = PAGE_SIDE[name];
   const leaving = useSharedValue(false);
   const start = useSharedValue(0);
+  // On its way out or parked off screen, its content stops taking touches at once (the route itself only pops when the move ends).
+  const [passThrough, setPassThrough] = useState(false);
+  useAnimatedReaction(() => leaving.value || offset.value > .999, (now, was) => { if (now !== was) scheduleOnRN(setPassThrough, now); }, [leaving, offset]);
   const closeRef = useRef(onClose); closeRef.current = onClose;
   // Once per page instance: a second pop from a page that is already leaving could take Home with it.
   const closed = useRef(false);
@@ -130,7 +134,7 @@ export function SwipePage({ name, navigation, enabled = true, onClose, children 
   const drift = name === 'Chats';
   const slide = useAnimatedStyle(() => ({ transform: [{ translateX: side * width * offset.value - (drift ? CARD_PARALLAX * width * (1 - chatCardOffset.value) : 0) }] }));
   if (!PAGER) return <>{children}</>;
-  return <GestureHandlerRootView style={styles.fill}>
+  return <GestureHandlerRootView pointerEvents={passThrough ? 'none' : 'auto'} style={styles.fill}>
     <GestureDetector gesture={pan}>
       <Reanimated.View collapsable={false} style={[styles.fill, slide]}>
         {children}
@@ -171,16 +175,31 @@ function exitTo(from: number, velocity: number, travel: number, reduced: boolean
   return withTiming(1, { duration, easing: EXIT_EASE }, finish);
 }
 
+/**
+ * The spring that takes a card fully off the right edge (the same one it arrives on, so leaving is its exact reverse)
+ * and calls `done` once it is there. `velocity` is the release speed toward the exit, in card-widths per second.
+ */
+function cardExit(velocity: number, reduced: boolean, done: () => void) {
+  'worklet';
+  const finish = () => { 'worklet'; scheduleOnRN(done); };
+  return reduced ? withTiming(1, { duration: 140 }, finish) : withSpring(1, { ...CARD_SPRING, velocity }, finish);
+}
+/** A card also slides off when a navigate goes back to a screen below it (e.g. Message on a profile opened from that chat). */
+const CARD_BACK_ACTIONS = new Set([...BACK_ACTIONS, 'NAVIGATE']);
+
 type SheetNavigation = PageNavigation & { setOptions: (options: { animation: 'slide_from_bottom' }) => void };
 
 /**
  * Join / Create event as a sheet over Home (Android). The route is a transparent modal with no native animation,
  * so the screen underneath stays drawn and this sheet moves itself on the UI thread:
- *  - it springs up on mount, with a scrim fading in underneath from the same value;
+ *  - it springs up on mount on SHEET_PAGE_SPRING (lib/modalTransition): translateY only, landing ~1.7% past rest
+ *    and settling, with a skirt of the page's colour below it so no gap ever shows, and a scrim fading in
+ *    underneath linearly from the same value; the content inside trails the page by a few px and settles a beat
+ *    after it;
  *  - backing out (back arrow, system back, popTo) holds the pop, slides the sheet fully off the bottom (shadow
  *    included) on an accelerating curve, and lets the pop through the frame it is gone: no rest-threshold wait;
- *  - a drag down from the header band follows the finger and, on release, either flings off at the finger's
- *    speed or springs back.
+ *  - a drag down from the header band follows the finger 1:1 (never above its resting place) and, on release,
+ *    either springs off carrying the finger's speed or springs back from it.
  * Other removals (replaced by the event it just created, a reset) keep the native slide as before.
  * Elsewhere it renders its children as they are (iOS: native sheet slide with its own swipe down).
  */
@@ -195,6 +214,12 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
   const offset = useSharedValue(PAGER ? 1 : 0);
   const leaving = useSharedValue(false);
   const start = useSharedValue(0);
+  // On its way out, its content stops taking touches at once (the route itself only pops when the move ends).
+  const [passThrough, setPassThrough] = useState(false);
+  useAnimatedReaction(() => leaving.value, (now, was) => { if (now !== was) scheduleOnRN(setPassThrough, now); }, [leaving]);
+  // A follower that chases the page on a softer spring: the content's few-px lag is the gap between the two.
+  const trail = useSharedValue(PAGER ? 1 : 0);
+  useAnimatedReaction(() => offset.value, (value) => { trail.value = withSpring(value, SHEET_CONTENT_TRAIL.spring); }, [offset, trail]);
   // Set once the sheet's own drag has taken it off screen: the pop that follows goes straight through.
   const released = useRef(false);
   const closeSelf = () => {
@@ -204,7 +229,7 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
   };
   useLayoutEffect(() => {
     if (!PAGER) return;
-    offset.value = reducedRef.current ? withTiming(0, { duration: 160 }) : withSpring(0, PAGE_SPRING);
+    offset.value = reducedRef.current ? withTiming(0, { duration: 160 }) : withSpring(0, SHEET_PAGE_SPRING);
     const off = navigation.addListener('beforeRemove', (event) => {
       if (released.current) return;
       event.preventDefault();
@@ -217,7 +242,10 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
         return;
       }
       cancelAnimation(offset);
-      offset.value = exitTo(offset.value, 0, travelRef.current, reducedRef.current, finish);
+      // The same soft glide as the modal sheets' close, visible the whole way down.
+      offset.value = reducedRef.current
+        ? exitTo(offset.value, 0, travelRef.current, true, finish)
+        : withTiming(1, { duration: SHEET_EXIT.glide.duration, easing: Easing.bezier(...SHEET_EXIT.glide.curve) }, () => { scheduleOnRN(finish); });
     });
     return off;
   }, [navigation, offset, leaving]);
@@ -230,35 +258,49 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
     onActivate: () => {
       if (leaving.value) return;
       cancelAnimation(offset);
+      // Grabbed mid-landing (slightly past rest): pick it up exactly where it is, no jump.
       start.value = offset.value;
     },
     onUpdate: (event) => {
       if (leaving.value) return;
-      offset.value = Math.min(1, Math.max(0, start.value + event.translationY / travel));
+      // 1:1 with the finger, never higher than where it was picked up or its resting place.
+      offset.value = Math.min(1, Math.max(Math.min(0, start.value), start.value + event.translationY / travel));
     },
     onDeactivate: (event) => {
       if (leaving.value) return;
       const velocity = event.canceled ? 0 : event.velocityY;
       if (pageCommits(offset.value, velocity)) {
         leaving.value = true;
-        offset.value = exitTo(offset.value, velocity, travel, reduced, closeSelf);
+        // One spring off the bottom carrying the finger's speed; clamped, so it ends the frame it is off screen.
+        offset.value = reduced
+          ? exitTo(offset.value, velocity, travel, reduced, closeSelf)
+          : withSpring(1, { ...SHEET_FLING, velocity: Math.min(SHEET_FLING_MAX_VELOCITY, velocity / travel) }, () => { scheduleOnRN(closeSelf); });
       } else {
-        offset.value = withSpring(0, { ...PAGE_SPRING, velocity: velocity / travel });
+        offset.value = withSpring(0, { ...SHEET_SNAP_BACK, velocity: velocity / travel });
       }
     },
   });
 
-  const slide = useAnimatedStyle(() => ({ transform: [{ translateY: travel * offset.value }] }));
-  const scrim = useAnimatedStyle(() => ({ opacity: .28 * (1 - offset.value) }));
+  // Transform only: one translateY from one value (slightly negative on the landing's overshoot, which the skirt
+  // covers), and the scrim is that same value linearly.
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateY: travel * Math.min(1, offset.value) }] }));
+  // Soft-clamped to SHEET_CONTENT_TRAIL.max px, so it never detaches however fast the page moves.
+  const content = useAnimatedStyle(() => {
+    const lag = reduced ? 0 : (trail.value - offset.value) * travel;
+    return { transform: [{ translateY: SHEET_CONTENT_TRAIL.max * Math.tanh(lag / SHEET_CONTENT_TRAIL.max) }] };
+  });
+  const scrim = useAnimatedStyle(() => ({ opacity: .28 * (1 - Math.min(1, Math.max(0, offset.value))) }));
   if (!PAGER) return <>{children}</>;
-  return <GestureHandlerRootView style={styles.fill}>
+  return <GestureHandlerRootView pointerEvents={passThrough ? 'none' : 'auto'} style={styles.fill}>
     <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.scrim, scrim]} />
     <GestureDetector gesture={pan}>
       <Reanimated.View collapsable={false} style={[styles.fill, styles.sheet, slide]}>
         <View pointerEvents="none" style={styles.edgeTop}>
           <LinearGradient colors={['rgba(17,17,15,0)', 'rgba(17,17,15,0.10)']} style={StyleSheet.absoluteFill} />
         </View>
-        {children}
+        <View pointerEvents="none" style={styles.skirt} />
+        {/* Clipped to the page, so trailing content never shows past its top edge. */}
+        <View style={styles.clip}><Reanimated.View style={[styles.fill, content]}>{children}</Reanimated.View></View>
       </Reanimated.View>
     </GestureDetector>
   </GestureHandlerRootView>;
@@ -285,23 +327,25 @@ let cardOwner: object | null = null;
 /**
  * A conversation as an iOS-style card (Android). The route is a transparent modal with no native animation, so
  * the inbox stays drawn underneath and this card moves itself on the UI thread, one shared value for everything:
- *  - mount: springs in from the right from the very first frame (critically damped, ~280ms), with the screen
- *    beneath dimming and (Messages) drifting back 30%;
- *  - back of any kind (arrow, system back, popTo): held, the card slides off the right on an accelerating curve,
- *    and the pop goes through the frame it is gone;
- *  - a swipe from the left edge follows the finger, interrupts an arrival, and on release flings off at the
- *    finger's speed or springs back.
- * JS hears about it only when the card has landed (useCardLanded) or left. Elsewhere it renders its children.
+ *  - mount: springs in from the right from the very first frame (CARD_SPRING: critically damped, ~250ms), with
+ *    the screen beneath dimming and (Messages, Home) drifting back 30%;
+ *  - back of any kind (arrow, system back, popTo, a navigate back to a screen below): held, the card springs off
+ *    the right on the same spring (the arrival in reverse), and the pop goes through the frame it is gone;
+ *  - a swipe from the left edge follows the finger 1:1, interrupts an arrival, and on release springs off or back
+ *    carrying the finger's speed.
+ * JS hears about it only when the card has (all but) landed (useCardLanded) or left. Elsewhere it renders its children.
  */
 export function CardPage({ navigation, children }: { navigation: PageNavigation; children: ReactNode }) {
   const { width } = useWindowDimensions();
   const travel = width + EDGE_SHADOW;
   const reduced = useReducedMotion();
   const reducedRef = useRef(reduced); reducedRef.current = reduced;
-  const travelRef = useRef(travel); travelRef.current = travel;
   const offset = useSharedValue(PAGER ? 1 : 0);
   const leaving = useSharedValue(false);
   const start = useSharedValue(0);
+  // On its way out, its content stops taking touches at once (the route itself only pops when the move ends).
+  const [passThrough, setPassThrough] = useState(false);
+  useAnimatedReaction(() => leaving.value, (now, was) => { if (now !== was) scheduleOnRN(setPassThrough, now); }, [leaving]);
   const onTop = useSharedValue(true);
   const released = useRef(false);
   const owner = useRef({}).current;
@@ -321,6 +365,12 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
   // The screen beneath follows whichever card is on top.
   // (Reduced motion: the card only fades, so nothing drifts.)
   useAnimatedReaction(() => offset.value, (value) => { if (onTop.value) chatCardOffset.value = reduced ? 1 : value; }, [offset, onTop, reduced]);
+  // The screen inside hears "landed" a couple of frames before the spring ends (its heavier setup then lands on the
+  // card's last ~1.5%, and whatever it reveals on landing is not held back by the spring's tail).
+  const landSent = useSharedValue(false);
+  useAnimatedReaction(() => offset.value <= CARD_LANDED_AT && !leaving.value, (near) => {
+    if (near && !landSent.value) { landSent.value = true; scheduleOnRN(land); }
+  }, [offset, leaving, landSent]);
 
   useLayoutEffect(() => {
     if (!PAGER) { land(); return; }
@@ -329,19 +379,19 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
     // Started before the first paint, so the tap's very next frame is already moving.
     offset.value = reducedRef.current
       ? withTiming(0, { duration: 160 }, (finished) => { if (finished) scheduleOnRN(land); })
-      : withSpring(0, PAGE_SPRING, (finished) => { if (finished) scheduleOnRN(land); });
+      : withSpring(0, CARD_SPRING, (finished) => { if (finished) scheduleOnRN(land); });
     const offFocus = navigation.addListener('focus', () => { cardOwner = owner; onTop.value = true; chatCardOffset.value = reducedRef.current ? 1 : offset.value; });
     const offBlur = navigation.addListener('blur', () => { onTop.value = false; });
     const offRemove = navigation.addListener('beforeRemove', (event) => {
       if (released.current) return;
       // Replaced or reset away: no slide to play, let it go as it is.
-      if (!BACK_ACTIONS.has(event.data.action?.type)) { released.current = true; return; }
+      if (!CARD_BACK_ACTIONS.has(event.data.action?.type)) { released.current = true; return; }
       event.preventDefault();
       if (leaving.value) return;
       leaving.value = true;
       const finish = () => { released.current = true; navigation.dispatch(event.data.action); };
       cancelAnimation(offset);
-      offset.value = exitTo(offset.value, 0, travelRef.current, reducedRef.current, finish);
+      offset.value = cardExit(0, reducedRef.current, finish);
     });
     return () => {
       offFocus(); offBlur(); offRemove();
@@ -367,9 +417,9 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
       const velocity = event.canceled ? 0 : event.velocityX;
       if (pageCommits(offset.value, velocity)) {
         leaving.value = true;
-        offset.value = exitTo(offset.value, velocity, travel, reduced, closeSelf);
+        offset.value = cardExit(velocity / travel, reduced, closeSelf);
       } else {
-        offset.value = withSpring(0, { ...PAGE_SPRING, velocity: velocity / travel }, (finished) => { if (finished) scheduleOnRN(land); });
+        offset.value = withSpring(0, { ...CARD_SPRING, velocity: velocity / travel }, (finished) => { if (finished) scheduleOnRN(land); });
       }
     },
   });
@@ -380,7 +430,7 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
   const scrim = useAnimatedStyle(() => ({ opacity: reduced ? 0 : .14 * (1 - offset.value) }));
   if (!PAGER) return <CardContext.Provider value={signal}>{children}</CardContext.Provider>;
   return <CardContext.Provider value={signal}>
-    <GestureHandlerRootView style={styles.fill}>
+    <GestureHandlerRootView pointerEvents={passThrough ? 'none' : 'auto'} style={styles.fill}>
       <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.scrim, scrim]} />
       <GestureDetector gesture={pan}>
         <Reanimated.View collapsable={false} style={[styles.fill, styles.card, slide]}>
@@ -397,6 +447,8 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   sheet: { backgroundColor: '#FFFFFF' },
+  clip: { flex: 1, overflow: 'hidden' },
+  skirt: { position: 'absolute', left: 0, right: 0, top: '100%', height: SHEET_PAGE_SKIRT, backgroundColor: '#FFFFFF' },
   card: { backgroundColor: colors.canvas },
   scrim: { backgroundColor: '#11110F' },
   edge: { position: 'absolute', top: 0, bottom: 0, width: 18 },

@@ -1,10 +1,11 @@
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely } from '../navigation/actions';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import {
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -26,6 +27,8 @@ export function JoinEventScreen({ navigation }: Props) {
   const [code, setCode] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
+  // The camera reports the same QR several times before it closes; only the first read opens the invite.
+  const scanned = useRef(false);
 
   const join = (value = code) => {
     const normalized = extractJoinCode(value);
@@ -40,10 +43,16 @@ export function JoinEventScreen({ navigation }: Props) {
     if (!permission?.granted) {
       const result = await requestPermission();
       if (!result.granted) {
-        Alert.alert('Camera access needed', 'Allow camera access to scan an event QR code.');
+        // Once the phone stops asking, the request fails silently: offer Settings instead of a dead end.
+        if (!result.canAskAgain) Alert.alert('Camera access needed', 'Turn on camera access for drink2 in Settings to scan an event QR code, or enter the code below.', [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Open Settings', onPress: () => { void Linking.openSettings().catch(() => undefined); } },
+        ]);
+        else Alert.alert('Camera access needed', 'Allow camera access to scan an event QR code.');
         return;
       }
     }
+    scanned.current = false;
     setScannerOpen(true);
   };
 
@@ -76,14 +85,17 @@ export function JoinEventScreen({ navigation }: Props) {
               <CameraView
                 barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
                 onBarcodeScanned={({ data }) => {
+                  if (scanned.current) return;
                   const inviteToken = extractInviteToken(data);
                   if (inviteToken) {
+                    scanned.current = true;
                     setScannerOpen(false);
                     joinInvite(inviteToken, data);
                     return;
                   }
                   const scannedCode = extractJoinCode(data);
                   if (!scannedCode) return;
+                  scanned.current = true;
                   setCode(scannedCode);
                   setScannerOpen(false);
                   join(scannedCode);

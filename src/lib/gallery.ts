@@ -148,11 +148,11 @@ export async function deleteEventPhotos(eventId: string, photos: EventPhoto[]) {
   let removed = 0;
   for (const photo of [...new Map(photos.map((item) => [item.id, item])).values()]) {
     const { error } = await client.storage.from('event-photos').remove([photo.storage_path]);
-    if (error) throw new Error(`${removed} photos deleted. ${error.message}`);
+    if (error) throw new Error(`${removed} ${removed === 1 ? 'photo' : 'photos'} deleted. ${error.message}`);
     const erase = () => client.from('event_photos').delete().eq('event_id', eventId).eq('id', photo.id).select('id');
     let result = await erase();
     if (result.error) result = await erase();
-    if (result.error) throw new Error(`${removed} photos deleted. Retry to finish removing this photo: ${result.error.message}`);
+    if (result.error) throw new Error(`${removed} ${removed === 1 ? 'photo' : 'photos'} deleted. Retry to finish removing this photo: ${result.error.message}`);
     if (!result.data?.length) {
       const remaining = await client.from('event_photos').select('id').eq('event_id', eventId).eq('id', photo.id).maybeSingle();
       if (remaining.error) throw remaining.error;

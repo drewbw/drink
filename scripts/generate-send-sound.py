@@ -1,122 +1,102 @@
-"""Soft, airy "message sent" swoosh (iMessage-like), with a gentle tonal pop at the end.
+"""
+Natural "message sent" swoosh: an airy, iMessage-like quick swoop built only from filtered noise.
 
-The swoosh is white noise through a time-varying state-variable band-pass filter whose centre glides
-upward (about 600 Hz -> 3.4 kHz, exponential), so it reads as air moving away from you. Two cascaded
-band-pass stages keep it smooth and breathy rather than hissy. Its loudness follows a raised-sine swell
-that peaks a little after the middle and tails off quickly.
+No oscillators at all. White noise (fixed seed, so it is reproducible) runs through a broad
+band-pass (TPT state-variable filter, Q 1.1) whose centre glides up from 600 Hz to 3 kHz on an
+eased log curve, blended with a little high-passed "air". A smooth asymmetric envelope (quick
+raised-cosine rise, longer exponential-like tail, final raised-cosine fade that lands on exactly 0)
+shapes it. A gentle tanh soft-clip tames noise crest peaks so loudness matches the old file, then it
+is DC-blocked, top-rolled-off and normalised to a -6 dBFS peak. Mono, 44.1 kHz, 16-bit PCM WAV.
 
-Just as the swoosh peaks, a soft "pop" lands: a sine blip that glides up a few semitones (like a
-bubble leaving), with a 2 ms attack and a ~28 ms exponential decay, a whisper of second harmonic and a
-low-pass so it stays round and warm (no synth edge). Raised-cosine fades at both ends guarantee no
-clicks, and the whole thing is normalised to -6 dBFS so it sits quietly under the UI.
-
-Usage: python scripts/generate-send-sound.py assets/sounds/send.wav
+usage: python make_send_swoosh.py OUT.wav
 """
 import sys
 import wave
 import numpy as np
 
-SR = 44100
-DUR = 0.34
-rng = np.random.default_rng(20261122)
-n = int(SR * DUR)
-t = np.arange(n) / SR
+FS = 44100
+DUR = 0.26           # seconds
+PEAK_DBFS = -6.0
+F0, F1 = 600.0, 3000.0
+SWEEP_END = 0.19     # the glide reaches 3 kHz here, then holds while the tail fades
+Q = 1.1
 
-
-def one_pole_lowpass(x, cutoff):
-    a = np.exp(-2 * np.pi * cutoff / SR)
-    y = np.empty_like(x)
-    acc = 0.0
-    for i, v in enumerate(x):
-        acc = (1 - a) * v + a * acc
-        y[i] = acc
-    return y
-
-
-def svf_bandpass(x, centre, q):
-    """Chamberlin/Simper state-variable band-pass with a per-sample centre frequency."""
-    y = np.empty_like(x)
-    ic1 = ic2 = 0.0
-    k = 1.0 / q
-    for i, v in enumerate(x):
-        g = np.tan(np.pi * min(centre[i], SR * 0.45) / SR)
-        a1 = 1.0 / (1.0 + g * (g + k))
-        a2 = g * a1
-        a3 = g * a2
-        v3 = v - ic2
-        v1 = a1 * ic1 + a2 * v3
-        v2 = ic2 + a2 * ic1 + a3 * v3
-        ic1 = 2 * v1 - ic1
-        ic2 = 2 * v2 - ic2
-        y[i] = v1 * k  # unity gain at the centre
-    return y
-
-
-# --- Swoosh -------------------------------------------------------------------------------------
-SWOOSH_END = 0.27
-u = np.clip(t / SWOOSH_END, 0, 1)
-# Exponential upward glide, eased so it accelerates slightly toward the end.
-centre = 600 * (3400 / 600) ** (u ** 1.25)
+n = int(FS * DUR)
+t = np.arange(n) / FS
+rng = np.random.default_rng(20261123)
 noise = rng.standard_normal(n)
-air = svf_bandpass(svf_bandpass(noise, centre, 1.6), centre * 1.08, 2.2)
-air = one_pole_lowpass(air, 7000.0)
-# Swell: rises over ~150 ms, then falls away by ~270 ms (asymmetric raised sine).
-peak_at = 0.16
-rise = np.sin(0.5 * np.pi * np.clip(t / peak_at, 0, 1)) ** 2
-fall = np.cos(0.5 * np.pi * np.clip((t - peak_at) / (SWOOSH_END - peak_at), 0, 1)) ** 2
-swell = np.where(t < peak_at, rise, fall)
-swoosh = air * swell
-swoosh /= np.max(np.abs(swoosh))
 
-# --- Pop ----------------------------------------------------------------------------------------
-POP_AT = 0.175
-tp = np.clip(t - POP_AT, 0, None)
-on = t >= POP_AT
-f_pop = 820 * (1 + 0.32 * (1 - np.exp(-tp / 0.018)))  # glides ~5 semitones up, fast
-phase = 2 * np.pi * np.cumsum(np.where(on, f_pop, 0.0)) / SR
-pop_env = np.where(on, (1 - np.exp(-tp / 0.0022)) * np.exp(-tp / 0.028), 0.0)
-pop = pop_env * (np.sin(phase) + 0.12 * np.sin(2 * phase + 0.4))
-pop = one_pole_lowpass(pop, 3200.0)
-pop /= np.max(np.abs(pop))
+# Cutoff glide: eased (smoothstep) in log-frequency, so it sweeps evenly to the ear.
+u = np.clip(t / SWEEP_END, 0.0, 1.0)
+u = u * u * (3 - 2 * u)
+fc = F0 * (F1 / F0) ** u
 
-sig = 0.82 * swoosh + 0.34 * pop
+# Time-varying TPT state-variable filter (stable under modulation).
+bp = np.empty(n)
+hp = np.empty(n)
+ic1 = ic2 = 0.0
+k = 1.0 / Q
+for i in range(n):
+    g = np.tan(np.pi * fc[i] / FS)
+    a1 = 1.0 / (1.0 + g * (g + k))
+    a2 = g * a1
+    a3 = g * a2
+    x = noise[i]
+    v3 = x - ic2
+    v1 = a1 * ic1 + a2 * v3
+    v2 = ic2 + a2 * ic1 + a3 * v3
+    ic1 = 2 * v1 - ic1
+    ic2 = 2 * v2 - ic2
+    bp[i] = v1
+    hp[i] = x - k * v1 - v2
 
-# --- Edges and level ----------------------------------------------------------------------------
-fade_in = int(0.004 * SR)
-sig[:fade_in] *= 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, fade_in))
-fade_out = int(0.05 * SR)
-sig[-fade_out:] *= 0.5 + 0.5 * np.cos(np.linspace(0, np.pi, fade_out))
-sig -= np.mean(sig)  # no DC offset
-sig[0] = sig[-1] = 0.0
+# Mostly the moving band, a touch of high "air" that grows as it swoops away.
+air_mix = 0.06 + 0.10 * u
+sig = bp + air_mix * hp
 
-target = 10 ** (-6 / 20)
-sig *= target / np.max(np.abs(sig))
-pcm = np.round(sig * 32767).astype(np.int16)
+# Gentle one-pole low-pass (~7.5 kHz) so the noise never hisses harshly.
+a = np.exp(-2 * np.pi * 7500 / FS)
+y = np.empty(n)
+acc = 0.0
+for i in range(n):
+    acc = (1 - a) * sig[i] + a * acc
+    y[i] = acc
+sig = y
 
-out_path = sys.argv[1]
-with wave.open(out_path, 'wb') as w:
+# Asymmetric envelope: 45 ms raised-cosine rise, smooth decaying tail, 50 ms raised-cosine fade to 0.
+attack = 0.045
+fade = 0.05
+env = np.ones(n)
+rise = t < attack
+env[rise] = 0.5 - 0.5 * np.cos(np.pi * t[rise] / attack)
+tail = t >= attack
+env[tail] = np.exp(-((t[tail] - attack) / 0.11) ** 1.6)
+fade_start = DUR - fade
+f = t >= fade_start
+env[f] *= 0.5 + 0.5 * np.cos(np.pi * (t[f] - fade_start) / fade)
+sig = sig * env
+
+# DC block, soft-clip crest peaks, normalise.
+sig = sig - sig.mean() * env / env.mean()  # remove DC in proportion to the envelope (keeps ends at 0)
+sig = sig / np.max(np.abs(sig))
+sig = np.tanh(0.8 * sig) / np.tanh(0.8)
+sig = sig * (10 ** (PEAK_DBFS / 20))
+sig[0] = 0.0
+sig[-1] = 0.0
+
+pcm = np.round(sig * 32767).astype('<i2')
+with wave.open(sys.argv[1], 'wb') as w:
     w.setnchannels(1)
     w.setsampwidth(2)
-    w.setframerate(SR)
+    w.setframerate(FS)
     w.writeframes(pcm.tobytes())
 
-# --- Sanity check (read back from disk) ---------------------------------------------------------
-with wave.open(out_path, 'rb') as w:
-    frames = w.getnframes()
-    data = np.frombuffer(w.readframes(frames), dtype=np.int16).astype(np.float64) / 32768
-    print(f'rate={w.getframerate()} width={w.getsampwidth() * 8}bit channels={w.getnchannels()} duration={frames / w.getframerate():.3f}s')
-peak = np.max(np.abs(data))
-print(f'peak={20 * np.log10(peak):.2f} dBFS clipped_samples={int(np.sum(np.abs(data) >= 0.9999))}')
-print(f'first/last samples: {data[0]:.5f} / {data[-1]:.5f}')
-win = int(0.02 * SR)
-for ms in range(0, int(DUR * 1000), 20):
-    s = int(ms * SR / 1000)
-    seg = data[s:s + win]
-    rms = np.sqrt(np.mean(seg ** 2)) if seg.size else 0
-    db = 20 * np.log10(max(rms, 1e-9))
-    print(f'  t={ms:4d}ms rms={db:7.1f} dBFS ' + '#' * max(0, int((db + 60) / 2)))
-spec = np.abs(np.fft.rfft(data * np.hanning(frames)))
-freqs = np.fft.rfftfreq(frames, 1 / SR)
-centroid = np.sum(freqs * spec ** 2) / np.sum(spec ** 2)
-print(f'spectral centroid: {centroid:.0f} Hz')
-print('energy above 6 kHz: %.1f%%' % (100 * np.sum(spec[freqs > 6000] ** 2) / np.sum(spec ** 2)))
+# Report: levels, end samples, and a tonality check (largest spectral peak over the local median).
+active = sig[np.abs(sig) > 0.01]
+spec = np.abs(np.fft.rfft(sig * np.hanning(n)))
+med = np.convolve(spec, np.ones(101) / 101, mode='same')
+ratio = np.max(spec[50:] / np.maximum(med[50:], 1e-12))
+print(f'samples={n} dur={n / FS * 1000:.0f}ms peak={20 * np.log10(np.max(np.abs(sig))):.2f}dBFS '
+      f'activeRMS={20 * np.log10(np.sqrt(np.mean(active ** 2))):.2f}dB '
+      f'first={pcm[:3].tolist()} last={pcm[-3:].tolist()} maxStep={np.max(np.abs(np.diff(pcm.astype(int))))} '
+      f'peakOverLocalMean={ratio:.1f}')

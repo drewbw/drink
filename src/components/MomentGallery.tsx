@@ -9,7 +9,7 @@ export function MomentGallery({ posts, refreshing, onRefresh, onMore, onOpen, in
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
   const size = (width - 20) / 3;
-  return <FlatList accessibilityLabel="Your moments gallery" data={posts} numColumns={3} keyExtractor={(post) => post.id}
+  return <FlatList keyboardShouldPersistTaps="handled" accessibilityLabel="Your moments gallery" data={posts} numColumns={3} keyExtractor={(post) => post.id}
     contentContainerStyle={[s.grid, { paddingTop: topInset + 4, paddingBottom: bottomInset + 12 }]} showsVerticalScrollIndicator={false} initialNumToRender={15} maxToRenderPerBatch={9} windowSize={5}
     refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={topInset} onEndReached={onMore} onEndReachedThreshold={.8}
     contentOffset={{ x: 0, y: initialOffset }} onScroll={(event) => onOffset(event.nativeEvent.contentOffset.y)} scrollEventThrottle={32}

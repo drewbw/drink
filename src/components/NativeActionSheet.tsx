@@ -30,7 +30,7 @@ export function NativeActionSheet({ visible, title, message, actions, onClose }:
       <MotionSurface accessibilityViewIsModal style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
         <View accessible={false} style={styles.handle} />
         <View style={styles.header}><View style={styles.copy}><Text accessibilityRole="header" style={styles.title}>{content.current.title}</Text>{content.current.message ? <Text style={styles.message}>{content.current.message}</Text> : null}</View><Pressable accessibilityLabel="Close actions" accessibilityRole="button" hitSlop={10} onPress={() => close()} style={styles.close}><Ionicons name="close" size={19} color={colors.muted} /></Pressable></View>
-        <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+        <ScrollView keyboardShouldPersistTaps="handled" bounces={false} showsVerticalScrollIndicator={false}>
           {content.current.actions.map((action, i) => <Pressable key={action.label} accessibilityRole="button" onPress={() => close(action.onPress)} style={({ pressed }) => [styles.action, i > 0 && styles.divider, pressed && styles.pressed]}>
             <View style={styles.icon}><Ionicons name={action.icon} size={20} color={action.destructive ? '#A44137' : colors.ink} /></View>
             <View style={styles.copy}><Text style={[styles.label, action.destructive && styles.destructive]}>{action.label}</Text>{action.detail ? <Text style={styles.detail}>{action.detail}</Text> : null}</View>

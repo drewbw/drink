@@ -24,7 +24,7 @@ export function EventAccessPrompts({ userId, enabled, onRemoved, onVisibleChange
       if (state === 'active') { setSnoozed(new Set()); refresh.schedule(); }
     });
     const timer = setInterval(() => { if (AppState.currentState === 'active') refresh.schedule(); }, 30_000);
-    const channel = supabase?.channel(`access-prompts-${userId}`)
+    const channel = supabase?.channel(`access-prompts-${userId}-${Math.random().toString(36).slice(2, 10)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_access_notices', filter: `user_id=eq.${userId}` }, () => refresh.schedule())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_access_requests' }, () => refresh.schedule()).subscribe();
     return () => { mounted.current = false; refresh.cancelPending(); clearInterval(timer); foreground.remove(); if (channel && supabase) void supabase.removeChannel(channel); };

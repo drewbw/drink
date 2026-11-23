@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Reanimated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { PAGER, PAGE_SPRING, PARALLAX, SWIPE, SWIPE_RETURN_SPRING, cancelPage, chatsOffset, momentsOffset, pageCommits, pagePhase, swipeCommitsOnRelease, swipeTick } from '../lib/homeSwipe';
+import { CARD_PARALLAX, PAGER, PAGE_SPRING, PARALLAX, SWIPE, SWIPE_RETURN_SPRING, cancelPage, chatCardOffset, chatsOffset, homeUnderCard, momentsOffset, pageCommits, pagePhase, swipeCommitsOnRelease, swipeTick } from '../lib/homeSwipe';
 import { useReducedMotion } from '../lib/motionPreferences';
 
 import { Entrance, SpringPressable, WiggleIcon } from '../components/Motion';
@@ -26,6 +26,8 @@ import { getMyProfile, getProfileStats } from '../lib/profile';
 import { useUnreadCounts } from '../lib/chat';
 import { GreetingReveal } from '../components/GreetingReveal';
 import { VerifiedCelebration } from '../components/VerifiedCelebration';
+import { ReviewPrompt } from '../components/ReviewPrompt';
+import { WelcomeSheet } from '../components/WelcomeSheet';
 import { getSessionUser, supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -135,11 +137,25 @@ export function HomeScreen({ navigation }: Props) {
     });
     return () => { off(); clearTimeout(timer); };
   }, [committed, dragX, navigation]));
+  // Android: a card (a conversation, a profile) opened straight over Home drifts Home back under it as it covers
+  // it, exactly like Messages under a conversation. Decided as Home loses focus, before the card has moved.
+  useEffect(() => {
+    if (!PAGER) return;
+    const offBlur = navigation.addListener('blur', () => {
+      const state = navigation.getState();
+      const home = state.routes.findIndex((route) => route.name === 'Home');
+      const above = home >= 0 ? state.routes[home + 1]?.name : undefined;
+      homeUnderCard.value = above === 'Chat' || above === 'Profile';
+    });
+    const offFocus = navigation.addListener('focus', () => { homeUnderCard.value = false; });
+    return () => { offBlur(); offFocus(); homeUnderCard.value = false; };
+  }, [navigation]);
   // Android: Home drifts away from the page coming over it and dims a touch, driven by the page's own position.
   const cardStyle = useAnimatedStyle(() => {
     if (!PAGER) return { transform: [{ translateX: dragX.value }] };
     const covered = (1 - chatsOffset.value) - (1 - momentsOffset.value);
-    return { transform: [{ translateX: reduced ? 0 : width * PARALLAX * covered }] };
+    const underCard = homeUnderCard.value ? CARD_PARALLAX * (1 - chatCardOffset.value) : 0;
+    return { transform: [{ translateX: reduced ? 0 : width * (PARALLAX * covered - underCard) }] };
   });
   const dimStyle = useAnimatedStyle(() => ({ opacity: PAGER ? .1 * Math.min(1, (1 - chatsOffset.value) + (1 - momentsOffset.value)) : 0 }));
   // Build both swipe destinations in the background while Home is showing, so a swipe opens them instantly.
@@ -203,7 +219,7 @@ export function HomeScreen({ navigation }: Props) {
     let channel: ReturnType<typeof client.channel> | null = null;
     void getSessionUser().then(({ data }) => {
       if (!active || !data.user) return;
-      channel = client.channel(`bartender-requests-${data.user.id}`)
+      channel = client.channel(`bartender-requests-${data.user.id}-${Math.random().toString(36).slice(2, 10)}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'bartender_requests', filter: `invitee_id=eq.${data.user.id}` }, () => void loadRequest())
         .subscribe();
     }).catch(() => undefined);
@@ -227,7 +243,7 @@ export function HomeScreen({ navigation }: Props) {
   return <GestureHandlerRootView style={styles.swipeBackdrop}><GestureDetector gesture={swipe}><Reanimated.View collapsable={false} style={[styles.swipeCard, cardStyle]}><SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <View style={styles.page}>
     <Entrance fade={false} delay={30}><View style={styles.header}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={styles.wordmark}>drink2</Text><SpringPressable accessibilityRole="button" accessibilityLabel={unreadMessages ? `Open messages, ${unreadMessages} unread` : 'Open messages'} onPress={() => navigation.navigate('Chats', { swipe: false })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="chatbubble-outline" size={21} color={colors.ink} />{unreadMessages ? <View style={styles.unreadBadge}><Text style={styles.unreadBadgeText}>{unreadMessages > 99 ? '99+' : unreadMessages}</Text></View> : null}</SpringPressable></View><View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><HomeMomentsEntry onPress={() => navigation.navigate('Moments')} /><SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={1} style={styles.avatar}><ProfileAvatar name={firstName} uri={avatarUrl} size={38} inverse /></SpringPressable></View></View></Entrance>
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
+    <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
     <HomeUpdateBanner />
 
     {loadError ? <SpringPressable onPress={() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }} style={{ paddingVertical: 14 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }}>Couldn’t refresh everything. Tap to retry.</Text></SpringPressable> : null}
@@ -248,6 +264,8 @@ export function HomeScreen({ navigation }: Props) {
     </ScrollView>
     </View>
     <VerifiedCelebration userId={verifiedStats?.userId} events={verifiedStats?.events ?? null} friends={verifiedStats?.friends ?? null} onViewProfile={() => navigation.navigate('Profile')} />
+    <WelcomeSheet />
+    <ReviewPrompt />
   </SafeAreaView>
     <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.swipeDim, dimStyle]} />
   </Reanimated.View></GestureDetector></GestureHandlerRootView>;

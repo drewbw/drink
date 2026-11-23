@@ -29,6 +29,16 @@ export async function markActivityRead(ids?: string[]) {
   const { error } = await withTimeout(query);
   if (error) throw error;
 }
+/**
+ * Marks the Home notifications about one moment read once it has been seen in Moments (a friend's post) or its
+ * views and reactions opened (your own post). They used to stay unread on Home for moments already looked at.
+ */
+export async function markMomentActivityRead(postId: string, kinds: readonly string[]) {
+  const { client, userId } = await clientAndUser();
+  const { error } = await withTimeout(client.from('activity_notifications').update({ read_at: new Date().toISOString() })
+    .eq('recipient', userId).is('read_at', null).in('kind', [...kinds]).eq('data->>postId', postId));
+  if (error) throw error;
+}
 /** Filter before limiting: ordinary order traffic must never bury an invitation. */
 export async function getPriorityActivity() {
   const { client, userId } = await clientAndUser();

@@ -46,6 +46,10 @@ export async function restorePersistedSession() {
     if (!refreshed.error && refreshed.data.session) {
       session = refreshed.data.session;
       observedSession = session;
+    } else if (refreshed.error && !observedSession) {
+      // The refresh token was rejected and Auth already signed out (SIGNED_OUT cleared observedSession):
+      // handing back the dead session would put a signed-out person back on Home with failing requests.
+      return null;
     }
   } catch {
     // Stay signed in while offline. Auto-refresh retries when the app returns to the foreground.

@@ -3,7 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { SmoothModal } from './SmoothModal';
+import { SheetGrip, SmoothModal } from './SmoothModal';
 import { useKeyboardInset } from './useKeyboardInset';
 import { colors, fonts } from '../theme';
 
@@ -33,7 +33,7 @@ export function CrashPadSheet({ visible, onClose, kicker, title, children, foote
     <View style={[s.host, { paddingBottom: keyboard }]}>
       <Pressable accessibilityLabel="Close sheet" onPress={dismiss} style={StyleSheet.absoluteFill} />
       <View accessibilityViewIsModal style={[s.sheet, { maxHeight: Math.max(220, height - keyboard - insets.top - 10), paddingBottom: bottomPad }]}>
-        <View style={s.grip} />
+        <SheetGrip style={s.grip} />
         <ScrollView bounces={false} contentContainerStyle={s.content} keyboardDismissMode="none" keyboardShouldPersistTaps="handled" ref={scrollRef} showsVerticalScrollIndicator={false} style={s.scroll}>
           <View style={s.head}>
             <View style={s.headCopy}>

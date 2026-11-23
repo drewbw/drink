@@ -13,6 +13,8 @@ export function setMotionModalPresented(id: object, presented: boolean) {
   if (presented) coveringModals.add(id); else coveringModals.delete(id);
   if (wasCovered !== (coveringModals.size > 0)) emit();
 }
+/** True while any SmoothModal (a sheet, popup, AppAlert dialog or celebration) is on screen. */
+export const isAnyModalPresented = () => coveringModals.size > 0;
 function subscribe(listener: () => void) {
   subscribers.add(listener);
   if (!appSubscription) {

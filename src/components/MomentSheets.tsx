@@ -1,7 +1,7 @@
 import { MotionSurface } from './MotionSurface';
 import { SmoothModal as Modal } from './SmoothModal';
 import { useKeyboardInset } from './useKeyboardInset';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,6 +10,7 @@ import { AppAlert as Alert } from '../lib/dialogs';
 import { errorText } from '../lib/errors';
 import { deleteMomentCircle, getMomentActivity, saveMomentCircle, saveMomentPreferences, setMomentRelation, type Moment, type MomentActivity, type MomentSettings } from '../lib/moments';
 import { addMomentWidget } from '../lib/momentWidget';
+import { markMomentActivityRead } from '../lib/activity';
 import { ProfileAvatar } from './ProfileAvatar';
 import { colors, fonts } from '../theme';
 
@@ -38,17 +39,19 @@ export function MomentAudience({ friends, settings, selected, audience = 'friend
   const [circleName, setCircleName] = useState('');
   const [naming, setNaming] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const available = friends.filter((friend) => !settings.relations.some((relation) => relation.target_id === friend.profile_id && relation.blocked));
   const ids = new Set(available.map((friend) => friend.profile_id));
   const allowed = selected.filter((id) => ids.has(id));
   const filtered = available.filter((friend) => `${friend.display_name} ${friend.handle}`.toLocaleLowerCase().includes(term.trim().toLocaleLowerCase()));
   const all = available.length > 0 && allowed.length === available.length;
   const save = async () => {
-    if (saving || !circleName.trim() || !allowed.length) return;
+    if (saving || savingRef.current || !circleName.trim() || !allowed.length) return;
+    savingRef.current = true;
     setSaving(true);
     try { onSettings(await saveMomentCircle(circleName.trim(), allowed)); setNaming(false); setCircleName(''); }
     catch (error) { Alert.alert('Couldn’t save circle', errorText(error)); }
-    finally { setSaving(false); }
+    finally { savingRef.current = false; setSaving(false); }
   };
   return <MomentSheet title="Share with" close={close} scroll={false}>
     <View style={s.audienceModes}>
@@ -57,7 +60,7 @@ export function MomentAudience({ friends, settings, selected, audience = 'friend
     </View>
     {audience === 'everyone' ? <><Text style={s.body}>Visible to everyone on drink2 for 7 days.</Text><Pressable accessibilityRole="button" onPress={done} style={s.primary}><Text style={s.primaryText}>Done</Text><Ionicons name="checkmark" size={18} color="#FFFFFF" /></Pressable></> : <>
     <FlatList data={filtered} keyExtractor={(friend) => friend.profile_id} style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 6 }} ListHeaderComponent={<>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.circles} contentContainerStyle={{ gap: 8 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} style={s.circles} contentContainerStyle={{ gap: 8 }}>
       <Pressable accessibilityRole="button" onPress={() => onSelected(all ? [] : available.map((friend) => friend.profile_id))} style={[s.chip, all && s.chipActive]}><Text style={[s.chipText, all && s.chipTextActive]}>All friends</Text></Pressable>
       {settings.circles.map((circle) => <Pressable key={circle.name} accessibilityRole="button" accessibilityLabel={`Select ${circle.name} circle. Long press to delete.`} onPress={() => onSelected(circle.members.filter((id) => ids.has(id)))} onLongPress={() => Alert.alert('Delete circle?', circle.name, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void deleteMomentCircle(circle.name).then(onSettings).catch((error) => Alert.alert('Couldn’t delete circle', errorText(error))); } }])} style={s.chip}><Text style={s.chipText}>{circle.name}</Text></Pressable>)}
       <Pressable accessibilityRole="button" onPress={() => setNaming((value) => !value)} style={s.chip}><Text style={s.chipText}>+ Save circle</Text></Pressable>
@@ -67,7 +70,7 @@ export function MomentAudience({ friends, settings, selected, audience = 'friend
     </>} renderItem={({ item }) => {
       const chosen = allowed.includes(item.profile_id);
       return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: chosen }} accessibilityLabel={item.display_name} onPress={() => onSelected(chosen ? allowed.filter((id) => id !== item.profile_id) : [...allowed, item.profile_id])} style={s.person}>
-        <ProfileAvatar name={item.display_name} uri={item.avatar_url} size={38} /><View style={{ flex: 1 }}><Text style={s.name}>{item.display_name}</Text></View><View style={[s.checkbox, chosen && s.checked]}>{chosen ? <Ionicons name="checkmark" size={15} color="#FFFFFF" /> : null}</View>
+        <ProfileAvatar name={item.display_name} uri={item.avatar_url} size={38} /><View style={{ flex: 1 }}><Text numberOfLines={1} style={s.name}>{item.display_name}</Text></View><View style={[s.checkbox, chosen && s.checked]}>{chosen ? <Ionicons name="checkmark" size={15} color="#FFFFFF" /> : null}</View>
       </Pressable>;
     }} ListEmptyComponent={<Text style={s.empty}>{term ? 'No friends match that name.' : 'Add a friend to share your first moment.'}</Text>} ListFooterComponent={<Pressable accessibilityRole="button" disabled={!allowed.length} onPress={() => { onSelected(allowed); done(); }} style={[s.primary, !allowed.length && { opacity: .35 }, { marginTop: 12 }]}><Text style={s.primaryText}>Done · {allowed.length}</Text><Ionicons name="checkmark" size={18} color="#FFFFFF" /></Pressable>} />
     </>}
@@ -91,11 +94,15 @@ export function MomentActivitySheet({ post, close }: { post: Moment; close: () =
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
-    void getMomentActivity(post.id).then((result) => { if (active) setPeople(result.people); }).catch(() => { if (active) setFailed(true); });
+    void getMomentActivity(post.id).then((result) => {
+      if (active) setPeople(result.people);
+      // Reactions just looked at here no longer count as unread notifications on Home.
+      void markMomentActivityRead(post.id, ['moment-reaction']).catch(() => undefined);
+    }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [post.id]);
   return <MomentSheet title="Activity" close={close} scroll={false}>
-    {failed ? <Text style={s.empty}>Couldn’t load activity. Close and try again.</Text> : people ? <FlatList data={sortActivity(people)} keyExtractor={(person) => person.id} style={{ maxHeight: 380 }} renderItem={({ item }) => <View style={s.person}><ProfileAvatar name={item.name} uri={item.avatar_url} size={38} /><View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 }}><Text style={[s.name, { flexShrink: 1 }]}>{item.name}</Text>{item.reaction ? <Text accessibilityLabel={`Reaction: ${item.reaction}`} style={s.reaction}>{item.reaction}</Text> : null}</View></View>} ListEmptyComponent={<Text style={s.empty}>No views yet</Text>} /> : <ActivityIndicator color={colors.ink} style={{ margin: 30 }} />}
+    {failed ? <Text style={s.empty}>Couldn’t load activity. Close and try again.</Text> : people ? <FlatList keyboardShouldPersistTaps="handled" data={sortActivity(people)} keyExtractor={(person) => person.id} style={{ maxHeight: 380 }} renderItem={({ item }) => <View style={s.person}><ProfileAvatar name={item.name} uri={item.avatar_url} size={38} /><View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 }}><Text numberOfLines={1} style={[s.name, { flexShrink: 1 }]}>{item.name}</Text>{item.reaction ? <Text accessibilityLabel={`Reaction: ${item.reaction}`} style={s.reaction}>{item.reaction}</Text> : null}</View></View>} ListEmptyComponent={<Text style={s.empty}>No views yet</Text>} /> : <ActivityIndicator color={colors.ink} style={{ margin: 30 }} />}
   </MomentSheet>;
 }
 
@@ -112,11 +119,11 @@ export function MomentSettingsSheet({ settings, friends, onSettings, close }: { 
     catch (error) { Alert.alert('Couldn’t update friend', errorText(error)); } finally { setBusy(false); }
   };
   return <MomentSheet title="Settings" close={close}>
-    <ScrollView style={{ maxHeight: 480 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 480 }}>
       <View style={s.settingRow}><Text style={s.name}>New moments</Text><Switch accessibilityLabel="New moment notifications" disabled={busy} value={settings.notify_posts} onValueChange={(value) => void apply({ notify_posts: value })} trackColor={{ true: '#11110F' }} /></View>
       <View style={s.settingRow}><Text style={s.name}>Reactions</Text><Switch accessibilityLabel="Reaction notifications" disabled={busy} value={settings.notify_reactions} onValueChange={(value) => void apply({ notify_reactions: value })} trackColor={{ true: '#11110F' }} /></View>
       <Pressable accessibilityRole="button" onPress={() => { void addMomentWidget().catch((error) => Alert.alert('Your home-screen widget', errorText(error))); }} style={s.settingRow}><Text style={s.name}>Add widget</Text><Ionicons name="add-outline" size={22} color={colors.ink} /></Pressable>
-      {settings.relations.filter((relation) => relation.hidden || relation.muted || relation.blocked).map((relation) => <Pressable accessibilityRole="button" disabled={busy} key={relation.target_id} onPress={() => void clearRelation(relation.target_id)} style={s.settingRow}><View><Text style={s.name}>{friends.find((friend) => friend.profile_id === relation.target_id)?.display_name ?? 'Friend'}</Text><Text style={s.meta}>{relation.blocked ? 'Blocked' : relation.hidden ? 'Hidden' : 'Muted'} · tap to restore</Text></View><Ionicons name="refresh-outline" size={18} color={colors.muted} /></Pressable>)}
+      {settings.relations.filter((relation) => relation.hidden || relation.muted || relation.blocked).map((relation) => <Pressable accessibilityRole="button" disabled={busy} key={relation.target_id} onPress={() => void clearRelation(relation.target_id)} style={s.settingRow}><View style={{ flexShrink: 1, marginRight: 12 }}><Text numberOfLines={1} style={s.name}>{friends.find((friend) => friend.profile_id === relation.target_id)?.display_name ?? 'Friend'}</Text><Text style={s.meta}>{relation.blocked ? 'Blocked' : relation.hidden ? 'Hidden' : 'Muted'} · tap to restore</Text></View><Ionicons name="refresh-outline" size={18} color={colors.muted} /></Pressable>)}
     </ScrollView>
   </MomentSheet>;
 }

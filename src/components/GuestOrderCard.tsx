@@ -28,6 +28,13 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
   const spec = coffee ? coffeeSpec : drinkSpec(request);
   const [collecting, setCollecting] = useState(false);
   const busy = useRef(false);
+  // "N min ago" is computed at render time, so re-render on a slow clock while the order is open.
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    if (done) return;
+    const timer = setInterval(() => setClock((value) => value + 1), 30000);
+    return () => clearInterval(timer);
+  }, [done]);
 
   // Progress: ordered → being made → ready/delivered, with a gentle breathing glow while it's being made.
   const progress = useSharedValue(done ? 1 : .5);
@@ -73,10 +80,10 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
 
     <View style={s.footer}>
       <Text numberOfLines={1} style={s.meta}>{[waitLabel(request.created_at), by ? `by ${by}` : null, pickup ? 'Pick up' : 'Delivery'].filter(Boolean).join('  ·  ')}</Text>
-      {pickup && done ? <Pressable accessibilityRole="button" disabled={collecting} onPress={() => { if (busy.current) return; busy.current = true; setCollecting(true); void onPickup().finally(() => { busy.current = false; setCollecting(false); }); }} style={({ pressed }) => [s.primary, pressed && s.pressed]}>
+      {pickup && done ? <Pressable accessibilityRole="button" accessibilityLabel="Got it, I have my drink" accessibilityState={{ busy: collecting }} disabled={collecting} hitSlop={6} onPress={() => { if (busy.current) return; busy.current = true; setCollecting(true); void onPickup().finally(() => { busy.current = false; setCollecting(false); }); }} style={({ pressed }) => [s.primary, pressed && s.pressed]}>
         {collecting ? <ActivityIndicator size="small" color={colors.inverse} /> : <><Ionicons name="hand-left-outline" size={15} color={colors.inverse} /><Text style={s.primaryText}>Got it</Text></>}
       </Pressable> : null}
-      {!done ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel this order" onPress={onCancel} style={({ pressed }) => [s.secondary, pressed && s.pressed]}><Text style={s.secondaryText}>Cancel</Text></Pressable> : null}
+      {!done ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel this order" hitSlop={6} onPress={onCancel} style={({ pressed }) => [s.secondary, pressed && s.pressed]}><Text style={s.secondaryText}>Cancel</Text></Pressable> : null}
     </View>
   </Reanimated.View>;
 }

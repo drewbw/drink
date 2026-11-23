@@ -11,7 +11,7 @@ import { usePostSocial } from '../lib/eventPostSocial';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { colors, fonts } from '../theme';
 import { EventPostItem } from './EventPostItem';
-import { SmoothModal } from './SmoothModal';
+import { SheetGrip, SmoothModal } from './SmoothModal';
 import { SuccessTick } from './SuccessTick';
 import { useKeyboardInset } from './useKeyboardInset';
 
@@ -176,13 +176,13 @@ export function AnnouncementSheet({ open, draft, posting, sent, onChange, onSend
     <View style={[s.sheetHost, { paddingBottom: keyboard }]}>
       <Pressable accessibilityLabel="Close announcement composer" disabled={posting} onPress={onClose} style={StyleSheet.absoluteFill} />
       <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: keyboard ? 26 : Math.max(insets.bottom, 14) + 8 }]}>
-        <View style={s.grip} />
+        <SheetGrip style={s.grip} />
         <View style={s.sheetHead}>
           <View style={s.headCopy}>
             <Text accessibilityRole="header" style={s.sheetTitle}>New announcement</Text>
             <Text style={s.sheetHint}>{hint}</Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close announcement composer" disabled={posting} onPress={onClose} style={s.closeButton}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close announcement composer" disabled={posting} hitSlop={8} onPress={onClose} style={s.closeButton}>
             <Ionicons name="close" size={20} color={colors.ink} />
           </Pressable>
         </View>

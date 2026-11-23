@@ -32,8 +32,14 @@ export type WrappedReceipt = {
   photos: number;
   durationMinutes: number;
   peakHour: number | null;
+  /** Drinks served during the peak hour. */
+  peakHourCount?: number;
   zeroProof: number;
   avgWaitSeconds: number;
+  /** Litres of drink poured in total; null or absent hides the stat. */
+  litres?: number | null;
+  /** True when `litres` comes from the default serving size rather than recorded volumes. */
+  litresEstimated?: boolean;
 };
 
 /**

@@ -1,5 +1,5 @@
 import { Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Animated, Dimensions, Easing, Modal, Platform, StyleSheet, View, useWindowDimensions, type ModalProps, type ViewProps } from 'react-native';
+import { Animated, Dimensions, Easing, Modal, Platform, StyleSheet, View, useWindowDimensions, type ModalProps, type StyleProp, type ViewProps, type ViewStyle } from 'react-native';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { setMotionModalPresented } from '../lib/motionActivity';
 import { nativeMotionAvailable } from '../lib/nativeMotion';
@@ -7,6 +7,7 @@ import { MotionWindow } from './ScreenMotion';
 import { MODAL_ENTER, MODAL_ENTER_CURVE, MODAL_EXIT, ModalTransitionContext, POPUP_EXIT_CURVE, POPUP_SCALE, POPUP_TRANSLATE, REDUCED_FADE, SHEET_ENTER_CURVE, SHEET_EXIT_CURVE, SHEET_FIRST_FRAME_DELAY } from '../lib/modalTransition';
 
 const NativeMotion = nativeMotionAvailable ? (require('./ModalMotionNative') as typeof import('./ModalMotionNative')).ModalMotionNative : null;
+const NativeGrip = nativeMotionAvailable ? (require('./ModalMotionNative') as typeof import('./ModalMotionNative')).SheetGripNative : null;
 const AuditStatus = typeof process !== 'undefined' && process.env.EXPO_PUBLIC_MOTION_AUDIT === '1' ? (require('./MotionAuditStatus') as typeof import('./MotionAuditStatus')).MotionAuditStatus : null;
 
 type Props = ModalProps & {
@@ -15,6 +16,11 @@ type Props = ModalProps & {
   dragToDismiss?: boolean;
 };
 const Presence = createContext<{ visible: boolean; onDismiss: () => void } | null>(null);
+
+/** A sheet's grip pill: on the native driver it stretches a little while the sheet is dragged; otherwise a plain View. */
+export function SheetGrip({ style }: { style?: StyleProp<ViewStyle> }) {
+  return NativeGrip ? <NativeGrip style={style} /> : <View style={style} />;
+}
 
 /** Conditional sheet callers can clear their selection immediately without cutting off the exit. */
 export function ModalPresence({ children }: { children: ReactNode }) {

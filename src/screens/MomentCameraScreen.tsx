@@ -27,13 +27,13 @@ import { errorText } from '../lib/errors';
 import { getFriends, type FriendProfile } from '../lib/friends';
 import { getMomentSettings, getMomentSummary, momentLocalKey, publishMoment, rememberMomentDraft, releaseMomentDraftFiles, saveMomentPreferences, type MomentDraft, type MomentSettings } from '../lib/moments';
 import { prepareMomentDraft, prepareMomentPhoto, prepareMomentVideo } from '../lib/momentMedia';
-import { MOMENT_CAPTIONS, momentCaption } from '../lib/momentDesign';
+import { MOMENT_CAPTIONS } from '../lib/momentDesign';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { syncMomentWidget } from '../lib/momentWidget';
 import { getSessionUser } from '../lib/supabase';
 import { withTimeout } from '../lib/network';
 import { momentPhotoCrop } from '../lib/momentFraming';
-import { boundedMomentSize, momentCameraPictureSize, MOMENT_PHOTO_EDGE } from '../lib/momentImageBudget';
+import { boundedMomentSize, momentCameraPictureSize } from '../lib/momentImageBudget';
 import { fonts } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 
@@ -56,7 +56,7 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   const imageReady = useCallback(() => setPhotoReady(true), []);
   const imageFailed = useCallback(() => { setPhotoReady(false); Alert.alert('Photo unavailable', 'Retake the photo or choose it again.'); }, []);
   const camera = useRef<CameraView>(null);
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<CameraType>('back');
   const [pictureSize, setPictureSize] = useState<string>();
   const sizeRequest = useRef(0);
@@ -79,6 +79,8 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   const draftRef = useRef<MomentDraft | null>(null);
   const [friends, setFriends] = useState<FriendProfile[]>([]);
   const [settings, setSettings] = useState<MomentSettings | null>(null);
+  /** The usual audience (last friends shared with, still eligible), read by drafts made from stale closures. */
+  const defaultRecipients = useRef<string[]>([]);
   const [metadataFailed, setMetadataFailed] = useState(false);
   const [restored, setRestored] = useState(false);
   const pickerIntent = useRef(false);
@@ -96,8 +98,8 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   const leaving = useRef(false);
 
   const updateDraft = useCallback((next: MomentDraft | null) => { draftRef.current = next; setDraft(next); }, []);
-  // Same rules as the Moments viewer: phone-shaped media (9:16 and taller) and film photos fill
-  // the screen; anything else is shown whole on ink, between the top bar and the composer.
+  // Same rules as the Moments viewer: phone-shaped media (9:16 and taller) fills the screen; anything else is
+  // shown whole on ink, between the top bar and the composer. The film filter never changes the framing.
   const [draftAspect, setDraftAspect] = useState<number | null>(null);
   useEffect(() => { setDraftAspect(draft?.width && draft?.height ? draft.width / draft.height : null); }, [draft?.id, draft?.uri, draft?.width, draft?.height]);
   const [mediaBox, setMediaBox] = useState<{ top: number; height: number } | null>(null);
@@ -110,14 +112,22 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   const keyboardInset = useKeyboardInset();
   // Only pad when the system has not already shrunk the window for the keyboard.
   const keyboardPad = Platform.OS === 'android' && screenHeight > frameHeight - 80 ? keyboardInset : 0;
-  const fullBleed = !draft || draft.film === true || (draftAspect !== null && draftAspect >= .4 && draftAspect <= .62);
+  const fullBleed = !draft || (draftAspect !== null && draftAspect >= .4 && draftAspect <= .62);
   const load = useCallback(async () => {
     setMetadataFailed(false);
     try {
       const [nextFriends, loadedSettings] = await Promise.all([getFriends(), getMomentSettings()]);
       const nextSettings = loadedSettings.timezone_set ? loadedSettings : await saveMomentPreferences({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
       if (!mounted.current) return;
-      setFriends(nextSettings.eligible_friends ? nextFriends.filter((friend) => nextSettings.eligible_friends!.includes(friend.profile_id)) : nextFriends); setSettings(nextSettings);
+      const eligible = nextSettings.eligible_friends ? nextFriends.filter((friend) => nextSettings.eligible_friends!.includes(friend.profile_id)) : nextFriends;
+      setFriends(eligible); setSettings(nextSettings);
+      const defaults = nextSettings.audience.filter((id) => eligible.some((friend) => friend.profile_id === id));
+      defaultRecipients.current = defaults;
+      // A draft made before these loaded (Upload from the empty Moments screen, or a share from another app) got
+      // nobody and showed "Choose friends": give it the usual audience. Nobody could have been picked by hand yet,
+      // since choosing friends waits for these settings.
+      const pending = draftRef.current;
+      if (pending && pending.audience !== 'everyone' && !pending.recipients.length && defaults.length && !sentRef.current) updateDraft({ ...pending, recipients: defaults });
     } catch { if (mounted.current) setMetadataFailed(true); }
   }, []);
   useEffect(() => {
@@ -144,6 +154,8 @@ export function MomentCameraScreen({ navigation, route }: Props) {
     mounted.current = true; void load();
     const subscription = AppState.addEventListener('change', (state) => {
       setForeground(state === 'active'); setReady(false);
+      // Back from phone Settings: pick up camera access granted there, instead of still asking for it.
+      if (state === 'active') void getPermission().catch(() => undefined);
       if (state !== 'active' && draftRef.current && !sentRef.current) void rememberMomentDraft(draftRef.current).catch(() => undefined);
     });
     return () => { mounted.current = false; subscription.remove(); };
@@ -182,10 +194,12 @@ export function MomentCameraScreen({ navigation, route }: Props) {
     const ownerId = (await getSessionUser()).data.user?.id;
     if (!mounted.current) return;
     if (!ownerId) throw new Error('Sign in again to upload a moment. Your current draft has been kept.');
-    const next: MomentDraft = { ...media, ownerId, id: randomUUID(), preset: 'custom', caption: '', audience: 'friends', film: !video && film, recipients: settings?.audience.filter((id) => friends.some((friend) => friend.profile_id === id)) ?? [] };
+    const next: MomentDraft = { ...media, ownerId, id: randomUUID(), preset: 'custom', caption: '', audience: 'friends', film: !video && film, recipients: defaultRecipients.current };
     updateDraft(next);
     const saved = await rememberMomentDraft(next);
-    if (saved && mounted.current) updateDraft(saved);
+    // Saving only pins the files; keep anything set on the draft meanwhile (the audience, once settings load).
+    const latest = draftRef.current;
+    if (saved && mounted.current) updateDraft(latest?.id === saved.id ? { ...latest, uri: saved.uri, thumbnail: saved.thumbnail, sourceUri: saved.sourceUri, sourceThumbnail: saved.sourceThumbnail } : saved);
   };
   const capture = async () => {
     if (!ready || !camera.current || !lock()) return;
@@ -275,7 +289,10 @@ export function MomentCameraScreen({ navigation, route }: Props) {
         });
         if (!mounted.current) throw new Error('Camera closed.');
         const bounded = boundedMomentSize(dimensions.width, dimensions.height);
-        const crop = momentPhotoCrop(bounded.width, bounded.height, frameWidth / frameHeight);
+        // Export exactly what the preview shows: phone-shaped photos at the screen's crop, anything else whole.
+        const photoAspect = dimensions.width / dimensions.height;
+        const exportAspect = photoAspect >= .4 && photoAspect <= .62 ? frameWidth / frameHeight : photoAspect;
+        const crop = momentPhotoCrop(bounded.width, bounded.height, exportAspect);
         let timer: ReturnType<typeof setTimeout> | undefined;
         let uri: string;
         try {
@@ -325,7 +342,6 @@ export function MomentCameraScreen({ navigation, route }: Props) {
       updateDraft({ ...current, film: next, uri: current.sourceUri ?? current.uri, thumbnail: current.sourceThumbnail ?? current.thumbnail, filterApplied: false, sourceUri: undefined, sourceThumbnail: undefined });
     }
   };
-  const preset = momentCaption(draft?.preset);
   const names = draft?.recipients.map((id) => friends.find((friend) => friend.profile_id === id)?.display_name.split(' ')[0]).filter(Boolean) ?? [];
   const controls = (
     <KeyboardAvoidingView pointerEvents="box-none" style={[s.controlsOverlay, { paddingBottom: keyboardPad }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -349,10 +365,10 @@ export function MomentCameraScreen({ navigation, route }: Props) {
           <View style={s.sendRow}>
             <Pressable accessibilityRole="button" accessibilityLabel="Choose friends" disabled={busy || sent || !settings} onPress={() => { Keyboard.dismiss(); setCaptionFocused(false); setAudienceOpen(true); }} style={s.audience}>
               {draft.audience === 'everyone' ? <Ionicons name="globe-outline" size={23} color="#FFFFFF" /> : names.length ? <View style={s.audienceAvatars}>{draft.recipients.slice(0, 3).map((id, index) => { const friend = friends.find((value) => value.profile_id === id); return <View key={id} style={[s.audienceAvatar, { marginLeft: index ? -10 : 0, zIndex: 3 - index }]}><ProfileAvatar name={friend?.display_name ?? 'Friend'} uri={friend?.avatar_url} size={30} inverse /></View>; })}</View> : <Ionicons name="people-outline" size={22} color="#FFFFFF" />}
-              <Text style={s.audienceText}>{draft.audience === 'everyone' ? 'Everyone' : names.length ? names.length <= 2 ? names.join(' & ') : `${names[0]} +${names.length - 1}` : 'Choose friends'}</Text>
+              <Text numberOfLines={1} style={s.audienceText}>{draft.audience === 'everyone' ? 'Everyone' : names.length ? names.length <= 2 ? names.join(' & ') : `${names[0]} +${names.length - 1}` : 'Choose friends'}</Text>
               <Ionicons name="chevron-down" size={15} color="#FFFFFF88" />
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={draft.audience === 'everyone' ? 'Send moment to everyone' : `Send moment to ${draft.recipients.length} friends`} disabled={busy || sent || !settings || (draft.kind === 'photo' && !photoReady)} onPress={() => { Keyboard.dismiss(); void send(); }} style={({ pressed }) => [s.send, pressed && { transform: [{ scale: .94 }] }, !settings && { opacity: .4 }]}>{busy ? <ActivityIndicator color="#11110F" /> : <Ionicons name={sent ? 'checkmark' : 'paper-plane-outline'} size={28} color="#11110F" />}</Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={draft.audience === 'everyone' ? 'Send moment to everyone' : `Send moment to ${draft.recipients.length} ${draft.recipients.length === 1 ? 'friend' : 'friends'}`} disabled={busy || sent || !settings || (draft.kind === 'photo' && !photoReady)} onPress={() => { Keyboard.dismiss(); void send(); }} style={({ pressed }) => [s.send, pressed && { transform: [{ scale: .94 }] }, !settings && { opacity: .4 }]}>{busy ? <ActivityIndicator color="#11110F" /> : <Ionicons name={sent ? 'checkmark' : 'paper-plane-outline'} size={28} color="#11110F" />}</Pressable>
           </View>
           {(busy && progress > 0) || sent ? <MomentUploadProgress progress={progress} /> : null}
         </View> : <View style={s.cameraBottom}>
@@ -371,12 +387,12 @@ export function MomentCameraScreen({ navigation, route }: Props) {
           : <MomentMedia uri={draft.uri} thumbnail={draft.thumbnail} kind={draft.kind} fit={fullBleed ? 'cover' : 'contain'} onAspect={setDraftAspect} controlsTop={fullBleed ? 76 : 8} active={focused && foreground && !busy && !audienceOpen} />}
       </View> : permission?.granted && focused && foreground ? <MomentCameraZoom zoomDisabled={busy || !ready} key={facing} ref={camera} style={StyleSheet.absoluteFill} facing={facing} enableTorch={torch && facing === 'back'} mode="picture" pictureSize={pictureSize} onCameraReady={() => void cameraReady()} onMountError={({ message }) => { setReady(false); Alert.alert('Camera unavailable', message); }} /> : <View style={s.permission}>
         <Ionicons name="camera-outline" size={38} color="#FFFFFF" /><Text style={s.permissionTitle}>Camera access</Text>
-        {permission ? <Pressable accessibilityRole="button" onPress={() => { if (permission.canAskAgain) void requestPermission(); else void Linking.openSettings(); }} style={s.allow}><Text style={s.allowText}>{permission.canAskAgain ? 'Open camera' : 'Camera settings'}</Text></Pressable> : <ActivityIndicator color="#FFFFFF" />}
+        {permission ? <Pressable accessibilityRole="button" onPress={() => { if (permission.canAskAgain) void requestPermission().catch(() => undefined); else void Linking.openSettings().catch(() => undefined); }} style={s.allow}><Text style={s.allowText}>{permission.canAskAgain ? 'Open camera' : 'Camera settings'}</Text></Pressable> : <ActivityIndicator color="#FFFFFF" />}
         <Pressable accessibilityRole="button" onPress={() => void pick()} style={s.galleryFallback}><Text style={s.permissionBody}>Choose photo or video</Text></Pressable>
       </View>}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#FFFFFF', opacity: flash }]} />
     </View>
-    {exportPhoto ? <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={{ position: 'absolute', left: 0, top: 0, width: frameWidth, height: frameHeight }}>
+    {exportPhoto ? <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={{ position: 'absolute', left: 0, top: 0, width: frameWidth, height: frameWidth * exportPhoto.height / exportPhoto.width }}>
       <View ref={exportSurface} collapsable={false} style={StyleSheet.absoluteFill}><MomentFilmPhoto uri={exportPhoto.uri} film onReady={exportReady} onError={exportFailed} /></View>
     </View> : null}
     {controls}
