@@ -57,6 +57,7 @@ import type { EventRole } from './src/lib/events';
 import { isSupabaseConfigured, restorePersistedSession, supabase } from './src/lib/supabase';
 import { configureNotificationPresentation, Notifications, registerPushNotifications, subscribePushTokenChanges } from './src/lib/notifications';
 import { getNotificationDestination, type NotificationDestination } from './src/lib/notificationDestination';
+import { resumeMusicShare, stopMusicShare } from './src/lib/eventMusic';
 
 
 import { completeAuthFromUrl } from './src/lib/googleAuth';
@@ -323,7 +324,9 @@ function DrinkApp() {
   useEffect(() => {
     const userId = session?.user.id ?? null;
     resetPreferences(userId);
-    if (!userId) { releaseSounds(); return; }
+    if (!userId) { releaseSounds(); void stopMusicShare(); return; }
+    // A host who was sharing their music with an event keeps sharing after the app restarts.
+    void resumeMusicShare();
     let active = true;
     void loadPreferences().catch(() => undefined).then(() => {
       if (active && getPreferences().push_enabled) void registerPushNotifications(true);

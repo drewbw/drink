@@ -7,6 +7,20 @@ const React = require('react');
 const { create, act } = require('react-test-renderer');
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
+// Animation SDKs (Reanimated 4 + worklets) are native-only and can't load under Node. Screens are tested for logic,
+// so animated pieces render as plain host views and animation helpers hand back their target values.
+const chain = () => new Proxy(function chained() { return chain(); }, { get: (_target, key) => key === 'then' ? undefined : chain() });
+const animatedHost = { View: 'View', Text: 'Text', ScrollView: 'ScrollView', Image: 'Image', FlatList: 'FlatList', createAnimatedComponent: (component) => component };
+const reanimatedStub = new Proxy({
+  __esModule: true, default: animatedHost, ...animatedHost,
+  useSharedValue: (value) => ({ value }), useAnimatedStyle: () => ({}), useAnimatedProps: () => ({}), useDerivedValue: (make) => ({ value: make() }),
+  useAnimatedReaction: () => {}, useAnimatedScrollHandler: () => () => {}, useAnimatedKeyboard: () => ({ height: { value: 0 }, state: { value: 0 } }),
+  useReducedMotion: () => false, withTiming: (value) => value, withSpring: (value) => value, withDelay: (_delay, value) => value,
+  withSequence: (...values) => values[values.length - 1], withRepeat: (value) => value, cancelAnimation: () => {},
+  interpolate: (_value, _input, output) => output[0], interpolateColor: (_value, _input, output) => output[0], runOnJS: (fn) => fn, runOnUI: (fn) => fn,
+}, { get: (target, key) => key in target ? target[key] : chain() });
+const workletsStub = { scheduleOnRN: (fn, ...args) => fn(...args), scheduleOnUI: (fn, ...args) => fn(...args), runOnJS: (fn) => fn };
+
 function sourceModule(path, dependencies = {}, globals = {}) {
   const output = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
@@ -23,13 +37,21 @@ function sourceModule(path, dependencies = {}, globals = {}) {
       if (!(id in dependencies) && id.endsWith('/HomeUpdateBanner')) return { HomeUpdateBanner: 'HomeUpdateBanner' };
       if (id.endsWith('/dialogs') && !(id in dependencies) && dependencies['react-native']?.Alert) return { AppAlert: dependencies['react-native'].Alert };
       if (id in dependencies) return dependencies[id];
+      if (id === 'react-native-reanimated') return reanimatedStub;
+      if (id === 'react-native-worklets') return workletsStub;
+      if (id === 'expo-splash-screen') return { preventAutoHideAsync: async () => {}, hideAsync: async () => {}, hide: () => {}, setOptions: () => {} };
       if (id.startsWith('.')) {
         const base = nodePath.resolve(nodePath.dirname(path), id);
         if (/\.(png|jpe?g|webp)$/.test(id)) { assert.ok(fs.existsSync(base), `Missing bundled image: ${base}`); return base; }
         const file = [base + '.ts', base + '.tsx'].find((candidate) => fs.existsSync(candidate));
         if (file) return sourceModule(file, dependencies, { ...globals, __testExports: [] });
       }
-      return require(id);
+      try { return require(id); } catch (error) {
+        // Native-only SDKs (expo-*, react-native-*) whose ESM builds can't load under Node: components render as
+        // plain host views, everything else is an inert stub.
+        if (!/^(expo-|@expo\/|react-native-)/.test(id)) throw error;
+        return new Proxy({ __esModule: true }, { get: (target, key) => key in target ? target[key] : typeof key === 'string' && /^[A-Z]/.test(key) ? key : chain() });
+      }
     },
     console, setTimeout, clearTimeout, setInterval, clearInterval, URL, Request, Response, AbortController, fetch, ...globals,
   }, { filename: path });
@@ -249,6 +271,9 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       '../lib/events': { EVENT_TYPES: [], ROLE_LABELS: {} }, '../lib/friends': {}, '../lib/invites': {},
       '../lib/preferences': { getPreferences: () => ({ private_events: true }) },
       '../theme': { colors: new Proxy({}, { get: () => '#000000' }), fonts: new Proxy({}, { get: () => 'sans' }) },
+      // UI pieces the date helper never touches (their native animation SDKs don't load under Node).
+      ...Object.fromEntries(['../components/MotionSurface', '../components/SmoothModal', '../lib/dialogs', '../navigation/actions', '../components/EventCode', '../lib/crashPad', '../components/CrashPadForm', '../components/CrashPadRooms', '../lib/crashPadRooms', '../components/CoffeeMenu', '../lib/stockPresets']
+        .map((id) => [id, new Proxy({}, { get: (_target, key) => key === '__esModule' ? false : key === 'CRASH_PAD_TAGLINE' ? '' : () => null })])),
     });
     const selected = new Date(2026, 10, 14, 21, 35, 0, 0);
     assert.equal(createEvent.scheduleDate('custom', selected), selected.toISOString());
@@ -436,7 +461,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   });
   await test('rank fallback handles every boundary and assigned Elite status', async () => {
     const { divisionFromServes } = sourceModule('src/lib/rank.ts');
-    for (const [pours, rank] of [[0, 'Rookie'], [9, 'Rookie'], [10, 'Shaker'], [24, 'Shaker'], [25, 'Mixer'], [49, 'Mixer'], [50, 'Pour Pro'], [99, 'Pour Pro'], [100, 'Headliner'], [249, 'Headliner'], [250, 'Elite']]) {
+    for (const [pours, rank] of [[0, 'Rookie'], [9, 'Rookie'], [10, 'Apprentice'], [24, 'Apprentice'], [25, 'Pro'], [49, 'Pro'], [50, 'Champion'], [99, 'Champion'], [100, 'Master'], [249, 'Master'], [250, 'Mythic'], [999, 'Mythic'], [1000, 'Elite']]) {
       assert.equal(divisionFromServes('one', pours, false).division_name, rank);
     }
     assert.equal(divisionFromServes('one', 11, true).division_name, 'Elite');
@@ -518,12 +543,14 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     StyleSheet: { create: (value) => value, flatten: (style) => Array.isArray(style) ? Object.assign({}, ...style) : style, absoluteFill: {} }, Platform: { OS: 'android' },
     ActivityIndicator: 'ActivityIndicator', View: 'View', Text: 'Text', ScrollView: 'ScrollView', FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent, ListEmptyComponent, ...props }) => React.createElement('FlatList', { ...props, data }, typeof ListHeaderComponent === 'function' ? React.createElement(ListHeaderComponent) : ListHeaderComponent, data.length ? data.map((item, index) => React.createElement(React.Fragment, { key: props.keyExtractor?.(item, index) ?? index }, renderItem({ item, index }))) : (typeof ListEmptyComponent === 'function' ? React.createElement(ListEmptyComponent) : ListEmptyComponent), typeof ListFooterComponent === 'function' ? React.createElement(ListFooterComponent) : ListFooterComponent), Image: 'Image', Pressable: 'Pressable', RefreshControl: 'RefreshControl', KeyboardAvoidingView: 'KeyboardAvoidingView', TextInput: 'TextInput', Modal: ({ visible, children, ...props }) => React.createElement('Modal', { visible, ...props }, visible ? children : null), Alert: { alert() {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
-    Animated: { createAnimatedComponent: (component) => component, Value: class { interpolate() { return this; } setValue() {} stopAnimation() {} }, View: 'AnimatedView', Text: 'AnimatedText', timing: () => ({ start() {}, stop() {} }), spring: () => ({ start() {}, stop() {} }), sequence: () => ({ start() {}, stop() {} }), parallel: () => ({ start() {}, stop() {} }), loop: () => ({ start() {}, stop() {} }), delay: () => ({ start() {}, stop() {} }) },
+    Animated: { createAnimatedComponent: (component) => component, Value: class { interpolate() { return this; } setValue() {} stopAnimation() {} }, View: 'AnimatedView', Text: 'AnimatedText', timing: () => ({ start() {}, stop() {} }), spring: () => ({ start() {}, stop() {} }), sequence: () => ({ start() {}, stop() {} }), parallel: () => ({ start() {}, stop() {} }), loop: () => ({ start() {}, stop() {} }), delay: () => ({ start() {}, stop() {} }),
+      // Derived values (the liquid controls combine their thumb position and stretch).
+      ...Object.fromEntries(['multiply', 'add', 'subtract', 'divide', 'modulo', 'diffClamp'].map((name) => [name, () => ({ interpolate() { return this; }, setValue() {}, stopAnimation() {} })])) },
     Easing: { bezier: () => 0, out: (v) => v, in: (v) => v, inOut: (v) => v, cubic: 0, quad: 0, linear: 0 }, PanResponder: { create: () => ({ panHandlers: {} }) },
     AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
   };
   const theme = { colors: new Proxy({}, { get: () => '#000000' }), fonts: new Proxy({}, { get: () => 'sans' }) };
-  const motion = Object.fromEntries(['IconButton', 'SpringPressable', 'WiggleIcon', 'WigglePressable', 'Entrance'].map((key) => [key, key]));
+  const motion = { ...Object.fromEntries(['IconButton', 'SpringPressable', 'WiggleIcon', 'WigglePressable', 'Entrance'].map((key) => [key, key])), Boop: ({ children }) => children ?? null };
   const net = sourceModule('src/lib/network.ts', {}, fastClock);
   const common = {
     '../lib/bartenderRounds': { getBartenderRound: async () => null, getActiveBartenderRound: async () => null, roundIsOpen: () => false },
@@ -550,6 +577,13 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     '../components/OrdersViewSlider': { OrdersViewSlider: 'OrdersViewSlider' },
     '../components/RecentOrders': { RecentOrders: () => null },
     '../components/EventPosts': { EventPosts: () => null },
+    // Event music (native media session + animations) is exercised on device and in its database tests.
+    '../components/EventMusicPlayer': { EventMusicPlayer: () => null },
+    '../components/ProfileFlag': { ProfileFlag: () => null, FlagImage: () => null, RevealFlag: () => null },
+    '../components/LiquidSegmentedControl': { LiquidSegmentedControl: 'LiquidSegmentedControl' },
+    '../components/LiquidSegmented': { LiquidSegmented: 'LiquidSegmented' },
+    '../components/ProfileReveal': { SmoothReveal: ({ children }) => children ?? null, useProgressFill: () => ({}), VerifiedBadgeReveal: () => null },
+    '../lib/eventMusic': { stopMusicShare: async () => {}, resumeMusicShare: async () => {}, canShareMusic: () => false, musicSharingOn: async () => false, setMusicSharing: async () => {}, openMusicAccessSettings: async () => false },
     './RecentOrders': { RecentOrders: () => null, recentOrderKey: (order) => JSON.stringify(order) },
   };
   const profile = { id: 'profile1', display_name: 'Drew', handle: 'drew', is_elite: true };
@@ -650,7 +684,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     class Value { constructor(value) { this.value = value; } interpolate() { return 0; } setValue(value) { this.value = value; } stopAnimation(done) { done?.(this.value); } }
     const { LiquidSegmentedControl } = sourceModule('src/components/LiquidSegmentedControl.tsx', { ...common,
       '../lib/motionPreferences': { useReducedMotion: () => reduced },
-      'react-native': { ...native, PanResponder: { create: (handlers) => { gestures = handlers; return { panHandlers: {} }; } }, Animated: { ...native.Animated, Value, timing: (value, config) => { animations.push(config); return { start() { value.setValue(config.toValue); }, stop() {} }; } } },
+      'react-native': { ...native, PanResponder: { create: (handlers) => { gestures = handlers; return { panHandlers: {} }; } }, Animated: { ...native.Animated, Value, multiply: () => new Value(0), add: () => new Value(0), subtract: () => new Value(0), parallel: (items) => ({ start(done) { items.forEach((item) => item.start()); done?.({ finished: true }); }, stop() {} }), sequence: (items) => ({ start(done) { items.forEach((item) => item.start()); done?.({ finished: true }); }, stop() {} }), divide: () => new Value(0), modulo: () => new Value(0), diffClamp: () => new Value(0), spring: (value, config) => { animations.push(config); return { start() { value.setValue(config.toValue); }, stop() {} }; }, timing: (value, config) => { animations.push(config); return { start() { value.setValue(config.toValue); }, stop() {} }; } } },
     });
     const props = { accessibilityLabel:'Layout', options:[{value:'grid',label:'Tiles'},{value:'list',label:'Single'}], value:'grid', onChange:(value)=>choices.push(value) };
     let tree;
@@ -663,7 +697,8 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     gestures.onPanResponderGrant(); gestures.onPanResponderRelease(null,{dx:1000,dy:0});
     assert.deepEqual(choices,['list']);
     await act(async()=>tree.update(React.createElement(LiquidSegmentedControl,{...props,value:'list'})));
-    assert.ok(animations.some((config)=>config.toValue===1&&config.duration>=400&&config.useNativeDriver));
+    // The thumb travels on a native-driven liquid spring (not a fixed-duration tween).
+    assert.ok(animations.some((config)=>config.toValue===1&&config.stiffness>0&&config.useNativeDriver));
     await act(async()=>tree.update(React.createElement(LiquidSegmentedControl,{...props,disabled:true})));
     assert.equal(gestures.onMoveShouldSetPanResponder(null,{dx:28,dy:2}),false);
     tree.root.findAllByType('Pressable')[1].props.onPress(); assert.equal(choices.length,1);
@@ -755,7 +790,11 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
         'expo-application':{nativeBuildVersion:'1'},'expo-updates':{isEnabled:false,useUpdates:()=>({isUpdatePending:false})},
         '@react-native-async-storage/async-storage':{getItem:async()=>null,setItem:async(...args)=>writes.push(args)},
         '../lib/supabase':{supabase:{from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{},error:null})})})})}},
-        '../lib/appUpdates':{availableStoreUpdate:()=>({latest_build:90,critical,message:'A new version is ready.',store_url:'https://play.google.com/store/apps/details?id=com.drink2.mobile'})},
+        '../lib/appUpdates':{availableStoreUpdate:()=>({latest_build:90,critical,message:'A new version is ready.',store_url:'https://play.google.com/store/apps/details?id=com.drink2.mobile'}),releaseNotesOf:()=>null},
+        '../lib/notifications':{showUpdateNotification:async()=>{}},
+        '../lib/playUpdates':{checkPlayUpdate:async()=>null,openPlayStore:async()=>{throw new Error('offline')},PLAY_STORE_URL:'https://play.google.com/store/apps/details?id=com.drink2.mobile'},
+        '../lib/updateAvailability':{isOtaUpdateSuppressed:async()=>false,publishAvailableUpdate:()=>{},recordOtaUpdateFailure:async()=>false},
+        './ReleaseNotesSheet':{ReleaseNotesSheet:()=>null},
       },{__DEV__:false});
       let tree; await act(async()=>{tree=create(React.createElement(AppUpdatePrompt,{enabled:true}))});
       assert.equal(alerts.length,1);assert.equal(alerts[0][3].cancelable,!critical);
@@ -831,7 +870,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const props = { eventId: 'e', menu: { mixers: [], waters: [], cocktails: [] }, settings: { auto_quantity: false }, onCommit() {} };
     let tree;
     await act(async () => { tree = create(React.createElement(StockTab, { ...props, bar: barRows })); });
-    const meters = () => tree.root.findAllByType('View').filter(node => node.props.accessibilityLabel === 'Bottles in stock');
+    const meters = () => tree.root.findAllByType('View').filter(node => node.props.accessibilityLabel === 'How full it is');
     const order = () => tree.root.findAllByType('Text').flatMap(node => node.children).filter(text => text === 'Bourbon' || text === 'Vodka').join(',');
     const initialOrder = order();
     const depleted = initialOrder.split(',')[0];
@@ -899,7 +938,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const { OrderCard } = sourceModule('src/screens/EventDetailsScreen.tsx', { ...common,
       '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-image': { Image: 'Image' }, 'react-native-qrcode-svg': 'QRCode',
       '../components/Bottle': {}, '../components/IceBag': {}, '../components/InvitePoster': {}, '../components/ManualOrderSheet': {},
-      '../lib/supabase': { supabase: null }, '../lib/bar': {}, '../lib/drinks': { manualServeDetails: () => null }, '../lib/gallery': {}, '../lib/invites': {}, '../lib/events': { EVENT_TYPES: [] },
+      '../lib/supabase': { supabase: null }, '../lib/bar': bar, '../lib/drinks': { manualServeDetails: () => null }, '../lib/gallery': {}, '../lib/invites': {}, '../lib/events': { EVENT_TYPES: [] },
     }, { __testExports: ['OrderCard'] });
     const props = { guest: false, canComplete: true, compact: true, index: 0, request: { drink_name: 'Coke', mixer: 'Coke', strength: 'none', fulfilment_mode: 'pickup', request_status: 'assigned', requester_name: 'Guest', created_at: new Date().toISOString() } };
     let tree;

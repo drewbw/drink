@@ -127,7 +127,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
   await test('native counters continue from their current value on data refresh and replay on profile focus', async () => {
     const shared = { value: 0 }; const starts = [];
     const { CountUpNative } = load('src/components/CountUpNative.tsx', { react: React, 'react-native': native,
-      'react-native-reanimated': { __esModule: true, default: { createAnimatedComponent: () => 'AnimatedInput' }, cancelAnimation() {}, Easing: { out: value => value, cubic: 'cubic' }, ReduceMotion: { System: 'system' }, useSharedValue: () => shared, useAnimatedProps: callback => callback(), withTiming: (target, config) => { starts.push({ from: shared.value, target, config }); return target; } },
+      'react-native-reanimated': { __esModule: true, default: { createAnimatedComponent: () => 'AnimatedInput' }, cancelAnimation() {}, Easing: { out: value => value, cubic: 'cubic' }, ReduceMotion: { System: 'system' }, useSharedValue: () => shared, useAnimatedProps: callback => callback(), useAnimatedReaction: () => {}, withTiming: (target, config) => { starts.push({ from: shared.value, target, config }); return target; } },
     });
     let tree;
     await act(async () => { tree = create(React.createElement(CountUpNative, { value: 10, replay: 0 })); });

@@ -16,6 +16,7 @@ import { playSound } from '../lib/sounds';
 import { withTimeout } from '../lib/network';
 import { setShowPresence } from '../lib/presence';
 import { setVolumeUnit, useVolumeUnit } from '../lib/units';
+import { canShareMusic, musicSharingOn, openMusicAccessSettings, setMusicSharing } from '../lib/eventMusic';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
@@ -51,6 +52,35 @@ export function SettingsScreen({ navigation }: Props) {
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active') check(); });
     return () => sub.remove();
   }, []);
+  // Event music: a phone setting (applies straight away). Android only lets drink2 see the music once
+  // notification access is on, so turning it on may take a trip to the phone's settings and back.
+  const [musicOn, setMusicOn] = useState(false);
+  const wantsMusic = useRef(false);
+  useEffect(() => {
+    if (!canShareMusic()) return;
+    const check = () => {
+      void musicSharingOn().then(async (on) => {
+        if (!on && wantsMusic.current) {
+          wantsMusic.current = false;
+          await setMusicSharing(true);
+          on = await musicSharingOn();
+        }
+        setMusicOn(on);
+      });
+    };
+    check();
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') check(); });
+    return () => sub.remove();
+  }, []);
+  const changeMusic = async (on: boolean) => {
+    if (!on) { setMusicOn(false); await setMusicSharing(false); return; }
+    await setMusicSharing(true);
+    if (await musicSharingOn()) { setMusicOn(true); return; }
+    Alert.alert('Share your music', 'To show your event what you’re playing and let people skip songs, Android needs notification access turned on for drink2. It only reads what’s playing, never your notifications.', [
+      { text: 'Not now', style: 'cancel' },
+      { text: 'Open settings', onPress: () => { wantsMusic.current = true; void openMusicAccessSettings(); } },
+    ]);
+  };
   const turnOnNotifications = async () => {
     if (access === 'blocked') { void Linking.openSettings(); return; }
     setRegistering(true);
@@ -140,6 +170,9 @@ export function SettingsScreen({ navigation }: Props) {
           </SpringPressable>)}
         </View>
       </View>
+      {canShareMusic() ? <View style={[styles.group, { marginTop: 20 }]}>
+        <SettingSwitch label="Share my music at events" detail="Show the event what’s playing on your phone, and let everyone there skip songs." value={musicOn} onChange={(value) => { void changeMusic(value); }} />
+      </View> : null}
       <View style={[styles.group, { marginTop: 20, paddingVertical: 14, gap: 8 }]}>
         <Text style={styles.smallText}>Anyone can message me</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

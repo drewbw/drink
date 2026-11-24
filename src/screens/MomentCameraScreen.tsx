@@ -2,6 +2,10 @@ import { ModalPresence } from '../components/SmoothModal';
 import { MomentCameraZoom } from '../components/MomentCameraZoom';
 import { MomentFilmPhoto } from '../components/MomentFilmPhoto';
 import { MomentUploadProgress } from '../components/MomentUploadProgress';
+import { DraftPollLayer, PollEditor, StickerStage } from '../components/MomentPollSticker';
+import { DraftStickerLayer, StickerPicker, TextStickerEditor, nextStickerStyle, type StickerChoice } from '../components/MomentStickers';
+import { MAX_STICKERS, newStickerId, timeStickerValue, type MomentSticker } from '../lib/momentStickers';
+import { setNavigationBarContrast } from '../lib/systemBars';
 import { captureRef } from 'react-native-view-shot';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -15,8 +19,8 @@ import { randomUUID } from 'expo-crypto';
 import { StatusBar } from 'expo-status-bar';
 import { File } from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MomentAudience } from '../components/MomentSheets';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { MomentSendCelebration } from '../components/MomentSendCelebration';
@@ -90,6 +94,12 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   const busyRef = useRef(false);
   const mounted = useRef(true);
   const [sent, setSent] = useState(false);
+  // Android adds a see-through contrast strip behind 3-button navigation on edge-to-edge apps; over the
+  // camera it reads as a tinted gap, so it's switched off while this screen is in front.
+  useFocusEffect(useCallback(() => {
+    setNavigationBarContrast(false);
+    return () => setNavigationBarContrast(true);
+  }, []));
   const [sentStreak, setSentStreak] = useState<number | null>(null);
   const [progress, setProgress] = useState(0);
   const [captionFocused, setCaptionFocused] = useState(false);
@@ -101,6 +111,31 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   // Same rules as the Moments viewer: phone-shaped media (9:16 and taller) fills the screen; anything else is
   // shown whole on ink, between the top bar and the composer. The film filter never changes the framing.
   const [draftAspect, setDraftAspect] = useState<number | null>(null);
+  // The poll sticker editor (over the draft).
+  const [pollEditing, setPollEditing] = useState(false);
+  // While the poll is being dragged, pinched or twisted the controls step aside (and the bin shows).
+  const [pollDragging, setPollDragging] = useState(false);
+  // The sticker tray, and the text sticker being typed (id null: a new one).
+  const [stickerTray, setStickerTray] = useState(false);
+  const [textEditing, setTextEditing] = useState<{ id: string | null } | null>(null);
+  const setStickers = (change: (items: MomentSticker[]) => MomentSticker[]) => {
+    const current = draftRef.current;
+    if (current) updateDraft({ ...current, stickers: change(current.stickers ?? []) });
+  };
+  const addSticker = (sticker: Omit<MomentSticker, 'id' | 'x' | 'y' | 'scale' | 'rotation'>) => {
+    if ((draftRef.current?.stickers?.length ?? 0) >= MAX_STICKERS) { Alert.alert('Sticker limit', `You can add up to ${MAX_STICKERS} stickers.`); return; }
+    // New stickers land near the middle, nudged a little so a few in a row don't stack exactly.
+    const nudge = () => (Math.random() - .5) * .12;
+    setStickers((items) => [...items, { ...sticker, id: newStickerId(), x: .5 + nudge(), y: .42 + nudge(), scale: 1, rotation: 0 }]);
+  };
+  const pickSticker = (choice: StickerChoice) => {
+    setStickerTray(false);
+    if (choice.kind === 'poll') setPollEditing(true);
+    else if (choice.kind === 'text') setTextEditing({ id: null });
+    else if (choice.kind === 'time') addSticker({ kind: 'time', value: timeStickerValue(), style: 'light' });
+    else if (choice.kind === 'label') addSticker({ kind: 'label', value: choice.value, style: 'sunset' });
+    else addSticker({ kind: 'emoji', value: choice.value, style: '' });
+  };
   useEffect(() => { setDraftAspect(draft?.width && draft?.height ? draft.width / draft.height : null); }, [draft?.id, draft?.uri, draft?.width, draft?.height]);
   const [mediaBox, setMediaBox] = useState<{ top: number; height: number } | null>(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -112,6 +147,9 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   const keyboardInset = useKeyboardInset();
   // Only pad when the system has not already shrunk the window for the keyboard.
   const keyboardPad = Platform.OS === 'android' && screenHeight > frameHeight - 80 ? keyboardInset : 0;
+  // The draft composer (and its shade) reaches down over the navigation-bar strip the safe area leaves empty,
+  // so no un-tinted band of photo shows below it.
+  const bottomInset = useSafeAreaInsets().bottom;
   const fullBleed = !draft || (draftAspect !== null && draftAspect >= .4 && draftAspect <= .62);
   const load = useCallback(async () => {
     setMetadataFailed(false);
@@ -344,16 +382,21 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   };
   const names = draft?.recipients.map((id) => friends.find((friend) => friend.profile_id === id)?.display_name.split(' ')[0]).filter(Boolean) ?? [];
   const controls = (
-    <KeyboardAvoidingView pointerEvents="box-none" style={[s.controlsOverlay, { paddingBottom: keyboardPad }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView pointerEvents={pollDragging ? 'none' : 'box-none'} style={[s.controlsOverlay, { paddingBottom: keyboardPad }, pollDragging && { opacity: 0 }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <SafeAreaView pointerEvents="box-none" edges={keyboardOpen ? ['top'] : ['top', 'bottom']} style={s.layout}>
         {fullBleed && draft ? <LinearGradient pointerEvents="none" colors={['#00000059', '#00000000']} style={[StyleSheet.absoluteFill, { bottom: '74%' }]} /> : null}
         <View style={s.top}>
           <Pressable accessibilityRole="button" accessibilityLabel="Close camera. Your draft will be kept." disabled={busy || sent} onPress={close} style={s.icon}><Ionicons name="close" size={25} color="#FFFFFF" /></Pressable>
           {(!draft || draft.kind === 'photo') ? <Pressable accessibilityRole="switch" accessibilityLabel="Disposable film filter" accessibilityState={{ checked: draft?.film ?? film }} disabled={busy || sent} onPress={toggleFilm} style={[s.filmToggle, (draft?.film ?? film) && s.filmToggleOn]}><Ionicons name="film-outline" size={18} color={(draft?.film ?? film) ? '#28221C' : '#FFFFFF'} /><Text style={[s.filmToggleText, (draft?.film ?? film) && { color: '#28221C' }]}>Film {(draft?.film ?? film) ? 'on' : 'off'}</Text></Pressable> : null}
-          <Pressable accessibilityRole="button" accessibilityLabel={draft ? 'Retake photo' : 'Toggle camera flash'} accessibilityState={!draft ? { selected: torch } : undefined} disabled={busy || sent || (!draft && facing === 'front')} onPress={() => { if (draft) void retake(); else setTorch((value) => !value); }} style={[s.icon, !draft && facing === 'front' && { opacity: .35 }]}><Ionicons name={draft ? 'refresh-outline' : torch ? 'flash' : 'flash-off-outline'} size={22} color="#FFFFFF" /></Pressable>
+          <View style={s.topRight}>
+            {draft ? <Pressable accessibilityLabel="Stickers" accessibilityRole="button" disabled={busy || sent} onPress={() => { Keyboard.dismiss(); setCaptionFocused(false); setStickerTray(true); }} style={[s.icon, s.stickerButton, draft.poll || draft.stickers?.length ? s.stickerButtonOn : null]}>
+              <MaterialCommunityIcons color={draft.poll || draft.stickers?.length ? '#11110F' : '#FFFFFF'} name="sticker-emoji" size={22} />
+            </Pressable> : null}
+            <Pressable accessibilityRole="button" accessibilityLabel={draft ? 'Retake photo' : 'Toggle camera flash'} accessibilityState={!draft ? { selected: torch } : undefined} disabled={busy || sent || (!draft && facing === 'front')} onPress={() => { if (draft) void retake(); else setTorch((value) => !value); }} style={[s.icon, !draft && facing === 'front' && { opacity: .35 }]}><Ionicons name={draft ? 'refresh-outline' : torch ? 'flash' : 'flash-off-outline'} size={22} color="#FFFFFF" /></Pressable>
+          </View>
         </View>
         <View pointerEvents="box-none" style={s.captionArea} onLayout={(event) => { const { y, height } = event.nativeEvent.layout; setMediaBox((box) => box && box.top === y && box.height === height ? box : { top: y, height }); }} />
-        {draft ? <View style={[s.composer, keyboardOpen && s.composerKeyboard, !fullBleed && s.composerSolid]}>{fullBleed ? <LinearGradient pointerEvents="none" colors={['#00000000', '#0000008C']} style={[StyleSheet.absoluteFill, { top: -60 }]} /> : null}
+        {draft ? <View style={[s.composer, keyboardOpen && s.composerKeyboard, !fullBleed && s.composerSolid, !keyboardOpen && bottomInset ? { marginBottom: -bottomInset, paddingBottom: 18 + bottomInset } : null]}>{fullBleed ? <LinearGradient pointerEvents="none" colors={['#00000000', '#0000008C']} style={[StyleSheet.absoluteFill, { top: -60 }]} /> : null}
           {metadataFailed && !settings ? <Pressable accessibilityRole="button" accessibilityLabel="Retry moment sharing options" onPress={() => void load()} style={s.retrySharing}><Ionicons name="refresh-outline" size={16} color="#FFFFFF" /><Text style={s.retrySharingText}>Retry sharing options</Text></Pressable> : null}
           <View style={s.captionField}>
             <TextInput accessibilityLabel="Moment caption" value={draft.caption} maxLength={120} placeholder="Add a caption…" placeholderTextColor="#FFFFFF80" selectionColor="#FFFFFF" onFocus={() => setCaptionFocused(true)} onBlur={() => setCaptionFocused(false)} onChangeText={(caption) => updateDraft({ ...draft, caption })} style={s.captionInput} editable={!busy && !sent} multiline />
@@ -381,7 +424,9 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   );
   return <View style={s.screen}>
     <StatusBar style="light" />
-    <View collapsable={false} style={[s.viewfinder, { width: frameWidth, height: frameHeight }]}>
+    {/* Down to the very bottom of the screen, behind the navigation bar (some Androids leave that strip out of
+        the window height); never shorter than the original frame, so the keyboard doesn't squash the photo. */}
+    <View collapsable={false} style={[s.viewfinder, { width: frameWidth, minHeight: frameHeight }]}>
       {draft ? <View collapsable={false} style={fullBleed || !mediaBox ? StyleSheet.absoluteFill : [s.draftBox, { top: mediaBox.top, height: mediaBox.height }]}>
         {draft.kind === 'photo' ? <MomentFilmPhoto uri={draft.sourceUri ?? draft.uri} film={draft.film === true} fit={fullBleed ? 'cover' : 'contain'} onAspect={setDraftAspect} onReady={imageReady} onError={imageFailed} />
           : <MomentMedia uri={draft.uri} thumbnail={draft.thumbnail} kind={draft.kind} fit={fullBleed ? 'cover' : 'contain'} onAspect={setDraftAspect} controlsTop={fullBleed ? 76 : 8} active={focused && foreground && !busy && !audienceOpen} />}
@@ -392,10 +437,49 @@ export function MomentCameraScreen({ navigation, route }: Props) {
       </View>}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#FFFFFF', opacity: flash }]} />
     </View>
+    {draft && (draft.poll || draft.stickers?.length) && !pollEditing && !textEditing && !stickerTray ? <StickerStage>
+    {draft.stickers?.map((sticker) => <DraftStickerLayer
+      box={fullBleed || !mediaBox ? { top: 0, left: 0, width: frameWidth, height: frameHeight } : { top: mediaBox.top, left: 0, width: frameWidth, height: mediaBox.height }}
+      key={sticker.id}
+      onChange={(next) => setStickers((items) => items.map((item) => item.id === next.id ? next : item))}
+      onDragging={setPollDragging}
+      onRemove={() => setStickers((items) => items.filter((item) => item.id !== sticker.id))}
+      onTap={() => {
+        if (sticker.kind === 'text') setTextEditing({ id: sticker.id });
+        else if (sticker.kind !== 'emoji') setStickers((items) => items.map((item) => item.id === sticker.id ? { ...item, style: nextStickerStyle(item) } : item));
+      }}
+      sticker={sticker}
+    />)}
+    {draft.poll ? <DraftPollLayer
+      box={fullBleed || !mediaBox ? { top: 0, left: 0, width: frameWidth, height: frameHeight } : { top: mediaBox.top, left: 0, width: frameWidth, height: mediaBox.height }}
+      onEdit={() => { Keyboard.dismiss(); setPollEditing(true); }}
+      onChange={(patch) => { const current = draftRef.current; if (current?.poll) updateDraft({ ...current, poll: { ...current.poll, ...patch } }); }}
+      onDragging={setPollDragging}
+      onRemove={() => { const current = draftRef.current; if (current) updateDraft({ ...current, poll: null }); }}
+      poll={draft.poll}
+    /> : null}
+    </StickerStage> : null}
     {exportPhoto ? <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={{ position: 'absolute', left: 0, top: 0, width: frameWidth, height: frameWidth * exportPhoto.height / exportPhoto.width }}>
       <View ref={exportSurface} collapsable={false} style={StyleSheet.absoluteFill}><MomentFilmPhoto uri={exportPhoto.uri} film onReady={exportReady} onError={exportFailed} /></View>
     </View> : null}
     {controls}
+    {stickerTray && draft ? <StickerPicker hasPoll={Boolean(draft.poll)} onClose={() => setStickerTray(false)} onPick={pickSticker} /> : null}
+    {textEditing && draft ? <TextStickerEditor
+      initial={textEditing.id ? draft.stickers?.find((item) => item.id === textEditing.id) ?? null : null}
+      onCancel={() => setTextEditing(null)}
+      onDone={(value, style) => {
+        const id = textEditing.id;
+        if (id) setStickers((items) => items.map((item) => item.id === id ? { ...item, value, style } : item));
+        else addSticker({ kind: 'text', value, style });
+        setTextEditing(null);
+      }}
+    /> : null}
+    {pollEditing && draft ? <PollEditor
+      initial={draft.poll ?? null}
+      onCancel={() => setPollEditing(false)}
+      onDone={(poll) => { const current = draftRef.current; if (current) updateDraft({ ...current, poll }); setPollEditing(false); }}
+      onRemove={draft.poll ? () => { const current = draftRef.current; if (current) updateDraft({ ...current, poll: null }); setPollEditing(false); } : undefined}
+    /> : null}
     {sent && draft ? <MomentSendCelebration thumbnail={draft.thumbnail} streak={sentStreak} onFinished={finishSend} /> : null}
     <ModalPresence>{audienceOpen && draft && settings ? <MomentAudience friends={friends} settings={settings} selected={draft.recipients} audience={draft.audience ?? 'friends'} onAudience={(audience) => updateDraft({ ...draft, audience })} onSelected={(recipients) => updateDraft({ ...draft, recipients })} onSettings={setSettings} close={() => setAudienceOpen(false)} done={() => setAudienceOpen(false)} /> : null}</ModalPresence>
   </View>;
@@ -404,6 +488,8 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#11110F' }, layout: { flex: 1 }, controlsOverlay: { ...StyleSheet.absoluteFill, zIndex: 10, elevation: 10 },
   top: { height: 60, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14 },
   icon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  stickerButton: { backgroundColor: '#00000055' }, stickerButtonOn: { backgroundColor: '#FFFFFF' },
   viewfinder: { ...StyleSheet.absoluteFill, overflow: 'hidden', backgroundColor: '#11110F' }, draftBox: { position: 'absolute', left: 0, right: 0 }, captionArea: { flex: 1, minHeight: 100 }, filmToggle: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14, borderRadius: 20, backgroundColor: '#00000055' }, filmToggleOn: { backgroundColor: '#F6E6CD' }, filmToggleText: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 12 },
   permission: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 20 },
   permissionTitle: { color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 23, letterSpacing: -.7 },

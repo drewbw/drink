@@ -34,6 +34,10 @@ import { getSessionUser, supabase } from '../lib/supabase';
 import { MomentCaptionSheet } from '../components/MomentCaptionSheet';
 import { deleteMoment, downloadMoment, subscribeMomentChanges, getMomentSettings, getMomentSummary, getMoments, markMomentSeen, reactToMoment, reportMoment, setMomentRelation, updateMomentCaption, type Moment, type MomentFeedMode, type MomentSettings, type MomentSummary } from '../lib/moments';
 import { mergeRecentEmoji } from '../lib/momentDesign';
+import { getMomentPolls, voteMomentPoll, type MomentPoll } from '../lib/momentPolls';
+import { FeedPollLayer, PollVotersSheet } from '../components/MomentPollSticker';
+import { FeedStickerLayer } from '../components/MomentStickers';
+import { getMomentStickers, type MomentSticker } from '../lib/momentStickers';
 import { syncMomentWidget } from '../lib/momentWidget';
 import { colors, fonts } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
@@ -54,6 +58,38 @@ export function MomentsScreen({ navigation, route }: Props) {
   const rememberGalleryOffset = useCallback((offset: number) => { galleryOffset.current = offset; }, []);
   const detailReveal = useRef(new Animated.Value(1)).current;
   const [posts, setPosts] = useState<Moment[]>([]);
+  // Poll stickers on the loaded moments, by moment id (fetched once each), and the poster's "who voted" sheet.
+  const [polls, setPolls] = useState<Record<string, MomentPoll>>({});
+  const pollsAsked = useRef(new Set<string>());
+  const [votersPoll, setVotersPoll] = useState<MomentPoll | null>(null);
+  const [stickers, setStickers] = useState<Record<string, MomentSticker[]>>({});
+  useEffect(() => {
+    const missing = posts.map((post) => post.id).filter((id) => !pollsAsked.current.has(id));
+    if (!missing.length) return;
+    missing.forEach((id) => pollsAsked.current.add(id));
+    void Promise.all([getMomentPolls(missing), getMomentStickers(missing)]).then(([found, decor]) => {
+      if (Object.keys(found).length) setPolls((current) => ({ ...current, ...found }));
+      if (Object.keys(decor).length) setStickers((current) => ({ ...current, ...decor }));
+    }).catch(() => { missing.forEach((id) => pollsAsked.current.delete(id)); });
+  }, [posts]);
+  const votePoll = useCallback((post: Moment, choice: number) => {
+    // Your pick shows at once; the results pour in when the server answers.
+    setPolls((current) => current[post.id] ? { ...current, [post.id]: { ...current[post.id], my_vote: choice } } : current);
+    void voteMomentPoll(post.id, choice).then((poll) => { if (poll) setPolls((current) => ({ ...current, [post.id]: poll })); })
+      .catch((error: unknown) => {
+        setPolls((current) => current[post.id] ? { ...current, [post.id]: { ...current[post.id], my_vote: null } } : current);
+        Alert.alert('Couldn’t vote', errorText(error));
+      });
+  }, []);
+  const openVoters = useCallback((post: Moment) => {
+    // Fresh numbers each time the poster looks.
+    void getMomentPolls([post.id]).then((found) => {
+      const poll = found[post.id];
+      if (!poll) return;
+      setPolls((current) => ({ ...current, [post.id]: poll }));
+      setVotersPoll(poll);
+    }).catch(() => undefined);
+  }, []);
   const postsRef = useRef(posts); postsRef.current = posts;
   const archivePost = mode === 'library' ? posts.find((post) => post.id === archivePostId) : undefined;
   useEffect(() => {
@@ -335,7 +371,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     } finally { pickingRef.current = false; if (mounted.current) setPicking(false); }
   }, [navigation]);
   const recent = useMemo(() => [...new Set([...(settings?.recent_emoji ?? []), '😂', '🥹', '🔥'])].filter((value) => value !== '❤️').slice(0, 3), [settings?.recent_emoji]);
-  const renderCard = useCallback(({ item }: { item: Moment }) => <MomentCard post={item} height={height} bottomInset={dockClearance} active={focused && active && !modalOpen && current === item.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} onReply={replyToMoment} />, [height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, replyToMoment]);
+  const renderCard = useCallback(({ item }: { item: Moment }) => <MomentCard post={item} height={height} bottomInset={dockClearance} active={focused && active && !modalOpen && current === item.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} onReply={replyToMoment} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} />, [height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, replyToMoment, polls, stickers, votePoll, openVoters]);
   const immersive = mode === 'feed' || Boolean(archivePost);
   const lastHeaderId = useRef<string | null>(null);
   if (current) lastHeaderId.current = current;
@@ -366,6 +402,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     {burst ? <MomentReactionBurst key={burst.id} id={burst.id} emoji={burst.emoji} origin={burst.origin} heroAt={burst.heroAt} onFinished={finishBurst} /> : null}
     <ModalPresence>{activity ? <MomentActivitySheet post={activity} close={() => setActivity(null)} /> : null}</ModalPresence>
     <ModalPresence>{settingsOpen && settings ? <MomentSettingsSheet settings={settings} friends={friends} onSettings={(next) => { setSettings(next); void refresh(); }} close={() => setSettingsOpen(false)} /> : null}</ModalPresence>
+    <PollVotersSheet onClose={() => setVotersPoll(null)} poll={votersPoll} />
     <ModalPresence>{captionPost ? <MomentCaptionSheet initial={captionPost.caption ?? ''} close={() => setCaptionPost(null)} onSave={(caption) => editCaption(captionPost, caption)} /> : null}</ModalPresence>
     <ModalPresence>{emojiPost ?<MomentEmojiPicker close={() => setEmojiPost(null)} onPick={(value) => { void react(emojiPost, value); setEmojiPost(null); }} /> : null}</ModalPresence>
     <ModalPresence>{options ? <MomentSheet title="Moment" close={() => setOptions(null)}>
@@ -384,10 +421,10 @@ export function MomentsScreen({ navigation, route }: Props) {
 function Option({ icon, title, disabled, onPress }: { icon: keyof typeof Ionicons.glyphMap; title: string; disabled: boolean; onPress: () => void }) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={s.option}><Ionicons name={icon} size={19} color={colors.muted} /><Text style={s.optionText}>{title}</Text></Pressable>;
 }
-type CardProps = { post: Moment; height: number; bottomInset: number; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; onReply: (post: Moment) => void };
+type CardProps = { post: Moment; height: number; bottomInset: number; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; onReply: (post: Moment) => void; poll?: MomentPoll; stickers?: MomentSticker[]; onVote: (post: Moment, choice: number) => void; onVoters: (post: Moment) => void };
 /** Media aspect ratios already measured this session, keyed by media URL. */
 const MEDIA_ASPECTS = new Map<string, number>();
-const MomentCard = memo(function MomentCard({ post, height, bottomInset, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, onReply }: CardProps) {
+const MomentCard = memo(function MomentCard({ post, height, bottomInset, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, onReply, poll, stickers, onVote, onVoters }: CardProps) {
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 48;
   const [loaded, setLoaded] = useState(false);
@@ -441,6 +478,11 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, active,
           <ReactionButton label="Moment options" selected={false} onPress={() => onOptions(post)}><Ionicons name="ellipsis-horizontal" size={26} color="#FFFFFF" style={s.iconShadow} /></ReactionButton>
         </View>
       </View>
+      {stickers?.length && (aspect !== null || loaded) ? <FeedStickerLayer frame={fullBleed ? { top: 0, bottom: 0 } : { top: headerHeight, bottom: footerHeight }} stickers={stickers} /> : null}
+      {poll && (aspect !== null || loaded) ? <FeedPollLayer
+        frame={fullBleed ? { top: 0, bottom: 0 } : { top: headerHeight, bottom: footerHeight }}
+        onOpenVoters={() => onVoters(post)} onVote={(choice) => onVote(post, choice)} poll={poll}
+      /> : null}
       <View onLayout={(event) => { const next = Math.round(event.nativeEvent.layout.height); setFooterHeight((value) => value === next ? value : next); }} style={[s.footer, fullBleed && s.footerOver, { paddingBottom: bottomInset + 14 }]}>
         {post.caption ? <Text style={[s.caption, fullBleed && s.captionOver]}>{post.caption}</Text> : null}
         {post.is_mine ? <Pressable accessibilityRole="button" accessibilityLabel="View private views and reactions" onPress={() => onActivity(post)} style={s.privateActivity}><Ionicons name="eye-outline" size={18} color="#FFFFFFCC" /><Text style={s.activityText}>{post.view_count ?? 0}</Text><Ionicons name="heart-outline" size={17} color="#FFFFFFCC" /><Text style={s.activityText}>{post.reaction_count ?? 0}</Text><Ionicons name="chevron-up" size={15} color="#FFFFFF88" /></Pressable> : null}

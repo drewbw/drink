@@ -9,7 +9,9 @@ function load(file, deps = {}) {
   return module.exports;
 }
 const { validateSource, validateExtraction, extractBigBarrel, extractWineCentral, liquorlandReference } = load('supabase/functions/price-monitor/validation.ts');
-const market = load('src/lib/priceMarket.ts', { './supabase': {}, './network': {} });
+// Volumes format through the real units helper (millilitres, the default), with its phone storage stubbed.
+const units = load('src/lib/units.ts', { '@react-native-async-storage/async-storage': { getItem: async () => null, setItem: async () => undefined }, react: { useSyncExternalStore: () => 'ml' } });
+const market = load('src/lib/priceMarket.ts', { './supabase': {}, './network': {}, './units': units });
 const { getNotificationDestination } = load('src/lib/notificationDestination.ts');
 const source = { url: 'https://bigbarrel.co.nz/en/absolut-plain-vodka-700ml', allowed_host: 'bigbarrel.co.nz', expected_names: ['Absolut Plain Vodka 700ml'], size_ml: 700, pack_count: 1, currency: 'NZD' };
 let passed = 0;

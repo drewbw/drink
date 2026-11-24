@@ -49,6 +49,7 @@ import { divisionFromServes } from '../lib/rank';
 import { errorSays, errorText } from '../lib/errors';
 import { unregisterPushNotifications } from '../lib/notifications';
 import { supabase } from '../lib/supabase';
+import { stopMusicShare } from '../lib/eventMusic';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
@@ -244,6 +245,8 @@ export function ProfileScreen({ navigation, route }: Props) {
         ]);
         return;
       }
+      // Take the music player off the event while still signed in (afterwards the row can't be removed).
+      await withTimeout(stopMusicShare(), 4_000, 'Music share timed out.').catch(() => undefined);
       const { error } = await withTimeout(supabase?.auth.signOut({ scope: 'local' }) ?? Promise.resolve({ error: null }), 15_000, 'Logout timed out. Please try again.');
       if (error) throw error;
     } catch (error) { Alert.alert('Could not log out', errorText(error)); }

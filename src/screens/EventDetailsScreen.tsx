@@ -2,6 +2,7 @@ import { nativeMotionAvailable } from '../lib/nativeMotion';
 import { useAmbientMotion } from '../lib/motionActivity';
 import { AnimatedDisclosure } from '../components/AnimatedDisclosure';
 import { EventPosts } from '../components/EventPosts';
+import { EventMusicPlayer } from '../components/EventMusicPlayer';
 import type { EventExitSurfaceProps } from '../components/EventExitSurfaceNative';
 import { MotionSurface } from '../components/MotionSurface';
 import { SmoothModal as Modal, ModalPresence } from '../components/SmoothModal';
@@ -827,6 +828,8 @@ function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, can
     </SpringPressable>}
 
     <EventPosts key={event.id} eventId={event.id} viewerId={currentUserId} composing={announcementOpen} onClose={() => setAnnouncementOpen(false)} />
+
+    <EventMusicPlayer key={`music-${event.id}`} canManage={dashboard.can_manage} eventId={event.id} live={live} people={people} viewerId={currentUserId} />
 
     {dashboard.can_manage && live && hasStockedAlcohol ? <SpringPressable containerStyle={styles.barWrap} onPress={onBarTab} style={styles.barCard}>
       <View style={styles.barIcon}><WiggleIcon color={colors.inverse} name="beer-outline" size={17} /></View>

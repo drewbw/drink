@@ -1,3 +1,5 @@
+import { attachMomentPoll, type MomentPollDraft } from './momentPolls';
+import { attachMomentStickers, type MomentSticker } from './momentStickers';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -25,7 +27,7 @@ export type MomentSettings = {
 export type MomentSummary = { streak: number; posted_today: boolean | null; unseen: number; timezone: string; public_latest?: string | null };
 export type MomentActivity = { id: string; name: string; avatar_url: string | null; seen_at: string | null; reaction: string | null; reacted_at: string | null };
 export type MomentMedia = { uri: string; thumbnail: string; kind: 'photo' | 'video'; mime: string; bytes: number; duration: number; width?: number; height?: number; photoBudgetVersion?: 1 };
-export type MomentDraft = MomentMedia & { id: string; caption: string; preset: string; recipients: string[]; ownerId?: string; audience?: 'friends' | 'everyone'; film?: boolean; sourceUri?: string; sourceThumbnail?: string; filterApplied?: boolean };
+export type MomentDraft = MomentMedia & { id: string; caption: string; preset: string; recipients: string[]; ownerId?: string; audience?: 'friends' | 'everyone'; film?: boolean; sourceUri?: string; sourceThumbnail?: string; filterApplied?: boolean; poll?: MomentPollDraft | null; stickers?: MomentSticker[] };
 export type MomentFeedMode = 'feed' | 'library' | 'friends' | 'everyone' | 'mine' | 'archive';
 
 function client() {
@@ -107,6 +109,9 @@ async function publishMomentOnce(draft: MomentDraft, progress: (value: number) =
     }
   }
   if ((await getSessionUser()).data.user?.id !== owner) throw new Error('Your account changed. Sign back in to send this draft.');
+  // A poll sticker goes on while the moment is still a draft, so it's there the moment friends see it.
+  if (draft.poll && !prepared.published_at) await attachMomentPoll(draft.id, draft.poll);
+  if (draft.stickers?.length && !prepared.published_at) await attachMomentStickers(draft.id, draft.stickers);
   const result = await momentAction<{ id: string }>('publish', { id: draft.id, caption: draft.caption, preset: draft.preset, recipients: draft.recipients, audience: draft.audience ?? 'friends' });
   progress(1);
   return result;
