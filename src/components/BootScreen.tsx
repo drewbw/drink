@@ -35,6 +35,19 @@ export function BootLockup({ color = colors.ink, width = WIDTH }: { color?: stri
   );
 }
 
+// The wordmark's own ink box inside the lockup's coordinate space (from the "d" bowl to the "2", "i" dot to baseline).
+const WORDMARK_BOX = { x: 2089.4, y: 186, width: 5593.8, height: 1500 } as const;
+
+/** The "drink2" wordmark alone, without the glass, sized by cap-to-baseline height. */
+export function BrandWordmark({ color = colors.ink, height = 18 }: { color?: string; height?: number }) {
+  const { x, y, width, height: boxHeight } = WORDMARK_BOX;
+  return (
+    <Svg accessibilityLabel="drink2" accessibilityRole="image" width={(height * width) / boxHeight} height={height} viewBox={`${x} ${y} ${width} ${boxHeight}`}>
+      <Path d={WORDMARK_PATH} fill={color} />
+    </Svg>
+  );
+}
+
 /** The martini glass outline and its box (1640.2 wide x 1872 tall), for drawing it inside another SVG. */
 export const BRAND_GLASS = { path: ICON_PATH, width: 1640.2, height: VIEW_HEIGHT } as const;
 

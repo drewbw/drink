@@ -3,7 +3,7 @@ import { ActivityIndicator, BackHandler, PanResponder, Pressable, ScrollView, St
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProfileAvatar } from './ProfileAvatar';
 import { SheetGrip, SmoothModal } from './SmoothModal';
-import { VerifiedBadge } from './VerifiedBadge';
+import { ProfileFlag } from './ProfileFlag';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -727,7 +727,7 @@ export function ReactionSheet({ reactions, people, me, onRemove, onClose }: {
               <View style={x.reactorCopy}>
                 <View style={x.reactorName}>
                   <Text numberOfLines={1} style={x.reactorNameText}>{mine ? 'You' : person.name}</Text>
-                  {person.verified ? <View accessible accessibilityLabel="Verified"><VerifiedBadge size={15} /></View> : null}
+                  <ProfileFlag profileId={reaction.profile_id} size={12} verifiedSize={person.verified ? 15 : undefined} />
                 </View>
                 <Text numberOfLines={1} style={x.reactorMeta}>{mine ? `Tap to remove · ${reactionTime(reaction.created_at)}` : reactionTime(reaction.created_at)}</Text>
               </View>

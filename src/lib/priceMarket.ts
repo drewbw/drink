@@ -15,7 +15,7 @@ export type MarketProduct = {
 };
 export type PriceAlertMode = 'ringtone' | 'notification';
 export type PriceWatch = { product_id: string; target_cents: number | null; alerts: boolean; alert_mode?: PriceAlertMode };
-export type MarketSnapshot = { products: MarketProduct[]; watches: PriceWatch[]; enabled: boolean };
+export type MarketSnapshot = { products: MarketProduct[]; watches: PriceWatch[]; enabled: boolean; platinum?: boolean; suggested?: MarketProduct[] };
 export type HomePriceMarket = { drops: MarketProduct[]; sales: MarketProduct[] };
 export type PriceHistoryPeriod = 'all' | '1d' | '1w' | '1m' | '3m' | '1y';
 export type PriceObservation = PricePoint & { offer_id: string; retailer: string; available: boolean };
@@ -67,7 +67,7 @@ export async function savePriceWatch(productId: string, watch: { target_cents: n
     ? supabase.rpc('set_price_monitor', { watched_product: productId, price_target: watch.target_cents, alert_style: watch.alert_mode ?? 'notification' })
     : supabase.from('price_watches').delete().eq('user_id', data.user.id).eq('product_id', productId);
   const { error } = await withTimeout(query);
-  if (error) throw new Error('Could not save your watchlist. Please try again.');
+  if (error) throw new Error((error as { hint?: string }).hint === 'platinum_required' ? 'Price monitors are a drink2 Platinum feature.' : 'Could not save your watchlist. Please try again.');
 }
 
 export function money(cents: number | null, currency = 'NZD') {
@@ -84,7 +84,9 @@ export function priceProductImageUrl(uri: string, size: number) {
     return url.toString();
   } catch { return null; }
 }
-export function freshOffer(offer: MarketOffer, now = Date.now(), maxAge = 2 * 3600000) {
+/** Prices are checked once a day, so a quote stays current for a day plus a little slack. */
+export const QUOTE_MAX_AGE = 26 * 3600000;
+export function freshOffer(offer: MarketOffer, now = Date.now(), maxAge = QUOTE_MAX_AGE) {
   const age = now - Date.parse(offer.checked_at ?? '');
   return offer.cents != null && Number.isFinite(offer.cents) && offer.cents > 0 && offer.available && age >= -60000 && age < maxAge;
 }
@@ -145,7 +147,7 @@ export function marketPriceSeries(product: MarketProduct, now = Date.now()): Pri
   let gap = false;
   for (const event of events) {
     if (event.available === false) quotes.delete(event.offer); else quotes.set(event.offer,event);
-    const prices = [...quotes.values()].filter((p) => Date.parse(event.at)-Date.parse(p.at)<2*3600000).map((p) => p.cents);
+    const prices = [...quotes.values()].filter((p) => Date.parse(event.at)-Date.parse(p.at)<QUOTE_MAX_AGE).map((p) => p.cents);
     if (!prices.length) { gap = true; continue; }
     const point: PricePoint={at:event.at,cents:Math.min(...prices),breakBefore:gap};
     if (points.at(-1)?.at===point.at) points[points.length-1]=point; else points.push(point);
@@ -161,10 +163,10 @@ export function priceMovement(product: MarketProduct, now=Date.now(), period = H
   return {points,cents,percent:Math.abs(cents)/first*100,direction:cents<0?'down' as const:cents>0?'up' as const:'flat' as const};
 }
 export function homeSaleOffer(product: MarketProduct, now=Date.now()) {
-  return product.offers.find((o) => (!product.sale_offer_id || o.id===product.sale_offer_id) && freshOffer(o,now,3*3600000) && o.reference_cents!=null && o.reference_cents>o.cents! && Date.parse(o.reference_checked_at??'')>now-3*3600000);
+  return product.offers.find((o) => (!product.sale_offer_id || o.id===product.sale_offer_id) && freshOffer(o,now,QUOTE_MAX_AGE+3600000) && o.reference_cents!=null && o.reference_cents>o.cents! && Date.parse(o.reference_checked_at??'')>now-QUOTE_MAX_AGE-3600000);
 }
 export function isGreatDeal(product: MarketProduct, offer: MarketOffer, now = Date.now()) {
-  if (!freshOffer(offer, now, 3 * 3600000)) return false;
+  if (!freshOffer(offer, now, QUOTE_MAX_AGE + 3600000)) return false;
   const reference = homeSaleOffer({ ...product, sale_offer_id: offer.id }, now)?.reference_cents;
   const first = offerPriceSeries(offer, now)[0]?.cents;
   return [reference, first].some((baseline) => baseline != null && baseline > 0 && (baseline - offer.cents!) * 100 >= baseline * GREAT_DEAL_PERCENT);
@@ -186,7 +188,8 @@ export function priceDrop(offer?: MarketOffer) {
 export function checkedLabel(at: string | null, now = Date.now()) {
   if (!at) return 'Awaiting first check';
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60000));
-  return minutes < 1 ? 'Checked just now' : minutes < 60 ? `Checked ${minutes}m ago` : `Checked ${Math.floor(minutes / 60)}h ago`;
+  const hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+  return minutes < 1 ? 'Checked just now' : minutes < 60 ? `Checked ${minutes}m ago` : hours < 24 ? `Checked ${hours}h ago` : `Checked ${days}d ago`;
 }
 export function targetFromInput(value: string): number | null {
   if (!value.trim()) return null;

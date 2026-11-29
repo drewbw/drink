@@ -9,7 +9,7 @@ import Reanimated, { FadeIn, FadeOut, LinearTransition, ZoomIn, ZoomOut, useAnim
 import { ReactionMenu, type BubbleRect } from './ChatExtras';
 import { CrashPadSheet } from './CrashPadSheet';
 import { ProfileAvatar } from './ProfileAvatar';
-import { VerifiedBadge } from './VerifiedBadge';
+import { ProfileFlag } from './ProfileFlag';
 import type { ChatPerson } from '../lib/chat';
 import { copyText } from '../lib/crashPad';
 import { groupReactions, type PostReaction, type PostRead } from '../lib/eventPostSocial';
@@ -134,7 +134,7 @@ function PostContent({ post, fresh = false, onProfile, onDelete }: { post: FeedP
     <View style={s.copy}>
       <View style={s.byline}>
         <Text numberOfLines={1} onPress={onProfile} style={s.name}>{author?.display_name ?? 'Event member'}</Text>
-        {verified ? <VerifiedBadge size={15} /> : null}
+        <ProfileFlag profileId={author?.id} size={12} verifiedSize={verified ? 15 : undefined} />
         <Text numberOfLines={1} style={s.handle}>{author?.handle ? <>@{author.handle}<Text style={s.dotSep}> · </Text></> : null}{postStamp(post.created_at)}</Text>
         {fresh ? <View accessibilityLabel="New" style={s.freshDot} /> : null}
         {onDelete ? <Pressable accessibilityLabel="Delete announcement" accessibilityRole="button" hitSlop={10} onPress={onDelete} style={({ pressed }) => [s.more, pressed && s.chipPressed]}><Ionicons color={colors.faint} name="ellipsis-horizontal" size={16} /></Pressable> : null}
@@ -197,7 +197,7 @@ function ReaderRow({ read, emoji, onPress }: { read: PostRead; emoji: string | n
       {emoji ? <View style={s.readerEmoji}><Text style={s.readerEmojiText}>{emoji}</Text></View> : null}
     </View>
     <View style={s.readerCopy}>
-      <View style={s.readerName}><Text numberOfLines={1} style={s.name}>{person?.display_name ?? 'Member'}</Text>{verified ? <VerifiedBadge size={15} /> : null}</View>
+      <View style={s.readerName}><Text numberOfLines={1} style={s.name}>{person?.display_name ?? 'Member'}</Text><ProfileFlag profileId={read.profile_id} size={12} verifiedSize={verified ? 15 : undefined} /></View>
       <Text numberOfLines={1} style={s.handle}>{person?.handle ? `@${person.handle}` : ''}</Text>
     </View>
     <View style={s.readerWhen}>

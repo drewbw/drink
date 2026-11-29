@@ -44,9 +44,10 @@ import { useReducedMotion } from '../lib/motionPreferences';
 import { ORDER_COLLAPSE_CURVE, ORDER_COLLAPSE_DURATION, ORDER_COLLAPSE_SPRING, ORDER_DETAIL_FADE_STOPS, ORDER_DETAIL_FADE_VALUES, ORDER_TICKET_GAP, ORDER_UNDO_DURATION } from '../lib/orderCollapseMotion';
 import { createCoalescedRefresh, mergeHeldTickets } from '../lib/refresh';
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
+import { usePlatinum } from '../lib/platinum';
 import { SuccessTick } from '../components/SuccessTick';
 import { errorSays, errorText } from '../lib/errors';
-import { bottleCountsReady, buildBarMenu, drinkSpec, getEventBar, ICE, inStock, setBarQuantity, tintFor, TOP_POUR_KEYS, type BarItem, type BarMenu } from '../lib/bar';
+import { bottleCountsReady, buildBarMenu, drinkSpec, getEventBar, ICE, inStock, isFizzy, setBarQuantity, tintFor, TOP_POUR_KEYS, type BarItem, type BarMenu } from '../lib/bar';
 import { cancelDrinkRequest, completeDrinkRequest, getEventDrinkRequests, getGuestDrinkUpdates, markDrinkPickedUp, manualServeDetails, nudgeDrinkRequest, reopenDrinkRequest, type DrinkRequest } from '../lib/drinks';
 import { endEvent, EVENT_TYPES, getEvent, getEventDashboard, getEventServerCounts, isCrashPad, leaveEvent, ROLE_LABELS, type DrinkEvent, type EventDashboard, type EventPerson, type EventRole } from '../lib/events';
 import { rememberCrashPad } from '../lib/crashPadIds';
@@ -440,6 +441,9 @@ function EventDetailsContent({ navigation, route }: Props) {
   const eventType = useMemo(() => EVENT_TYPES.find((item) => item.value === event?.event_type), [event?.event_type]);
   const hasStockedAlcohol = bar.some((item) => item.kind === 'alcohol' && inStock(item));
   const menu = useMemo(() => buildBarMenu(bar, event?.guests_can_order_anything === true), [bar, event?.guests_can_order_anything]);
+  // AI bar scan sits on the Stock tab for drink2 Platinum members only.
+  const { platinum } = usePlatinum();
+  const platinumMember = platinum?.active === true;
   const openBar = useCallback(() => {
     if (event) navigation.navigate('BarStock', { eventId: event.id, eventTitle: event.title });
   }, [event, navigation]);
@@ -678,7 +682,7 @@ function EventDetailsContent({ navigation, route }: Props) {
         {tab === 'overview' ? <OverviewTab onGames={() => navigation.navigate('PartyGames', { eventId: event.id, eventTitle: event.title })} onPerson={openPerson} onKick={kickPerson} currentUserId={currentUserId} bartenders={bartenderStats} canEnd={dashboard.can_manage || alone} dashboard={dashboard} ending={ending} event={event} hasStockedAlcohol={hasStockedAlcohol} incoming={incoming} delivered={delivered} isOwner={event.owner_id === currentUserId} leaving={leaving} nudged={Boolean(incoming && nudgedId === incoming.request_id)} nudging={nudging} onBarTab={() => setTab('stock')} onCancelOrder={() => { if (incoming) confirmCancel(incoming.request_id); }} onEnd={confirmEnd} onGallery={() => setTab('gallery')} onLeave={confirmLeave} onNudge={() => { if (incoming) void nudge(incoming.request_id); }} onOrders={() => setTab('orders')} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onTop={() => setTab('top')} onWrapped={() => navigation.navigate('EventWrapped', { eventId: event.id })} openCount={openCount} people={people} photos={photos} /> : null}
         {tab === 'gallery' ? <InlineEventGallery canUpload={event.status !== 'completed' && event.status !== 'cancelled'} eventId={event.id} title={event.title} initialPhotos={photos} userId={currentUserId} manage={dashboard.can_manage} onCamera={() => navigation.navigate('EventCamera', { eventId: event.id })} /> : null}
         {tab === 'top' ? <TopTab bartenders={bartenderStats} canInvite={dashboard.can_manage && event.status !== 'completed' && event.status !== 'cancelled'} onInvite={() => setInviteRole('bartender')} onProfile={(profileId) => navigation.navigate('Profile', profileId === currentUserId ? undefined : { profileId })} /> : null}
-        {tab === 'stock' ? <StockTab eventId={event.id} settings={stockSettings} onSettings={setStockSettings} bar={bar} menu={menu} onCommit={commitBottles} onEdit={openBar} unrestricted={event.guests_can_order_anything} /> : null}
+        {tab === 'stock' ? <StockTab onScan={platinumMember ? () => navigation.navigate('BarScan', { eventId: event.id, autoQuantity: stockSettings?.auto_quantity ?? false }) : undefined} eventId={event.id} settings={stockSettings} onSettings={setStockSettings} bar={bar} menu={menu} onCommit={commitBottles} onEdit={openBar} unrestricted={event.guests_can_order_anything} /> : null}
         </Entrance>
       </OrdersTab>
       </Entrance>
@@ -1277,7 +1281,9 @@ function TopTab({ bartenders, canInvite, onInvite, onProfile }: { bartenders: Ba
  * as the night goes: the level in the glass IS the meter reading, so the shelf can be read at arm's
  * length without parsing a single number. Drag across the pips to set a count, let go to save.
  */
-function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings, onSettings }: {
+function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings, onSettings, onScan }: {
+  /** AI bar scan: only passed for drink2 Platinum members. */
+  onScan?: () => void;
   eventId: string;
   settings: StockSettings | null;
   onSettings: (settings: StockSettings) => void;
@@ -1299,8 +1305,12 @@ function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings
     });
 
   return <>
-    <View style={styles.stockHead}>
+    <View style={[styles.stockHead, styles.stockHeadRow]}>
       <Text style={styles.sectionTitle}>Stock</Text>
+      {onScan ? <SpringPressable accessibilityRole="button" accessibilityLabel="AI scan: photograph your bar to add bottles and fill levels" onPress={onScan} style={styles.aiScanButton}>
+        <Ionicons color="#FFFFFF" name="scan-outline" size={16} />
+        <Text style={styles.aiScanText}>AI scan</Text>
+      </SpringPressable> : null}
     </View>
 
     {/* Silent degradation is worse than a plain sentence when the schema is a migration behind. */}
@@ -1381,7 +1391,7 @@ function StockRow({ item, onCommit, disabled }: { item: BarItem; disabled: boole
     {item.item_key === ICE
       ? <IceBag level={pips / PIPS} />
       : item.item_key === 'v-energy' || item.item_key === 'v-blue' ? <VEnergyCan blue={item.item_key === 'v-blue'} height={70} />
-      : <Bottle level={canned ? Math.min(1, value / PIPS) : pips / PIPS} tint={tintFor(item.item_key)} />}
+      : <Bottle level={canned ? Math.min(1, value / PIPS) : pips / PIPS} tint={tintFor(item.item_key)} fizzy={isFizzy(item.item_key)} />}
     <View style={styles.stockCopy}>
       <View style={styles.stockNameRow}>
         <Text style={styles.stockName}>{item.name}</Text>
@@ -1636,6 +1646,9 @@ const styles = StyleSheet.create({
   peekWrap: { flex: 1, aspectRatio: .82 },
   peekPhoto: { width: '100%', height: '100%', borderRadius: 16, backgroundColor: colors.surface },
   stockHead: { marginBottom: 22 },
+  stockHeadRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  aiScanButton: { minHeight: 38, borderRadius: 999, backgroundColor: colors.ink, paddingLeft: 12, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  aiScanText: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 13 },
   barNotice: { flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 16, backgroundColor: colors.surface, paddingHorizontal: 14, paddingVertical: 13, marginBottom: 16 },
   barNoticeText: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 10.5, lineHeight: 16 },
   stockList: { gap: 9 },

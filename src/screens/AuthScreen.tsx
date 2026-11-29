@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BrandWordmark } from '../components/BootScreen';
 import { IconButton, SpringPressable, WiggleIcon } from '../components/Motion';
 import { GoogleLogo } from '../components/GoogleLogo';
 import { authRedirectUrl, signInWithGoogle } from '../lib/googleAuth';
@@ -257,16 +258,13 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
                 size={21}
                 style={styles.backButton}
               />
-              <Text style={styles.wordmark}>drink2</Text>
+              <BrandWordmark height={18} />
               <View style={styles.headerBalance} />
             </View>
 
             <View style={[styles.heading, isSignUp && styles.signUpHeading]}>
               <Text accessibilityRole="header" style={styles.title}>
                 {isSignUp ? 'Create account' : 'Log in'}
-              </Text>
-              <Text style={styles.subtitle}>
-                {isSignUp ? 'A few details to get started.' : 'Enter your account details.'}
               </Text>
             </View>
 
@@ -510,13 +508,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     justifyContent: 'center',
   },
-  wordmark: {
-    color: colors.ink,
-    fontFamily: fonts.medium,
-    fontSize: 12,
-    letterSpacing: 3.7,
-    marginLeft: 3.7,
-  },
   headerBalance: { width: 34 },
   heading: { marginTop: 54, marginBottom: 38 },
   signUpHeading: { marginTop: 25, marginBottom: 20 },
@@ -526,13 +517,6 @@ const styles = StyleSheet.create({
     fontSize: 44,
     lineHeight: 61,
     letterSpacing: -2.2,
-  },
-  subtitle: {
-    color: colors.muted,
-    fontFamily: fonts.regular,
-    fontSize: 14,
-    lineHeight: 21,
-    marginTop: 13,
   },
   form: { gap: 12 },
   signUpForm: { gap: 8 },

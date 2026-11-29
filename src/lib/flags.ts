@@ -29,8 +29,8 @@ export function deviceCountry() {
 
 // Flags change rarely: remember them for the session and look people up in batches.
 const known = new Map<string, string | null>();
-// Whether the person shows the elite diamond (only possible once they are Elite). Loaded with flags.
-const diamonds = new Map<string, boolean>();
+// Whether the person shows the Platinum badge (active subscribers who turned it on). Loaded with flags.
+const platinum = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 const waiting = new Map<string, Array<(code: string | null) => void>>();
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -43,7 +43,7 @@ function flush() {
   waiting.clear();
   const settle = (id: string, code: string | null) => callbacks.get(id)?.forEach((done) => done(code));
   if (!supabase || !ids.length) { ids.forEach((id) => settle(id, null)); return; }
-  void Promise.resolve(supabase.rpc('get_profile_badges', { profile_ids: ids })).then(({ data, error }) => {
+  void Promise.resolve(supabase.rpc('get_profile_badges_v2', { profile_ids: ids })).then(({ data, error }) => {
     if (error || !Array.isArray(data)) {
       // Never remember a failed lookup as "no flag"; try again shortly.
       if (__DEV__) console.warn('Flag lookup failed', error?.message);
@@ -54,13 +54,13 @@ function flush() {
       if (retryable.length) setTimeout(() => retryable.forEach((id) => { if (!known.has(id)) void lookup(id).then((code) => { if (code) listeners.forEach((sync) => sync()); }); }), 8000);
       return;
     }
-    const list = data as Array<{ id: string; country_code: string | null; elite_diamond: boolean | null }>;
+    const list = data as Array<{ id: string; country_code: string | null; platinum_badge?: boolean | null }>;
     const rows = new Map(list.map((row) => [row.id, validCode(row.country_code) ? row.country_code : null]));
-    const gems = new Set(list.filter((row) => row.elite_diamond === true).map((row) => row.id));
+    const badges = new Set(list.filter((row) => row.platinum_badge === true).map((row) => row.id));
     for (const id of ids) {
       const code = rows.get(id) ?? null;
       known.set(id, code);
-      diamonds.set(id, gems.has(id));
+      platinum.set(id, badges.has(id));
       settle(id, code);
     }
     listeners.forEach((sync) => sync());
@@ -94,17 +94,17 @@ export function useProfileFlag(profileId: string | null | undefined) {
   return code;
 }
 
-/** Whether this person shows the elite diamond beside their name. */
-export function useEliteDiamond(profileId: string | null | undefined) {
-  const [shown, setShown] = useState(() => (profileId ? diamonds.get(profileId) : false) ?? false);
+/** Whether this person shows the Platinum badge beside their name. */
+export function usePlatinumBadge(profileId: string | null | undefined) {
+  const [shown, setShown] = useState(() => (profileId ? platinum.get(profileId) : false) ?? false);
   useEffect(() => {
     if (!profileId) { setShown(false); return; }
-    const sync = () => { if (diamonds.has(profileId)) setShown(diamonds.get(profileId) === true); };
+    const sync = () => { if (platinum.has(profileId)) setShown(platinum.get(profileId) === true); };
     listeners.add(sync);
-    if (diamonds.has(profileId)) sync();
+    if (platinum.has(profileId)) sync();
     else {
       let active = true;
-      void lookup(profileId).then(() => { if (active) setShown(diamonds.get(profileId) === true); });
+      void lookup(profileId).then(() => { if (active) setShown(platinum.get(profileId) === true); });
       return () => { active = false; listeners.delete(sync); };
     }
     return () => { listeners.delete(sync); };
@@ -112,9 +112,9 @@ export function useEliteDiamond(profileId: string | null | undefined) {
   return shown;
 }
 
-/** After saving your profile, every screen shows (or hides) your diamond straight away. */
-export function rememberMyDiamond(userId: string, show: boolean) {
-  diamonds.set(userId, show);
+/** After saving your profile, every screen shows (or hides) your Platinum badge straight away. */
+export function rememberMyPlatinumBadge(userId: string, show: boolean) {
+  platinum.set(userId, show);
   listeners.forEach((sync) => sync());
 }
 

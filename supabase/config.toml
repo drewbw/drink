@@ -1,3 +1,7 @@
+[functions.revenuecat-webhook]
+# RevenueCat authenticates with its own Authorization header (REVENUECAT_WEBHOOK_SECRET), not a user JWT.
+verify_jwt = false
+
 [functions.event-invite]
 verify_jwt = false
 

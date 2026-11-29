@@ -28,6 +28,8 @@ import { GreetingReveal } from '../components/GreetingReveal';
 import { VerifiedCelebration } from '../components/VerifiedCelebration';
 import { ReviewPrompt } from '../components/ReviewPrompt';
 import { WelcomeSheet } from '../components/WelcomeSheet';
+import { PremiumNotice } from '../components/PremiumNotice';
+import { usePlatinum } from '../lib/platinum';
 import { getSessionUser, supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
@@ -44,6 +46,9 @@ function greeting(hour: number) {
 }
 
 export function HomeScreen({ navigation }: Props) {
+  // The leaderboard button sits just before Moments, for Platinum members only.
+  const { platinum } = usePlatinum();
+  const platinumMember = platinum?.active === true;
   // Swipe right for Messages, left for Moments. Android: the page is mounted the moment the drag starts and
   // sits exactly under the finger (Home drifts the other way behind it); on release one spring carries on from
   // the finger's velocity to rest, either all the way in or back out. No native slide ever takes over, so
@@ -242,14 +247,14 @@ export function HomeScreen({ navigation }: Props) {
 
   return <GestureHandlerRootView style={styles.swipeBackdrop}><GestureDetector gesture={swipe}><Reanimated.View collapsable={false} style={[styles.swipeCard, cardStyle]}><SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <View style={styles.page}>
-    <Entrance fade={false} delay={30}><View style={styles.header}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={styles.wordmark}>drink2</Text><SpringPressable accessibilityRole="button" accessibilityLabel={unreadMessages ? `Open messages, ${unreadMessages} unread` : 'Open messages'} onPress={() => navigation.navigate('Chats', { swipe: false })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="chatbubble-outline" size={21} color={colors.ink} />{unreadMessages ? <View style={styles.unreadBadge}><Text style={styles.unreadBadgeText}>{unreadMessages > 99 ? '99+' : unreadMessages}</Text></View> : null}</SpringPressable></View><View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><HomeMomentsEntry onPress={() => navigation.navigate('Moments')} /><SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={1} style={styles.avatar}><ProfileAvatar name={firstName} uri={avatarUrl} size={38} inverse /></SpringPressable></View></View></Entrance>
+    <Entrance fade={false} delay={30}><View style={styles.header}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={styles.wordmark}>drink2</Text><SpringPressable accessibilityRole="button" accessibilityLabel={unreadMessages ? `Open messages, ${unreadMessages} unread` : 'Open messages'} onPress={() => navigation.navigate('Chats', { swipe: false })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="chatbubble-outline" size={21} color={colors.ink} />{unreadMessages ? <View style={styles.unreadBadge}><Text style={styles.unreadBadgeText}>{unreadMessages > 99 ? '99+' : unreadMessages}</Text></View> : null}</SpringPressable></View><View style={styles.headerIcons}>{platinumMember ? <SpringPressable accessibilityRole="button" accessibilityLabel="Price market" onPress={() => navigation.navigate('PriceMarket')} hitSlop={{ left: 10, right: 10 }} style={styles.headerIcon}><WiggleIcon color={colors.ink} name="trending-up-outline" size={22} /></SpringPressable> : null}{platinumMember ? <SpringPressable accessibilityRole="button" accessibilityLabel="Leaderboard" onPress={() => navigation.navigate('Leaderboard')} hitSlop={{ left: 10, right: 10 }} style={styles.headerIcon}><WiggleIcon color={colors.ink} name="podium-outline" size={22} /></SpringPressable> : null}<HomeMomentsEntry onPress={() => navigation.navigate('Moments')} /><SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={1} style={styles.avatar}><ProfileAvatar name={firstName} uri={avatarUrl} size={38} inverse /></SpringPressable></View></View></Entrance>
     <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
     <HomeUpdateBanner />
 
     {loadError ? <SpringPressable onPress={() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }} style={{ paddingVertical: 14 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }}>Couldn’t refresh everything. Tap to retry.</Text></SpringPressable> : null}
     <View style={styles.welcomeArea}>
       {/* The greeting glides to its new centre when a live event or alert arrives, instead of jumping. */}
-      <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80}><Text style={styles.date}>{today.toUpperCase()}</Text></Entrance><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.38) }]} text={`${salutation},\n${firstName}.`} /></MotionSurface>
+      <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80}><Text style={styles.date}>{today.toUpperCase()}</Text></Entrance><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} /></MotionSurface>
       <HomePriorityAlerts availableHeight={Infinity} invitations={requests} responding={responding} onInvite={answer} onProfile={(profileId) => navigation.navigate('Profile', { profileId })} onOpen={(destination) => { if (destination.screen === 'EventDetails') navigation.navigate('EventDetails', { eventId: destination.eventId, openTab: destination.openTab, notificationRequestId: destination.notificationRequestId }); else if (destination.screen === 'EventWrapped') navigation.navigate('EventWrapped', { eventId: destination.eventId }); else if (destination.screen === 'CrashPad') navigation.navigate('CrashPad', { eventId: destination.eventId }); else if (destination.screen === 'DrinkRequest') navigation.navigate('DrinkRequest', { eventId: destination.eventId, eventTitle: destination.eventTitle, roundId: destination.roundId }); else if (destination.screen === 'Friends') navigation.navigate('Friends'); }} />
     </View>
     {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
@@ -265,6 +270,7 @@ export function HomeScreen({ navigation }: Props) {
     </View>
     <VerifiedCelebration userId={verifiedStats?.userId} events={verifiedStats?.events ?? null} friends={verifiedStats?.friends ?? null} onViewProfile={() => navigation.navigate('Profile')} />
     <WelcomeSheet />
+    <PremiumNotice />
     <ReviewPrompt />
   </SafeAreaView>
     <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.swipeDim, dimStyle]} />
@@ -278,7 +284,10 @@ function EventButton({ dark = false, icon, label, onPress }: { dark?: boolean; i
 const styles = StyleSheet.create({
   unreadBadge: { position: 'absolute', top: 5, right: 2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: '#2449B8', borderWidth: 2, borderColor: colors.canvas, alignItems: 'center', justifyContent: 'center' },
   unreadBadgeText: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 9, lineHeight: 11 },
-  screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: 24, paddingBottom: 12 }, header: { paddingTop: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, wordmark: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 21, letterSpacing: -1 }, avatar: { width: 38, height: 38, borderRadius: 13.3, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent' }, avatarImage: { width: '100%', height: '100%' }, avatarText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
+  screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: 24, paddingBottom: 12 }, header: { paddingTop: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, wordmark: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 21, letterSpacing: -1 }, // Every header icon is boxed at its drawn size (no side padding; hitSlop widens the tap target),
+  // so one gap spaces all four evenly.
+  headerIcons: { flexDirection: 'row', alignItems: 'center', gap: 18 }, headerIcon: { height: 44, alignItems: 'center', justifyContent: 'center' },
+  avatar: { width: 38, height: 38, borderRadius: 13.3, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent' }, avatarImage: { width: '100%', height: '100%' }, avatarText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
   homeContent: { flexGrow: 1 }, welcomeArea: { flexGrow: 1, justifyContent: 'center', paddingVertical: 18 }, welcome: { paddingBottom: 8, flexShrink: 0 }, date: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4, marginBottom: 14 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 48, lineHeight: 67, letterSpacing: -2.5 },
   actions: { gap: 9 },
   invitation: { backgroundColor: colors.surface, padding: 17, borderRadius: 19, marginBottom: 12 }, invitationTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, invitationBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, marginTop: 6 }, invitationActions: { flexDirection: 'row', gap: 8, marginTop: 12 }, declineInvite: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }, acceptInvite: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, invitationActionText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11 }, acceptInviteText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },

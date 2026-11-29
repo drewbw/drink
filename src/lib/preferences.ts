@@ -60,6 +60,7 @@ export function notificationEnabled(kind: unknown) {
   switch (kind) {
     case 'direct-message': return true;
     case 'app-update': return true;
+    case 'referral': return true;
     case 'price-drop': return current.price_drops;
     case 'moment-post': return current.moment_posts;
     case 'moment-reaction': return current.moment_reactions;

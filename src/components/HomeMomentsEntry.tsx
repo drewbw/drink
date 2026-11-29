@@ -28,13 +28,14 @@ export function HomeMomentsEntry({ onPress }: { onPress: () => void }) {
     void getSessionUser().then(({ data }) => { if (active && data.user) unsubscribe = subscribeMomentChanges(data.user.id, refresh); }).catch(() => undefined);
     return () => { active = false; clearInterval(timer); foreground.remove(); unsubscribe?.(); };
   }, []));
-  return <SpringPressable accessibilityRole="button" accessibilityLabel={unseen ? `Open Moments, ${unseen} unseen` : 'Open Moments'} onPress={onPress} style={s.button}>
-    <Ionicons name="aperture-outline" size={24} color={colors.ink} />
+  return <SpringPressable accessibilityRole="button" accessibilityLabel={unseen ? `Open Moments, ${unseen} unseen` : 'Open Moments'} onPress={onPress} hitSlop={{ top: 0, bottom: 0, left: 10, right: 10 }} style={s.button}>
+    <Ionicons name="aperture-outline" size={23} color={colors.ink} />
     {unseen > 0 ? <View style={s.badge}><Text style={s.count}>{unseen > 99 ? '99+' : unseen}</Text></View> : null}
   </SpringPressable>;
 }
 const s = StyleSheet.create({
-  button: { minWidth: 44, height: 44, flexDirection: 'row', gap: 5, paddingHorizontal: 7, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
+  // No side padding: the header spaces its icons by their drawn size, and hitSlop keeps the tap target wide.
+  button: { height: 44, flexDirection: 'row', gap: 5, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
   badge: { minWidth: 20, minHeight: 20, paddingHorizontal: 5, borderRadius: 10, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   count: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 11, fontVariant: ['tabular-nums'] },
 });

@@ -1,35 +1,62 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, FlatList, Keyboard, KeyboardAvoidingView, Linking, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { PriceProductImage as ProductImage } from '../components/PriceProductImage';
+import { ActivityIndicator, AppState, FlatList, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import Animated, { Easing, FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { SuccessTick } from '../components/SuccessTick';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { SpringPressable } from '../components/Motion';
-import { SmoothModal } from '../components/SmoothModal';
-import { MarketSparkline } from '../components/MarketSparkline';
-import { marketColors as c } from '../components/PriceChart';
-import { bestOffer, catalogueOffer, getPriceCatalogue, getPriceMarket, money, bottleSize, priceMovement, savePriceWatch, targetFromInput, type MarketProduct, type MarketSnapshot, type PriceAlertMode, type PriceWatch } from '../lib/priceMarket';
+import { SheetGrip, SmoothModal } from '../components/SmoothModal';
+import { MarketLineChart } from '../components/MarketLineChart';
+import { PlatinumBadge } from '../components/PlatinumBadge';
+import { PriceProductImage as ProductImage } from '../components/PriceProductImage';
+import {
+  bestOffer, bottleSize, catalogueOffer, getPriceCatalogue, getPriceMarket, marketPriceSeries, money, savePriceWatch, targetFromInput,
+  type MarketProduct, type PricePoint, type MarketSnapshot, type PriceAlertMode, type PriceWatch,
+} from '../lib/priceMarket';
+import { PLATINUM_FALLBACK_PRICE, usePlatinum } from '../lib/platinum';
 import { registerPushNotifications } from '../lib/notifications';
 import { getPreferences } from '../lib/preferences';
 import { playSound } from '../lib/sounds';
 import { AppAlert } from '../lib/dialogs';
-import { fonts } from '../theme';
+import { colors, fonts } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'PriceMarket'>;
-const empty: MarketSnapshot = { products: [], watches: [], enabled: false };
+const empty: MarketSnapshot = { products: [], watches: [], enabled: false, suggested: [] };
+
+/** Market semantics for a buyer: a falling price is good news. */
+const DOWN = '#0A7D55';
+const UP = '#C6403F';
+const GUTTER = 20;
+const GAP = 12;
+
+const ageLabel = (at: string | null | undefined, now: number) => {
+  if (!at) return 'Awaiting first check';
+  const hours = Math.max(0, Math.floor((now - Date.parse(at)) / 3600000));
+  return hours < 1 ? 'Updated just now' : hours < 24 ? `Updated ${hours}h ago` : `Updated ${Math.floor(hours / 24)}d ago`;
+};
 
 export function PriceMarketScreen({ navigation, route }: Props) {
+  const { platinum } = usePlatinum();
+  const unlocked = platinum?.active === true;
   const [snapshot, setSnapshot] = useState<MarketSnapshot>(empty);
   const [catalogue, setCatalogue] = useState<MarketProduct[]>([]);
   const [loading, setLoading] = useState(true), [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(''), [catalogueError, setCatalogueError] = useState('');
   const [catalogueLoading, setCatalogueLoading] = useState(false);
   const [setup, setSetup] = useState(false), [selected, setSelected] = useState<MarketProduct | null>(null);
-  const [search, setSearch] = useState(''), [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState(''), [category, setCategory] = useState('All'), [busy, setBusy] = useState(false);
   const mounted = useRef(true), version = useRef(0), catalogueVersion = useRef(0), busyRef = useRef(false), openedProduct = useRef<string | undefined>(undefined);
   const [now, setNow] = useState(Date.now());
+  const [success, setSuccess] = useState<MonitorSuccessInfo | null>(null), [successOpen, setSuccessOpen] = useState(false);
+  const pendingSuccess = useRef<MonitorSuccessInfo | null>(null);
+  const { width } = useWindowDimensions();
+  const contentWidth = Math.min(width, 640) - GUTTER * 2;
+  const cell = Math.floor(contentWidth / 2);
+  const tileWidth = (Math.min(width, 640) - 48 - 20) / 3;
+
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; version.current++; catalogueVersion.current++; }; }, []);
   const load = useCallback(async (refresh = false) => {
     if (busyRef.current) return;
@@ -38,29 +65,33 @@ export function PriceMarketScreen({ navigation, route }: Props) {
     try {
       const next = await getPriceMarket();
       if (mounted.current && version.current === ticket) { setSnapshot(next); setError(''); setNow(Date.now()); }
-    } catch (e) { if (mounted.current && version.current === ticket) setError(e instanceof Error ? e.message : 'Could not load monitors.'); }
+    } catch (e) { if (mounted.current && version.current === ticket) setError(e instanceof Error ? e.message : 'Could not load the market.'); }
     finally { if (mounted.current && version.current === ticket) { setLoading(false); setRefreshing(false); } }
   }, []);
   useFocusEffect(useCallback(() => {
+    if (!unlocked) return;
     void load();
-    const timer = setInterval(() => { if (AppState.currentState === 'active') void load(); }, 60000);
+    const timer = setInterval(() => { if (AppState.currentState === 'active') void load(); }, 120000);
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void load(); });
     return () => { clearInterval(timer); subscription.remove(); version.current++; };
-  }, [load]));
+  }, [load, unlocked]));
+
+  // Notifications and the history screen open a bottle here (history or the monitor editor).
   useEffect(() => {
     const id = route.params?.productId;
     const intent = `${id}:${route.params?.editMonitor ? 'edit' : 'history'}:${route.params?.requestKey ?? 0}`;
-    if (!id || openedProduct.current === intent) return;
+    if (!unlocked || !id || openedProduct.current === intent) return;
     let active = true;
     const matches = (p: MarketProduct) => p.id === id || p.alias_ids?.includes(id);
     const open = (p: MarketProduct) => { if (active) { openedProduct.current = intent; if (route.params?.editMonitor) { setSelected(p); setSetup(true); } else navigation.navigate('PriceHistory', { productId: p.id }); } };
-    const known = [...snapshot.products, ...catalogue].find(matches);
+    const known = [...snapshot.products, ...(snapshot.suggested ?? []), ...catalogue].find(matches);
     if (known) open(known);
     else if (!loading) {
       void getPriceCatalogue().then((products) => { if (!active) return; setCatalogue(products); const p = products.find(matches); if (p) open(p); else { openedProduct.current = intent; setError('This bottle is no longer available.'); } }).catch(() => { if (active) { openedProduct.current = intent; setError('Could not open this bottle. Please try search.'); } });
     }
     return () => { active = false; };
-  }, [route.params?.productId, route.params?.editMonitor, route.params?.requestKey, snapshot.products, loading, catalogue, navigation]);
+  }, [route.params?.productId, route.params?.editMonitor, route.params?.requestKey, snapshot.products, snapshot.suggested, loading, catalogue, navigation, unlocked]);
+
   const loadCatalogue = async () => {
     const ticket = ++catalogueVersion.current;
     setCatalogueLoading(true); setCatalogueError('');
@@ -68,30 +99,59 @@ export function PriceMarketScreen({ navigation, route }: Props) {
     catch (e) { if (mounted.current && catalogueVersion.current === ticket) setCatalogueError(e instanceof Error ? e.message : 'Could not load drinks.'); }
     finally { if (mounted.current && catalogueVersion.current === ticket) setCatalogueLoading(false); }
   };
-  const openSetup = () => { setSelected(null); setSearch(''); setSetup(true); void loadCatalogue(); };
+  const openSetup = () => { setSelected(null); setSearch(''); setCategory('All'); setSetup(true); if (!catalogue.length) void loadCatalogue(); };
+  const openEditor = (product: MarketProduct) => { setSelected(product); setSetup(true); };
   const closeSetup = () => { if (!busyRef.current) { setSetup(false); setSelected(null); } };
+
   const watches = useMemo(() => new Map(snapshot.watches.map((watch) => [watch.product_id, watch])), [snapshot.watches]);
   const monitors = snapshot.products.filter((p) => watches.has(p.id));
+  const suggested = snapshot.suggested ?? [];
+  const showingSuggestions = !monitors.length;
+  const cards = showingSuggestions ? suggested : monitors;
+  const triggered = monitors.filter((p) => { const offer = bestOffer(p, now); const target = watches.get(p.id)?.target_cents; return offer && target != null && offer.cents! < target; }).length;
+
+  const categories = useMemo(() => {
+    const seen = new Map<string, number>();
+    catalogue.forEach((p) => seen.set(p.category, (seen.get(p.category) ?? 0) + 1));
+    const order = ['Spirits', 'Beer', 'RTDs', 'Wine'];
+    return ['All', ...[...seen.keys()].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99))];
+  }, [catalogue]);
   const results = useMemo(() => {
     const terms = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-    return catalogue.filter((p) => terms.every((term) => `${p.name} ${p.category} ${bottleSize(p)}`.toLocaleLowerCase().includes(term)));
-  }, [catalogue, search]);
+    return catalogue.filter((p) => (category === 'All' || p.category === category) && terms.every((term) => `${p.name} ${p.category} ${bottleSize(p)}`.toLocaleLowerCase().includes(term)));
+  }, [catalogue, search, category]);
+
   const save = async (product: MarketProduct, target: number, mode: PriceAlertMode) => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); version.current++;
+    const added = !watches.has(product.id);
     try {
       await savePriceWatch(product.id, { target_cents: target, alerts: true, alert_mode: mode });
       if (!mounted.current) return;
-      setSnapshot((current) => ({ ...current, products: current.products.some((p) => p.id === product.id) ? current.products : [...current.products, product], watches: [...current.watches.filter((w) => w.product_id !== product.id), { product_id: product.id, target_cents: target, alerts: true, alert_mode: mode }] }));
+      setSnapshot((current) => ({ ...current, products: current.products.some((p) => p.id === product.id) ? current.products : [product, ...current.products], watches: [...current.watches.filter((w) => w.product_id !== product.id), { product_id: product.id, target_cents: target, alerts: true, alert_mode: mode }] }));
       setSetup(false); setSelected(null);
+      // The confirmation sheet rises once the setup sheet has fully gone (see its onDismiss).
+      const key = Date.now();
+      pendingSuccess.current = { key, added, product, target };
+      setTimeout(showPendingSuccess, 900);
+      const note = (text: string) => {
+        if (pendingSuccess.current?.key === key) pendingSuccess.current = { ...pendingSuccess.current, note: text };
+        setSuccess((current) => current?.key === key ? { ...current, note: text } : current);
+      };
       const preferences = getPreferences();
-      if (!preferences.push_enabled || !preferences.price_drops) AppAlert.alert('Monitor saved', 'Enable price alerts in Settings to receive notifications.');
+      if (!preferences.push_enabled || !preferences.price_drops) note('Turn on price alerts in Settings to get a push.');
       else {
         const device = await registerPushNotifications(true);
-        if (mounted.current && !device.registered) AppAlert.alert('Monitor saved', device.reason ?? 'Enable notifications on this phone.');
+        if (mounted.current && !device.registered) note(device.reason ?? 'Enable notifications on this phone to get a push.');
       }
     } catch (e) { if (mounted.current) AppAlert.alert('Could not save monitor', e instanceof Error ? e.message : 'Please try again.'); }
     finally { busyRef.current = false; if (mounted.current) { setBusy(false); void load(); } }
+  };
+  const showPendingSuccess = () => {
+    const next = pendingSuccess.current;
+    if (!next || !mounted.current) return;
+    pendingSuccess.current = null;
+    setSuccess(next); setSuccessOpen(true);
   };
   const remove = async (product: MarketProduct) => {
     if (busyRef.current) return;
@@ -102,74 +162,363 @@ export function PriceMarketScreen({ navigation, route }: Props) {
     } catch (e) { if (mounted.current) AppAlert.alert('Could not remove monitor', e instanceof Error ? e.message : 'Please try again.'); }
     finally { busyRef.current = false; if (mounted.current) { setBusy(false); void load(); } }
   };
+
+  const header = <View style={s.header}>
+    <SpringPressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home')} style={s.iconButton}><Ionicons name="arrow-back" size={22} color={colors.ink} /></SpringPressable>
+    <View style={s.headerCopy}><Text accessibilityRole="header" style={s.headerTitle}>{platinum && !unlocked ? 'Price market' : 'Market'}</Text></View>
+    {unlocked ? <SpringPressable accessibilityRole="button" accessibilityLabel="New price monitor" onPress={openSetup} style={s.iconButton}><Ionicons name="add" size={25} color={colors.ink} /></SpringPressable> : <View style={s.iconButton} />}
+  </View>;
+
+  if (platinum && !unlocked) {
+    return <SafeAreaView edges={['top', 'bottom']} style={s.screen}>
+      {header}
+      <View style={s.locked}>
+        <View style={s.lockMark}><PlatinumBadge size={34} /></View>
+        <Text style={s.lockEyebrow}>DRINK2 PLATINUM</Text>
+        <Text style={s.lockTitle}>Never overpay for a bottle</Text>
+        <Text style={s.lockMessage}>Track bottle prices across NZ stores and get a push the moment one drops below your price.</Text>
+        <SpringPressable accessibilityRole="button" onPress={() => navigation.navigate('Platinum')} containerStyle={{ alignSelf: 'stretch' }} style={s.lockButton}>
+          <Text style={s.lockButtonText}>Become a Platinum member</Text>
+        </SpringPressable>
+        <Text style={s.lockPrice}>{PLATINUM_FALLBACK_PRICE} a month · cancel anytime</Text>
+      </View>
+    </SafeAreaView>;
+  }
+
   return <SafeAreaView edges={['top', 'bottom']} style={s.screen}>
-    <View style={s.header}><SpringPressable accessibilityRole="button" accessibilityLabel="Back to home" onPress={() => navigation.navigate('Home')} style={s.iconButton}><Ionicons name="arrow-back" size={23} color={c.ink} /></SpringPressable><Text accessibilityRole="header" style={s.headerTitle}>Price monitors</Text><View style={s.iconButton} /></View>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.content, !monitors.length && s.emptyContent]} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={c.green} />}>
-      {error ? <SpringPressable accessibilityRole="button" onPress={() => void load(true)} style={s.error}><Text style={s.errorText}>{error} Tap to retry.</Text></SpringPressable> : null}
-      {loading ? <ActivityIndicator color={c.green} style={{ padding: 40 }} /> : error && !monitors.length ? null : !monitors.length ? <View style={s.empty}><Ionicons name="cash-outline" size={38} color={c.green} /><Text style={s.emptyTitle}>No monitors yet.</Text><SpringPressable accessibilityRole="button" accessibilityLabel="Set up price monitor" onPress={openSetup} style={s.primary}><Ionicons name="add" color="#fff" size={19} /><Text style={s.primaryText}>Set up price monitor</Text></SpringPressable></View> : <>
-        {monitors.map((product) => <MonitorRow key={product.id} product={product} watch={watches.get(product.id)!} now={now} onPress={() => navigation.navigate('PriceHistory', { productId: product.id })} />)}
-        <SpringPressable accessibilityRole="button" accessibilityLabel="Set up price monitor" onPress={openSetup} containerStyle={s.addMonitorContainer} style={[s.primary, s.addMonitor]}><Ionicons name="add" color="#fff" size={19} /><Text style={s.primaryText}>Set up price monitor</Text></SpringPressable>
+    {header}
+    <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.ink} />}>
+      {error ? <SpringPressable accessibilityRole="button" onPress={() => void load(true)} style={s.error}><Ionicons name="alert-circle-outline" size={18} color={colors.ink} /><Text style={s.errorText}>{error} Tap to retry.</Text></SpringPressable> : null}
+
+      {loading || platinum === null ? <View style={s.loadingBox}><ActivityIndicator color={colors.ink} /></View> : <>
+        <View style={s.sectionHead}>
+          <Text style={s.sectionTitle}>{showingSuggestions ? 'Popular bottles' : 'Your monitors'}</Text>
+          <Text style={s.sectionHint}>{showingSuggestions ? 'Tap one to set an alert' : 'Hold to edit'}</Text>
+        </View>
+
+        <View style={s.grid}>
+          {[...cards, ...(cards.length % 2 ? [null] : [])].map((product, index, all) => {
+            const edge = { borderRightWidth: index % 2 === 0 ? StyleSheet.hairlineWidth : 0, borderBottomWidth: index < all.length - 2 ? StyleSheet.hairlineWidth : 0 };
+            return <Animated.View key={product?.id ?? 'filler'} entering={FadeIn.delay(80 + index * 60).duration(380)} style={[s.cell, edge, { width: '50%', height: Math.max(262, Math.round(cell * 1.58)) }]}>
+              {product ? <StockCard
+                product={product}
+                watch={watches.get(product.id)}
+                suggested={showingSuggestions}
+                now={now}
+                onPress={() => showingSuggestions ? openEditor(product) : navigation.navigate('PriceHistory', { productId: product.id })}
+                onLongPress={() => openEditor(product)}
+              /> : <View style={s.filler} />}
+            </Animated.View>;
+          })}
+        </View>
+
+        <SpringPressable accessibilityRole="button" accessibilityLabel="New price monitor" onPress={openSetup} style={s.addCard}>
+          <Ionicons name="add-circle-outline" size={20} color={colors.ink} />
+          <Text style={s.addCardText}>{showingSuggestions ? 'Set up price monitor' : 'Add another bottle'}</Text>
+        </SpringPressable>
+
+        <Text style={s.footnote}>Public online shelf prices from NZ stores, checked once a day. In-store prices can differ.</Text>
       </>}
     </ScrollView>
-    <SmoothModal visible={setup} onRequestClose={() => selected ? setSelected(null) : closeSetup()} transparent motion="sheet"><KeyboardAvoidingView style={s.scrim} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><SafeAreaView edges={['bottom']} style={s.sheet}>
+
+    <SmoothModal visible={setup} onRequestClose={() => selected ? setSelected(null) : closeSetup()} onDismiss={showPendingSuccess} transparent motion="sheet"><KeyboardAvoidingView style={s.scrim} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><SafeAreaView edges={['bottom']} style={s.sheet}>
+      <View style={s.grabber} />
       {selected ? <MonitorEditor key={selected.id} product={snapshot.products.find((p) => p.id === selected.id) ?? selected} watch={watches.get(selected.id)} busy={busy} now={now} onBack={() => { setSelected(null); if (!catalogue.length) void loadCatalogue(); }} onClose={closeSetup} onSave={(target, mode) => void save(selected, target, mode)} onRemove={() => void remove(selected)} /> : <>
-        <View style={s.sheetHeader}><Text accessibilityRole="header" style={s.sheetTitle}>Set up price monitor</Text><SpringPressable accessibilityRole="button" accessibilityLabel="Close setup" onPress={closeSetup} style={s.iconButton}><Ionicons name="close" size={23} color={c.ink} /></SpringPressable></View>
-        <View style={s.search}><Ionicons name="search-outline" size={20} color={c.muted} /><TextInput autoFocus accessibilityLabel="Search alcohol products" placeholder="Search drinks" placeholderTextColor={c.muted} value={search} onChangeText={setSearch} autoCorrect={false} style={s.searchInput} returnKeyType="search" />{search ? <SpringPressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')} style={s.iconButton}><Ionicons name="close" size={18} color={c.muted} /></SpringPressable> : null}</View>
-        {catalogueLoading ? <ActivityIndicator color={c.green} style={{ padding: 40 }} /> : catalogueError ? <SpringPressable accessibilityRole="button" onPress={() => void loadCatalogue()} style={s.error}><Text style={s.errorText}>{catalogueError} Tap to retry.</Text></SpringPressable> : <FlatList data={results} keyExtractor={(p) => p.id} style={s.results} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" initialNumToRender={12} maxToRenderPerBatch={12} windowSize={5} renderItem={({ item }) => <CatalogueRow product={item} monitored={watches.has(item.id)} now={now} onPress={() => { Keyboard.dismiss(); setSetup(false); navigation.navigate('PriceHistory', { productId: item.id }); }} />} ListEmptyComponent={<Text style={s.noResults}>No drinks found.</Text>} />}
+        <View style={s.sheetHeader}>
+          <View style={{ flex: 1 }}>
+            <Text accessibilityRole="header" style={s.sheetTitle}>New price monitor</Text>
+            <Text style={s.sheetSub}>Pick a bottle to watch</Text>
+          </View>
+          <SpringPressable accessibilityRole="button" accessibilityLabel="Close" onPress={closeSetup} style={s.closeButton}><Ionicons name="close" size={20} color={colors.ink} /></SpringPressable>
+        </View>
+        <View style={s.search}><Ionicons name="search" size={18} color={colors.muted} /><TextInput accessibilityLabel="Search drinks" placeholder="Search bottles" placeholderTextColor={colors.faint} value={search} onChangeText={setSearch} autoCorrect={false} style={s.searchInput} returnKeyType="search" />{search ? <SpringPressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')} style={s.clear}><Ionicons name="close-circle" size={18} color={colors.faint} /></SpringPressable> : null}</View>
+        {categories.length > 2 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={s.chips} style={s.chipScroll}>
+          {categories.map((value) => <SpringPressable key={value} accessibilityRole="tab" accessibilityState={{ selected: category === value }} onPress={() => setCategory(value)} style={[s.chip, category === value && s.chipOn]}>
+            <Text style={[s.chipText, category === value && s.chipTextOn]}>{value === 'All' ? 'Most popular' : value}</Text>
+          </SpringPressable>)}
+        </ScrollView> : null}
+        {catalogueLoading ? <ActivityIndicator color={colors.ink} style={{ padding: 40 }} /> : catalogueError ? <SpringPressable accessibilityRole="button" onPress={() => void loadCatalogue()} style={s.error}><Text style={s.errorText}>{catalogueError} Tap to retry.</Text></SpringPressable>
+          : <FlatList
+            data={results}
+            key="grid3"
+            numColumns={3}
+            keyExtractor={(p) => p.id}
+            style={s.results}
+            columnWrapperStyle={s.tileRow}
+            contentContainerStyle={s.tileContent}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            renderItem={({ item }) => <BottleTile product={item} width={tileWidth} monitored={watches.has(item.id)} now={now} onPress={() => { Keyboard.dismiss(); setSelected(item); }} />}
+            ListEmptyComponent={<Text style={s.noResults}>No bottles found.</Text>}
+          />}
       </>}
     </SafeAreaView></KeyboardAvoidingView></SmoothModal>
+
+    <SmoothModal visible={successOpen && !!success} onRequestClose={() => setSuccessOpen(false)} onDismiss={() => setSuccess(null)} transparent motion="sheet">
+      <View style={s.scrim}>
+        <Pressable accessibilityLabel="Dismiss" onPress={() => setSuccessOpen(false)} style={{ flex: 1 }} />
+        {success ? <MonitorSuccessSheet key={success.key} info={success} onDone={() => setSuccessOpen(false)} /> : null}
+      </View>
+    </SmoothModal>
   </SafeAreaView>;
 }
 
-function CatalogueRow({ product, monitored, now, onPress }: { product: MarketProduct; monitored: boolean; now: number; onPress: () => void }) {
-  const { offer, current } = catalogueOffer(product, now);
-  return <SpringPressable accessibilityRole="button" accessibilityLabel={`Price history for ${product.name}`} accessibilityHint={offer ? `${current ? 'Lowest verified price' : 'Last seen price'} ${money(offer.cents)}` : 'Price not yet verified'} onPress={onPress} style={s.searchRow}>
-    <ProductImage product={product} size={48} />
-    <View style={{ flex: 1, gap: 3 }}><Text style={s.searchName}>{product.name}</Text><Text style={s.searchSize}>{bottleSize(product)}</Text></View>
-    <View style={s.searchQuote}><Text style={s.searchPrice}>{money(offer?.cents ?? null)}</Text><Text style={s.searchCaption}>{current ? 'Lowest' : offer ? 'Last seen' : 'Pending'}</Text></View>
-    {monitored ? <Ionicons name="checkmark-circle" color={c.green} size={17} /> : null}
+type MonitorSuccessInfo = { key: number; added: boolean; product: MarketProduct; target: number; note?: string };
+
+/** The confirmation sheet after saving a monitor: the app's drawn-on check and what we are watching for. */
+function MonitorSuccessSheet({ info, onDone }: { info: MonitorSuccessInfo; onDone: () => void }) {
+  const copy = useSharedValue(0);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    copy.value = withDelay(420, withTiming(1, { duration: 440, easing: Easing.bezier(.22, 1, .36, 1) }));
+  }, [copy]);
+  useEffect(() => {
+    // Closes itself; a late push-permission note gets more reading time.
+    const timer = setTimeout(() => done.current(), info.note ? 5200 : 3400);
+    return () => clearTimeout(timer);
+  }, [info.note]);
+  const text = useAnimatedStyle(() => ({ opacity: copy.value, transform: [{ translateY: 10 * (1 - copy.value) }] }));
+  return <SafeAreaView edges={['bottom']} style={s.successSheet}>
+    <SheetGrip style={s.grabber} />
+    <View accessibilityLiveRegion="polite" style={s.successInner}>
+      <SuccessTick size={78} delay={260} color={colors.ink} tickColor={colors.inverse} haptic />
+      <Animated.View style={[s.successCopy, text]}>
+        <Text style={s.successTitle}>{info.added ? 'Monitor added' : 'Monitor saved'}</Text>
+        <Text style={s.successBody}>We’ll send you a push the moment it drops below {money(info.target)}.</Text>
+        <View style={s.successChip}>
+          <View style={s.successThumb}><ProductImage product={info.product} size={34} /></View>
+          <View style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={s.successName}>{info.product.name}</Text>
+            <Text style={s.successMeta}>{bottleSize(info.product)} · checked daily</Text>
+          </View>
+          <View style={s.successTarget}><Text style={s.successTargetLabel}>UNDER</Text><Text style={s.successTargetValue}>{money(info.target)}</Text></View>
+        </View>
+        {info.note ? <Text style={s.successNote}>{info.note}</Text> : null}
+        <SpringPressable accessibilityRole="button" onPress={onDone} containerStyle={{ alignSelf: 'stretch' }} style={[s.primary, { marginTop: 22 }]}>
+          <Text style={s.primaryText}>Done</Text>
+        </SpringPressable>
+      </Animated.View>
+    </View>
+  </SafeAreaView>;
+}
+
+/** The lowest recorded shelf price over time, carried in from before the window so the line starts at its edge. */
+function chartSeries(product: MarketProduct, now: number, ms: number): PricePoint[] {
+  // A day's checks land seconds apart; fold each batch into its settled lowest price so the line never spikes.
+  let all = marketPriceSeries(product, now).reduce<PricePoint[]>((out, p) => {
+    const prev = out.at(-1);
+    if (prev && !p.breakBefore && Date.parse(p.at) - Date.parse(prev.at) < 2 * 3600000) out[out.length - 1] = { ...p, breakBefore: prev.breakBefore };
+    else out.push(p);
+    return out;
+  }, []);
+  if (!all.length) {
+    const seen = catalogueOffer(product, now).offer;
+    all = seen?.checked_at && seen.cents ? [{ at: seen.checked_at, cents: seen.cents }] : [];
+  }
+  if (!Number.isFinite(ms) || !all.length) return all;
+  const start = now - ms;
+  const inside = all.filter((p) => Date.parse(p.at) >= start);
+  const before = [...all].reverse().find((p) => Date.parse(p.at) < start);
+  if (!before) return inside;
+  const carry = { at: new Date(start).toISOString(), cents: before.cents };
+  return inside.length ? [carry, { ...inside[0], breakBefore: false }, ...inside.slice(1)] : [carry, { at: new Date(now).toISOString(), cents: before.cents }];
+}
+
+const toneFor = (cents: number) => cents < 0 ? DOWN : cents > 0 ? UP : colors.ink;
+
+/** One square of the market grid: the bottle's current price, its move and its price line. */
+function StockCard({ product, watch, suggested, now, onPress, onLongPress }: { product: MarketProduct; watch?: PriceWatch; suggested: boolean; now: number; onPress: () => void; onLongPress: () => void }) {
+  const live = bestOffer(product, now);
+  const shown = live ?? catalogueOffer(product, now).offer;
+  const series = useMemo(() => chartSeries(product, now, Number.POSITIVE_INFINITY), [product, now]);
+  const change = series.length > 1 ? series.at(-1)!.cents - series[0].cents : 0;
+  const percent = change ? Math.abs(change) / series[0].cents * 100 : 0;
+  const tone = toneFor(change);
+  const target = watch?.target_cents ?? null;
+  const below = !!live && target != null && live.cents! < target;
+  const lastChecked = [...product.offers].map((o) => o.checked_at).filter(Boolean).sort().at(-1) ?? null;
+  return <SpringPressable
+    accessibilityRole="button"
+    accessibilityLabel={`${product.name}, ${money(shown?.cents ?? null)}${change ? `, ${change < 0 ? 'down' : 'up'} ${percent.toFixed(1)} percent` : ''}${target != null ? `, alert below ${money(target)}` : ''}`}
+    accessibilityHint={suggested ? 'Set a price alert' : 'Open price history. Long press to edit the alert'}
+    onPress={onPress}
+    onLongPress={onLongPress}
+    scaleTo={.96}
+    containerStyle={{ flex: 1 }}
+    style={[s.tileCell, below && s.tileCellHit]}
+  >
+    <View style={s.cellTop}>
+      <View style={s.cellThumb}><ProductImage product={product} size={42} /></View>
+      <View style={s.cellBadges}>
+        <View style={[s.move, { backgroundColor: change ? tone + '12' : colors.surface }]}>
+          {change ? <Ionicons name={change < 0 ? 'caret-down' : 'caret-up'} size={8} color={tone} /> : null}
+          <Text style={[s.moveText, { color: change ? tone : colors.faint }]}>{percent.toFixed(1)}%</Text>
+        </View>
+        {target != null ? <View style={s.alertTag}>
+          <Ionicons name={below ? 'flash' : 'notifications'} size={9} color={below ? DOWN : colors.muted} />
+          <Text style={[s.alertText, below && { color: DOWN }]}>{money(target)}</Text>
+        </View> : null}
+      </View>
+    </View>
+    <View style={s.cellCopy}>
+      <Text numberOfLines={1} style={s.cellName}>{product.name.replace(/\s+\d+(\.\d+)?\s?(ml|l|L)$/i, '')}</Text>
+      <Text numberOfLines={1} style={s.cellMeta}>{bottleSize(product)} · {live ? live.retailer.split(' · ')[0] : ageLabel(lastChecked, now).replace('Updated ', '')}</Text>
+      <Text adjustsFontSizeToFit numberOfLines={1} style={s.cellPrice}>{money(shown?.cents ?? null)}</Text>
+    </View>
+    <View style={s.cellChart}>
+      <MarketLineChart compact bleed points={series} height={46} color={tone} animateKey={product.id} />
+    </View>
   </SpringPressable>;
 }
-function MonitorRow({ product, watch, now, onPress }: { product: MarketProduct; watch: PriceWatch; now: number; onPress: () => void }) {
-  const offer = bestOffer(product, now);
-  const last = [...product.offers].filter((o) => o.checked_at).sort((a, b) => Date.parse(b.checked_at!) - Date.parse(a.checked_at!))[0];
-  const trend = priceMovement(product, now);
-  const points = trend.points.length ? trend.points : offer ? [{ at: offer.checked_at!, cents: offer.cents! }] : [];
-  const color = trend.direction === 'up' ? '#C43E42' : trend.direction === 'down' ? c.green : '#7D8781';
-  return <SpringPressable accessibilityRole="button" accessibilityLabel={`Price history for ${product.name}`} onPress={onPress} style={s.monitor}>
-    <View style={s.monitorHead}><View style={s.bottleTile}><ProductImage product={product} size={50} /></View><View style={{ flex: 1, gap: 4 }}><Text style={s.quoteName}>{product.name}</Text><Text style={s.quoteMeta}>{bottleSize(product)} · NZD</Text></View><Ionicons name="arrow-forward-outline" size={21} color="#84908A" /></View>
-    <View style={s.priceBlock}><Text style={s.currentPrice}>{money(offer?.cents ?? null)}</Text><View style={s.changeLine}><Ionicons name={trend.direction === 'up' ? 'arrow-up' : trend.direction === 'down' ? 'arrow-down' : 'remove'} color={color} size={20} /><Text style={[s.threshold, { color }]}>{money(Math.abs(trend.cents))} ({trend.direction === 'down' ? '−' : trend.direction === 'up' ? '+' : ''}{trend.percent.toFixed(1)}%)</Text></View></View>
-    {!offer ? <Text style={s.secondaryText}>{last && !last.available ? 'Currently unavailable' : last ? 'Price update pending' : 'Awaiting first check'}</Text> : null}
-    <Text style={s.quoteMeta}>{offer ? `${offer.retailer} · ` : ''}Alert below {money(watch.target_cents)}</Text>
-    <MarketSparkline points={points} color={color} height={105} fillOpacity={.08} />
+
+function BottleTile({ product, width, monitored, now, onPress }: { product: MarketProduct; width: number; monitored: boolean; now: number; onPress: () => void }) {
+  const { offer } = catalogueOffer(product, now);
+  return <SpringPressable accessibilityRole="button" accessibilityLabel={`${product.name}, ${money(offer?.cents ?? null)}`} onPress={onPress} scaleTo={.95} containerStyle={{ width }} style={s.tile}>
+    <View style={s.tileImage}>
+      <ProductImage product={product} size={Math.min(76, width - 24)} />
+      {monitored ? <View style={s.tileCheck}><Ionicons name="checkmark" size={11} color="#fff" /></View> : null}
+    </View>
+    <Text numberOfLines={2} style={s.tileName}>{product.name}</Text>
+    <Text style={s.tilePrice}>{money(offer?.cents ?? null)}</Text>
   </SpringPressable>;
 }
+
 function MonitorEditor({ product, watch, busy, now, onBack, onClose, onSave, onRemove }: { product: MarketProduct; watch?: PriceWatch; busy: boolean; now: number; onBack: () => void; onClose: () => void; onSave: (target: number, mode: PriceAlertMode) => void; onRemove: () => void }) {
   const [target, setTarget] = useState(watch?.target_cents != null ? (watch.target_cents / 100).toFixed(2) : '');
   const [mode, setMode] = useState<PriceAlertMode>(watch?.alert_mode ?? 'notification');
   const [validation, setValidation] = useState('');
   const offer = bestOffer(product, now), lastSeen = catalogueOffer(product, now).offer, listed = offer?.cents ?? lastSeen?.cents ?? null;
+  const suggestions = listed ? [0.95, 0.9, 0.85].map((f) => Math.floor(listed * f / 100) * 100 - 1).filter((v, i, a) => v >= 100 && a.indexOf(v) === i) : [];
   const save = () => { try { const cents = targetFromInput(target); if (cents == null) throw new Error('Enter the price you want to be alerted below.'); setValidation(''); onSave(cents, mode); } catch (e) { setValidation((e as Error).message); } };
   const openRetailer = async () => { const url = bestOffer(product, now)?.url ?? product.offers[0]?.url; if (!url) return; try { if (new URL(url).protocol !== 'https:') throw new Error(); await Linking.openURL(url); } catch { AppAlert.alert('Could not open retailer', 'Please try again.'); } };
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.editor}>
-    <View style={s.sheetHeader}><SpringPressable accessibilityRole="button" accessibilityLabel="Back to drink search" disabled={busy} onPress={onBack} style={s.iconButton}><Ionicons name="arrow-back" size={22} color={c.ink} /></SpringPressable><Text accessibilityRole="header" style={s.sheetTitle}>Price monitor</Text><SpringPressable accessibilityRole="button" accessibilityLabel="Close setup" disabled={busy} onPress={onClose} style={s.iconButton}><Ionicons name="close" size={22} color={c.ink} /></SpringPressable></View>
-    <View style={s.identity}><ProductImage product={product} size={112} /><Text style={s.drinkTitle}>{product.name}</Text><Text style={s.secondaryText}>{bottleSize(product)}</Text></View>
-    <View style={{ alignItems: 'center', marginBottom: 28, gap: 5 }}><Text style={[s.currentPrice, { color: '#111110' }]}>{money(listed)}</Text><Text style={s.secondaryText}>{offer ? 'Lowest current price' : listed != null ? 'Last seen price' : 'Price update pending'}</Text></View>
-    <Text style={s.rule}>Alert me if the price drops below</Text>
-    <View style={s.targetField}><Text style={s.currency}>NZ$</Text><TextInput accessibilityLabel="Alert below price in New Zealand dollars" placeholder="0.00" placeholderTextColor="#AFB7B1" value={target} onChangeText={(value) => { setTarget(value); if (validation) setValidation(''); }} keyboardType="decimal-pad" maxLength={7} editable={!busy} style={s.targetInput} /></View>
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.editor} showsVerticalScrollIndicator={false}>
+    <View style={s.sheetHeader}>
+      <SpringPressable accessibilityRole="button" accessibilityLabel="Back to bottles" disabled={busy} onPress={onBack} style={s.closeButton}><Ionicons name="arrow-back" size={19} color={colors.ink} /></SpringPressable>
+      <Text accessibilityRole="header" style={[s.sheetTitle, { flex: 1, textAlign: 'center' }]}>{watch ? 'Edit monitor' : 'Price monitor'}</Text>
+      <SpringPressable accessibilityRole="button" accessibilityLabel="Close" disabled={busy} onPress={onClose} style={s.closeButton}><Ionicons name="close" size={20} color={colors.ink} /></SpringPressable>
+    </View>
+    <View style={s.identity}>
+      <View style={s.identityImage}><ProductImage product={product} size={120} /></View>
+      <Text style={s.drinkTitle}>{product.name}</Text>
+      <Text style={s.drinkMeta}>{bottleSize(product)} · {offer ? `Lowest today ${money(listed)}` : listed != null ? `Last seen ${money(listed)}` : 'Price update pending'}</Text>
+    </View>
+    <Text style={s.rule}>Alert me when it drops below</Text>
+    <View style={s.targetField}><Text style={s.currency}>NZ$</Text><TextInput accessibilityLabel="Alert below price in New Zealand dollars" placeholder="0.00" placeholderTextColor={colors.faint} value={target} onChangeText={(value) => { setTarget(value); if (validation) setValidation(''); }} keyboardType="decimal-pad" maxLength={7} editable={!busy} style={s.targetInput} /></View>
+    {suggestions.length ? <View style={s.quickRow}>{suggestions.map((cents) => <SpringPressable key={cents} accessibilityRole="button" accessibilityLabel={`Alert below ${money(cents)}`} disabled={busy} onPress={() => { setTarget((cents / 100).toFixed(2)); setValidation(''); }} style={[s.quick, target === (cents / 100).toFixed(2) && s.quickOn]}><Text style={[s.quickText, target === (cents / 100).toFixed(2) && s.quickTextOn]}>{money(cents)}</Text></SpringPressable>)}</View> : null}
     {validation ? <Text accessibilityRole="alert" style={s.validation}>{validation}</Text> : null}
-    <Text style={[s.rule, { marginTop: 28, marginBottom: 14 }]}>Alert me with</Text>
-    <View accessibilityRole="radiogroup" style={s.modeRow}>{(['ringtone', 'notification'] as const).map((value) => <SpringPressable key={value} accessibilityRole="radio" accessibilityState={{ checked: mode === value, disabled: busy }} accessibilityLabel={value === 'ringtone' ? 'Ringtone' : 'Notification'} disabled={busy} containerStyle={{ flex: 1 }} style={[s.mode, mode === value && s.modeSelected]} onPress={() => { setMode(value); if (value === 'ringtone') playSound('bell'); }}><Ionicons name={value === 'ringtone' ? 'volume-high-outline' : 'notifications-outline'} size={21} color={mode === value ? c.green : c.muted} /><Text style={[s.modeText, mode === value && { color: c.green }]}>{value === 'ringtone' ? 'Ringtone' : 'Notification'}</Text></SpringPressable>)}</View>
-    <SpringPressable accessibilityRole="button" onPress={save} disabled={busy} style={[s.primary, { marginTop: 30 }, busy && { opacity: .5 }]}>{busy ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryText}>{watch ? 'Save monitor' : 'Start monitoring'}</Text>}</SpringPressable>
-    {watch ? <SpringPressable accessibilityRole="button" disabled={busy} onPress={onRemove} style={s.textButton}><Text style={s.secondaryText}>Remove monitor</Text></SpringPressable> : null}
-    {product.offers.some((o) => o.scope.toLowerCase().includes('advertised')) ? <Text style={s.scope}>Advertised prices can vary by store.</Text> : null}
-    {product.offers.length ? <SpringPressable accessibilityRole="link" onPress={() => void openRetailer()} style={s.textButton}><Text style={s.link}>View lowest price</Text><Ionicons name="arrow-up-right-box-outline" size={16} color={c.muted} /></SpringPressable> : null}
+    <Text style={[s.rule, { marginTop: 26, marginBottom: 12 }]}>Alert me with</Text>
+    <View accessibilityRole="radiogroup" style={s.modeRow}>{(['notification', 'ringtone'] as const).map((value) => <SpringPressable key={value} accessibilityRole="radio" accessibilityState={{ checked: mode === value, disabled: busy }} accessibilityLabel={value === 'ringtone' ? 'Ringtone' : 'Notification'} disabled={busy} containerStyle={{ flex: 1 }} style={[s.mode, mode === value && s.modeSelected]} onPress={() => { setMode(value); if (value === 'ringtone') playSound('bell'); }}><Ionicons name={value === 'ringtone' ? 'volume-high-outline' : 'notifications-outline'} size={20} color={mode === value ? colors.inverse : colors.muted} /><Text style={[s.modeText, mode === value && { color: colors.inverse }]}>{value === 'ringtone' ? 'Ringtone' : 'Notification'}</Text></SpringPressable>)}</View>
+    <SpringPressable accessibilityRole="button" onPress={save} disabled={busy} style={[s.primary, { marginTop: 28 }, busy && { opacity: .5 }]}>{busy ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryText}>{watch ? 'Save monitor' : 'Start monitoring'}</Text>}</SpringPressable>
+    {watch ? <SpringPressable accessibilityRole="button" disabled={busy} onPress={onRemove} style={s.textButton}><Text style={s.removeText}>Remove monitor</Text></SpringPressable> : null}
+    {product.offers.length ? <SpringPressable accessibilityRole="link" onPress={() => void openRetailer()} style={s.textButton}><Text style={s.link}>View at retailer</Text><Ionicons name="open-outline" size={14} color={colors.muted} /></SpringPressable> : null}
   </ScrollView>;
 }
 
 const s = StyleSheet.create({
-  quoteName: { color: '#111110', fontFamily: fonts.bold, fontSize: 21, lineHeight: 29, letterSpacing: -.6 }, quoteMeta: { color: '#788781', fontFamily: fonts.medium, fontSize: 13, lineHeight: 19 },
-  addMonitorContainer: { alignSelf: 'center', maxWidth: '100%', marginTop: 12 }, addMonitor: { minHeight: 52, paddingHorizontal: 24 }, priceBlock: { gap: 4 }, changeLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  searchName: { color: c.ink, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 21, letterSpacing: -.3 }, searchSize: { color: c.muted, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 }, searchQuote: { alignItems: 'flex-end', gap: 3 }, searchPrice: { fontFamily: fonts.semibold, color: '#111110', fontSize: 17, letterSpacing: -.5 }, searchCaption: { color: c.muted, fontFamily: fonts.medium, fontSize: 11, lineHeight: 16 }, bottleTile: { width: 60, height: 60, borderRadius: 30, overflow: 'hidden', borderWidth: 1, borderColor: '#E2E8E2', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' }, alertIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' }, changePill: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 9, paddingHorizontal: 9, paddingVertical: 7, marginBottom: 4 }, monitorFooter: { borderTopWidth: 1, borderTopColor: '#E5EAE4', paddingTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, monitorTarget: { color: c.ink, fontFamily: fonts.semibold, fontSize: 12 }, footerSource: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 4 },
-  screen: { flex: 1, backgroundColor: '#fff' }, header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 18 }, iconButton: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' }, headerTitle: { color: c.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 20, letterSpacing: -.6 }, content: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 36, width: '100%', maxWidth: 600, alignSelf: 'center' }, emptyContent: { flexGrow: 1, justifyContent: 'center' }, empty: { alignItems: 'center', gap: 24, paddingBottom: 90 }, emptyTitle: { color: c.ink, fontFamily: fonts.regular, fontSize: 26, letterSpacing: -.9 }, primary: { backgroundColor: '#111110', borderRadius: 999, minHeight: 56, paddingHorizontal: 23, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10 }, primaryText: { color: '#fff', fontFamily: fonts.semibold, flexShrink: 1, fontSize: 15 }, error: { padding: 16, borderRadius: 12, backgroundColor: '#F5F5F2', marginVertical: 14 }, errorText: { color: c.ink, fontFamily: fonts.medium, fontSize: 14, lineHeight: 21 }, monitor: { paddingTop: 14, paddingBottom: 16, marginBottom: 6, borderBottomWidth: 1, borderBottomColor: '#E6EAE6', gap: 7 }, monitorHead: { flexDirection: 'row', alignItems: 'center', gap: 12 }, productName: { color: c.ink, fontFamily: fonts.semibold, fontSize: 16, lineHeight: 23, letterSpacing: -.3 }, secondaryText: { color: c.muted, fontFamily: fonts.medium, fontSize: 14, lineHeight: 21 }, priceRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }, currentPrice: { color: c.ink, fontFamily: fonts.bold, fontSize: 38, lineHeight: 53, letterSpacing: -1.5 }, threshold: { color: c.green, fontFamily: fonts.semibold, fontSize: 17, letterSpacing: -.5 }, scrim: { flex: 1, backgroundColor: '#12251E55', justifyContent: 'flex-end' }, sheet: { backgroundColor: '#fff', borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingHorizontal: 24, paddingTop: 14, height: '93%', maxWidth: 600, width: '100%', alignSelf: 'center' }, sheetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, gap: 8 }, sheetTitle: { fontFamily: fonts.semibold, fontSize: 20, letterSpacing: -.5, color: c.ink, flexShrink: 1 }, search: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F5F3', borderRadius: 14, paddingLeft: 15, marginBottom: 16 }, searchInput: { flex: 1, minHeight: 54, paddingHorizontal: 11, color: c.ink, fontFamily: fonts.medium, fontSize: 16 }, results: { flex: 1 }, searchRow: { minHeight: 88, borderBottomWidth: 1, borderBottomColor: c.line, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }, noResults: { paddingVertical: 35, textAlign: 'center', fontFamily: fonts.medium, fontSize: 16, color: c.muted }, editor: { paddingBottom: 28 }, identity: { alignItems: 'center', paddingTop: 4, paddingBottom: 32, gap: 9 }, drinkTitle: { fontFamily: fonts.medium, fontSize: 24, color: c.ink, letterSpacing: -.8, lineHeight: 34, textAlign: 'center', marginTop: 9 }, rule: { fontFamily: fonts.regular, fontSize: 21, color: c.ink, lineHeight: 30, letterSpacing: -.5 }, rulePrice: { fontFamily: fonts.semibold }, targetField: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1.5, borderBottomColor: c.green, marginTop: 12 }, currency: { color: c.green, fontSize: 20, fontFamily: fonts.medium, marginRight: 10 }, targetInput: { flex: 1, minHeight: 66, color: c.green, fontSize: 38, fontFamily: fonts.regular, letterSpacing: -1.4, paddingVertical: 8 }, modeRow: { flexDirection: 'row', gap: 10 }, mode: { minHeight: 65, borderWidth: 1, borderColor: c.line, borderRadius: 14, justifyContent: 'center', alignItems: 'center', gap: 6, padding: 10 }, modeSelected: { borderColor: c.green, backgroundColor: '#F0F7F3' }, modeText: { color: c.muted, fontFamily: fonts.semibold, fontSize: 14 }, validation: { color: '#AD342E', fontFamily: fonts.medium, fontSize: 14, lineHeight: 20, marginTop: 10 }, textButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }, link: { color: c.muted, fontFamily: fonts.medium, fontSize: 14 }, scope: { color: c.muted, fontFamily: fonts.medium, fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 16 },
+  screen: { flex: 1, backgroundColor: colors.canvas },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 0, paddingBottom: 4 },
+  headerCopy: { flex: 1, alignItems: 'center' },
+  headerTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 16, letterSpacing: -.3 },
+  content: { paddingHorizontal: GUTTER, paddingBottom: 44, width: '100%', maxWidth: 640, alignSelf: 'center' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', borderRadius: 26, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.canvas, overflow: 'hidden' },
+  cell: { borderColor: colors.line },
+  filler: { flex: 1, backgroundColor: colors.surface, opacity: .5 },
+  tileCell: { flex: 1, paddingTop: 20, paddingBottom: 20, overflow: 'hidden' },
+  tileCellHit: { backgroundColor: '#0A7D550A' },
+  cellTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', paddingHorizontal: 18 },
+  cellThumb: { width: 46, height: 46, borderRadius: 13, backgroundColor: '#FFFFFF', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  cellBadges: { alignItems: 'flex-end', gap: 8 },
+  move: { flexDirection: 'row', alignItems: 'center', gap: 2, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3 },
+  moveText: { fontFamily: fonts.bold, fontSize: 10.5, letterSpacing: -.1, fontVariant: ['tabular-nums'] },
+  alertTag: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  alertText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10, fontVariant: ['tabular-nums'] },
+  cellCopy: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: 18, paddingTop: 22 },
+  cellName: { color: colors.ink, fontFamily: fonts.bold, fontSize: 14.5, letterSpacing: -.3 },
+  cellMeta: { color: colors.faint, fontFamily: fonts.medium, fontSize: 11.5, marginTop: 5 },
+  cellPrice: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 25, letterSpacing: -1.1, marginTop: 14, fontVariant: ['tabular-nums'] },
+  cellChart: { marginTop: 18 },
+  successTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 21, letterSpacing: -.6 },
+  successBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, textAlign: 'center', marginTop: 6, maxWidth: 280 },
+  successNote: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12, lineHeight: 17, textAlign: 'center', marginTop: 14 },
+  successSheet: { backgroundColor: colors.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 8, maxWidth: 640, width: '100%', alignSelf: 'center' },
+  successInner: { alignItems: 'center', paddingTop: 14, paddingBottom: 12 },
+  successCopy: { alignItems: 'center', alignSelf: 'stretch', marginTop: 20 },
+  successChip: { flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'stretch', borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: 12, marginTop: 22 },
+  successThumb: { width: 46, height: 46, borderRadius: 13, backgroundColor: '#FFFFFF', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  successName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.2 },
+  successMeta: { color: colors.muted, fontFamily: fonts.medium, fontSize: 11.5, marginTop: 2 },
+  successTarget: { alignItems: 'flex-end' },
+  successTargetLabel: { color: colors.faint, fontFamily: fonts.bold, fontSize: 9, letterSpacing: 1.2 },
+  successTargetValue: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 16, letterSpacing: -.5, marginTop: 1, fontVariant: ['tabular-nums'] },
+  addCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 54, borderRadius: 18, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.line, marginTop: GAP },
+  addCardText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13.5 },
+  sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 14, marginBottom: 14 },
+  sectionTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 18, letterSpacing: -.4 },
+  sectionHint: { color: colors.faint, fontFamily: fonts.medium, fontSize: 11.5 },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  loadingBox: { paddingVertical: 80, alignItems: 'center' },
+  error: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 16, backgroundColor: colors.surface, marginVertical: 10 },
+  errorText: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19 },
+  footnote: { color: colors.faint, fontFamily: fonts.medium, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 22, paddingHorizontal: 20 },
+  locked: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingBottom: 60 },
+  lockMark: { width: 72, height: 72, borderRadius: 24, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  lockEyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 1.8, marginTop: 22 },
+  lockTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 22, letterSpacing: -.6, marginTop: 8, textAlign: 'center' },
+  lockMessage: { maxWidth: 300, color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, textAlign: 'center', marginTop: 8 },
+  lockButton: { minHeight: 56, borderRadius: 999, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginTop: 28 },
+  lockButtonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 15 },
+  lockPrice: { color: colors.faint, fontFamily: fonts.medium, fontSize: 11, marginTop: 12 },
+  scrim: { flex: 1, backgroundColor: colors.scrim, justifyContent: 'flex-end' },
+  sheet: { backgroundColor: colors.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 8, height: '92%', maxWidth: 640, width: '100%', alignSelf: 'center' },
+  grabber: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: colors.line, marginBottom: 14 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 },
+  sheetTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 19, letterSpacing: -.4 },
+  sheetSub: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12.5, marginTop: 1 },
+  closeButton: { width: 38, height: 38, borderRadius: 19, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  search: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 16, paddingLeft: 14 },
+  searchInput: { flex: 1, minHeight: 50, paddingHorizontal: 10, color: colors.ink, fontFamily: fonts.medium, fontSize: 15 },
+  clear: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  chipScroll: { flexGrow: 0, marginHorizontal: -24, marginTop: 12 },
+  chips: { gap: 8, paddingHorizontal: 24, paddingBottom: 4 },
+  chip: { minHeight: 34, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, paddingHorizontal: 14, justifyContent: 'center' },
+  chipOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  chipText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12.5 },
+  chipTextOn: { color: colors.inverse },
+  results: { flex: 1, marginTop: 12 },
+  tileContent: { paddingBottom: 24 },
+  tileRow: { gap: 10, marginBottom: 10 },
+  tile: { borderRadius: 18, backgroundColor: colors.canvas, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: 8, paddingBottom: 10 },
+  tileImage: { height: 88, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', marginBottom: 6 },
+  tileCheck: { position: 'absolute', top: 0, right: 0, width: 18, height: 18, borderRadius: 9, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  tileName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11.5, lineHeight: 15, minHeight: 30 },
+  tilePrice: { color: colors.muted, fontFamily: fonts.bold, fontSize: 12, marginTop: 4 },
+  noResults: { paddingVertical: 35, textAlign: 'center', fontFamily: fonts.medium, fontSize: 14, color: colors.muted },
+  editor: { paddingBottom: 28 },
+  identity: { alignItems: 'center', paddingBottom: 26, gap: 6 },
+  identityImage: { width: 150, height: 150, borderRadius: 30, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', marginBottom: 8 },
+  drinkTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 21, lineHeight: 27, letterSpacing: -.6, textAlign: 'center' },
+  drinkMeta: { color: colors.muted, fontFamily: fonts.medium, fontSize: 13, textAlign: 'center' },
+  rule: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 15, letterSpacing: -.2 },
+  targetField: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1.5, borderBottomColor: colors.ink, marginTop: 6 },
+  currency: { color: colors.muted, fontSize: 18, fontFamily: fonts.semibold, marginRight: 8 },
+  targetInput: { flex: 1, minHeight: 64, color: colors.ink, fontSize: 36, fontFamily: fonts.bold, letterSpacing: -1.2, paddingVertical: 6 },
+  quickRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
+  quick: { minHeight: 34, borderRadius: 999, backgroundColor: colors.surface, paddingHorizontal: 13, justifyContent: 'center' },
+  quickOn: { backgroundColor: colors.ink },
+  quickText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12.5 },
+  quickTextOn: { color: colors.inverse },
+  validation: { color: '#AD342E', fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, marginTop: 10 },
+  modeRow: { flexDirection: 'row', gap: 10 },
+  mode: { minHeight: 62, borderRadius: 16, backgroundColor: colors.surface, justifyContent: 'center', alignItems: 'center', gap: 5, padding: 10 },
+  modeSelected: { backgroundColor: colors.ink },
+  modeText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 13 },
+  primary: { backgroundColor: colors.ink, borderRadius: 999, minHeight: 56, paddingHorizontal: 23, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10 },
+  primaryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 15 },
+  textButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  removeText: { color: '#C6403F', fontFamily: fonts.semibold, fontSize: 13.5 },
+  link: { color: colors.muted, fontFamily: fonts.medium, fontSize: 13 },
 });

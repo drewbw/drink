@@ -64,6 +64,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       { type: 'p', text: 'The blue tick appears beside your name once you have been to **more than five events** and have **at least one friend**. It is earned automatically: there is nothing to apply for.' },
       { type: 'sub', text: 'National flag' },
       { type: 'p', text: 'In Edit profile, turn on **Show national flag** and pick your country. It sits beside your name.' },
+      { type: 'sub', text: 'Platinum diamond' },
+      { type: 'p', text: '**drink2 Platinum** members can show a **blue diamond** beside their name. Turn it on or off in Edit profile or Settings. Platinum also unlocks the leaderboard (the medal on Home). Join from the bottom of your profile.' },
       { type: 'sub', text: 'Bartender ranks' },
       { type: 'p', text: 'Every drink you serve counts towards your rank. Your current rank and progress to the next one show on your profile.' },
       { type: 'pairs', rows: [
@@ -76,7 +78,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         ['Elite', '1,000 drinks'],
       ] },
       { type: 'sub', text: 'Elite and the diamond' },
-      { type: 'p', text: 'Elite is the highest rank. You reach it by pouring **1,000 drinks**, or it can be **awarded**. Elite members get the Elite badge on their profile and can show the **diamond** beside their name from Edit profile.' },
+      { type: 'p', text: 'Elite is the highest rank. You reach it by pouring **1,000 drinks**, or it can be **awarded**. Elite members get the Elite badge on their profile.' },
     ],
   },
   {
@@ -376,7 +378,7 @@ export const GUIDE_FAQ: GuideFaq[] = [
   { q: 'Why is a drink marked out of stock?', a: 'The bar has run out or switched it off. Try another drink, or ask the bar to restock it.' },
   { q: 'Can I be in a Stayover and a party at the same time?', a: 'Yes. A Stayover sits alongside a party, so both show on Home.' },
   { q: 'Who can see my events?', a: 'Public events can show their title and date on your profile. Private events only show as “Private event”. Joining always needs an invitation, and Stayovers are always private.' },
-  { q: 'How do I reach Elite?', a: 'Pour 1,000 drinks, or be awarded it. Then turn on the diamond beside your name in Edit profile.' },
+  { q: 'How do I reach Elite?', a: 'Pour 1,000 drinks, or be awarded it. The Elite badge then shows on your profile.' },
   { q: 'Can people join without the app?', a: 'Yes. Invite links open in a browser at drink2.co, so guests can join from there.' },
   { q: 'I joined as a guest. How do I keep my account?', a: 'Create an account when drink2 offers it, so your profile, drink history and friends are saved. Logging out of a guest account ends it for good.' },
   { q: 'Can I stop strangers messaging me?', a: 'Yes. In Settings, set Anyone can message me to Only friends or Off.' },

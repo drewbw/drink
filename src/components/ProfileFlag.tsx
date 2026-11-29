@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import Reanimated, { useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
-import { flagImageUrl, useEliteDiamond, useProfileFlag } from '../lib/flags';
-import { EliteDiamond } from './EliteStatus';
+import { flagImageUrl, usePlatinumBadge, useProfileFlag } from '../lib/flags';
+import { PlatinumBadge } from './PlatinumBadge';
+import { VerifiedBadge } from './VerifiedBadge';
 import { FLAG_ASSETS, FLAG_RATIOS } from '../lib/flagAssets';
 import { useReducedMotion } from '../lib/motionPreferences';
 
@@ -18,19 +19,27 @@ export function FlagImage({ code, height = 14 }: { code: string; height?: number
   </View>;
 }
 
+/** Gap between the verified tick and the Platinum diamond: they read as one pair everywhere. */
+export const NAME_MARK_GAP = 3;
+/** The diamond is drawn at the same size as the tick beside it (both glyphs fill ~90% of their box). */
+export const nameMarkSize = (flagSize: number) => Math.round(flagSize * 1.25);
+
 /**
- * Someone's national flag beside their name, only if they turned it on. With `reveal`, it rolls in
- * and spins into place the way the verified badge does on a profile.
+ * The icons after someone's name, in one fixed order and spacing: verified tick, Platinum diamond,
+ * then their flag (only if they turned it on). Pass `verifiedSize` when the person is verified.
+ * With `reveal`, the flag rolls in the way the verified badge does on a profile.
  */
-export function ProfileFlag({ profileId, size = 14, reveal = false, delay = 200, code: known, hideDiamond = false }: { profileId: string | null | undefined; size?: number; reveal?: boolean; delay?: number; code?: string | null; hideDiamond?: boolean }) {
+export function ProfileFlag({ profileId, size = 14, reveal = false, delay = 200, code: known, hidePlatinum = false, verifiedSize }: { profileId: string | null | undefined; size?: number; reveal?: boolean; delay?: number; code?: string | null; hidePlatinum?: boolean; verifiedSize?: number }) {
   const looked = useProfileFlag(known === undefined ? profileId : null);
-  const diamond = useEliteDiamond(hideDiamond ? null : profileId);
+  const platinum = usePlatinumBadge(hidePlatinum ? null : profileId);
   const code = known === undefined ? looked : known;
   const flag = code ? (reveal ? <RevealFlag code={code} size={size} delay={delay} /> : <FlagImage code={code} height={size} />) : null;
-  if (!diamond) return flag;
-  // The elite diamond sits with the other name icons wherever they appear.
+  const markSize = verifiedSize ?? nameMarkSize(size);
+  const tick = verifiedSize ? <View accessible accessibilityLabel="Verified"><VerifiedBadge size={verifiedSize} /></View> : null;
+  const diamond = platinum ? <View accessible accessibilityLabel="drink2 Platinum member"><PlatinumBadge size={markSize} /></View> : null;
+  if (!tick && !diamond) return flag;
   return <View style={s.icons}>
-    <View accessible accessibilityLabel="Elite member"><EliteDiamond size={Math.round(size * 1.15)} /></View>
+    <View style={s.marks}>{tick}{diamond}</View>
     {flag}
   </View>;
 }
@@ -51,6 +60,7 @@ export function RevealFlag({ code, size, delay }: { code: string; size: number; 
 
 const s = StyleSheet.create({
   icons: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  marks: { flexDirection: 'row', alignItems: 'center', gap: NAME_MARK_GAP },
   frame: { overflow: 'hidden', backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#00000026', alignItems: 'center', justifyContent: 'center' },
   code: { fontWeight: '700', color: '#55554F', includeFontPadding: false },
 });

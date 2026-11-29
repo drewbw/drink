@@ -1,16 +1,31 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Reanimated, { Easing as REasing, FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ReviewMarquee } from '../components/ReviewMarquee';
+import { useReducedMotion } from '../lib/motionPreferences';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Welcome'>;
 
+const LINES = ['Good people.', 'Great nights.', 'Welcome in.'];
+
 export function WelcomeScreen({ navigation }: Props) {
+  const reduced = useReducedMotion();
+  const { width } = useWindowDimensions();
+  // The headline scales with the phone so the longest line always sits just inside the gutters.
+  const size = Math.max(38, Math.min(52, Math.round((width - 48) * 0.141)));
+  // Each line keeps Manrope's full glyph height (so its reveal mask never clips ascenders or descenders) and the
+  // masks overlap to set the visible leading tight.
+  const lineBox = Math.round(size * 1.38);
+  const leading = Math.round(size * 1.06);
+  const type = { fontSize: size, lineHeight: lineBox, letterSpacing: -size * 0.046 };
+
   const open = (screen: 'SignIn' | 'SignUp') => {
     void Haptics.selectionAsync();
     navigation.navigate(screen);
@@ -18,15 +33,23 @@ export function WelcomeScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
+      <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
-          <Text accessibilityRole="header" style={styles.wordmark}>drink2</Text>
+          <Text style={styles.wordmark}>drink2</Text>
         </View>
 
-        <View style={styles.hero}>
-          <View style={styles.statement}>
-            <Text accessibilityRole="header" style={styles.title}>Good people.{`\n`}Great nights.{`\n`}Welcome in.</Text>
+        <View style={styles.body}>
+          <View accessible accessibilityLabel={LINES.join(' ')} accessibilityRole="header" style={styles.headline}>
+            {LINES.map((line, index) => (
+              <RevealLine key={line} delay={120 + index * 110} height={lineBox} overlap={lineBox - leading} reduced={reduced}>
+                <Text style={[styles.title, type, index === LINES.length - 1 && styles.titleQuiet]}>{line}</Text>
+              </RevealLine>
+            ))}
           </View>
+
+          <Reanimated.View entering={reduced ? undefined : FadeIn.duration(900).delay(620)} style={styles.reviews}>
+            <ReviewMarquee />
+          </Reanimated.View>
         </View>
 
         <View style={styles.actions}>
@@ -35,6 +58,24 @@ export function WelcomeScreen({ navigation }: Props) {
         </View>
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+/** A line of type that rises into view from behind its own baseline, editorial-style. */
+function RevealLine({ children, delay, height, overlap, reduced }: { children: React.ReactNode; delay: number; height: number; overlap: number; reduced: boolean }) {
+  const progress = useSharedValue(reduced ? 1 : 0);
+  useEffect(() => {
+    if (reduced) { progress.value = 1; return; }
+    progress.value = withDelay(delay, withTiming(1, { duration: 900, easing: REasing.bezier(0.16, 1, 0.3, 1) }));
+  }, [delay, progress, reduced]);
+  const rise = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [{ translateY: (1 - progress.value) * height }],
+  }));
+  return (
+    <View style={[styles.lineMask, { height, marginBottom: -overlap }]}>
+      <Reanimated.View style={rise}>{children}</Reanimated.View>
+    </View>
   );
 }
 
@@ -107,27 +148,20 @@ const styles = StyleSheet.create({
     fontSize: 22,
     letterSpacing: -1.45,
   },
-  hero: {
+  body: {
     flexGrow: 1,
-    justifyContent: 'center',
-    paddingBottom: 18,
-  },
-  statement: {
-    borderBottomWidth: 1,
-    borderBottomColor: colors.ink,
-    paddingHorizontal: 5,
-    paddingTop: 8,
+    justifyContent: 'flex-end',
+    paddingTop: 40,
     paddingBottom: 28,
-    marginHorizontal: -5,
   },
+  headline: { paddingBottom: 18 },
+  lineMask: { overflow: 'hidden' },
   title: {
     color: colors.ink,
     fontFamily: fonts.regular,
-    fontSize: 46,
-    lineHeight: 64,
-    letterSpacing: -2.1,
-    paddingVertical: 4,
   },
+  titleQuiet: { color: colors.faint },
+  reviews: { marginHorizontal: -24, marginTop: 40 },
   actions: { gap: 10 },
   button: {
     minHeight: 62,

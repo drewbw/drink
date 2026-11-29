@@ -1,5 +1,5 @@
 import { AppAlert as Alert } from './src/lib/dialogs';
-import { showPriceMarketUnavailable } from './src/lib/priceMarketAvailability';
+import { captureInstallReferral, parseReferralLink, redeemPendingReferral, rememberPendingReferral } from './src/lib/referrals';
 import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
@@ -31,6 +31,10 @@ import { PriceHistoryScreen } from './src/screens/PriceHistoryScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { GuideScreen } from './src/screens/GuideScreen';
+import { LeaderboardScreen } from './src/screens/LeaderboardScreen';
+import { PlatinumScreen } from './src/screens/PlatinumScreen';
+import { BarScanScreen } from './src/screens/BarScanScreen';
+import { configurePurchases } from './src/lib/platinum';
 import { FriendsScreen } from './src/screens/FriendsScreen';
 import { EventHistoryScreen } from './src/screens/EventHistoryScreen';
 import { SignInScreen, SignUpScreen } from './src/screens/AuthScreen';
@@ -138,6 +142,9 @@ function DrinkApp() {
   });
   const [session, setSession] = useState<Session | null>(null);
   const chatAccount = session?.user.id;
+  // Google Play purchases belong to a real account (never a guest), so the webhook knows whose Platinum it is.
+  const purchaser = session && !session.user.is_anonymous ? session.user.id : null;
+  useEffect(() => { void configurePurchases(purchaser); }, [purchaser]);
   useEffect(() => {
     if (!supabase || !chatAccount) return;
     const client = supabase;
@@ -265,6 +272,9 @@ function DrinkApp() {
   useEffect(() => {
     const captureLink = async (url: string | null | undefined) => {
       if (!url) return;
+      // Referral links (drink2.co/?ref=CODE): keep the code until an account can redeem it.
+      const referral = parseReferralLink(url);
+      if (referral) { await rememberPendingReferral(referral); if (!extractInviteToken(url)) return; }
       const quickPost = parseMomentQuickPostLink(url);
       if (quickPost) { incomingIntent.current++; setPendingQuickPost({ action: quickPost, at: Date.now() }); return; }
       const momentLink = /^drink2:\/\/moments(?:\/([0-9a-f-]{36}))?\/?(?:\?.*)?$/i.exec(url);
@@ -290,6 +300,7 @@ function DrinkApp() {
       setPendingInvite({ token, role: extractInviteRole(url), accountRequired: /^[a-f0-9]{64}$/.test(params.get('guest_link') ?? '') || params.get('account') === '1' });
     };
 
+    void captureInstallReferral();
     void Linking.getInitialURL().then(captureLink).catch(() => undefined);
     const subscription = Linking.addEventListener('url', ({ url }) => { void captureLink(url).catch(() => Alert.alert('Could not open invitation', 'Please open the invitation again.')); });
     return () => subscription.remove();
@@ -368,7 +379,7 @@ function DrinkApp() {
     if (!navigationReady || !session || !pendingNotification) return;
     if (pendingNotification.screen === 'Moments') navigationRef.navigate('Moments', { postId: pendingNotification.postId, mode: pendingNotification.mode, refreshKey: Date.now() });
     else if (pendingNotification.screen === 'Chat') navigationRef.navigate('Chat', { peerId: pendingNotification.peerId });
-    else if (pendingNotification.screen === 'PriceMarket') showPriceMarketUnavailable();
+    else if (pendingNotification.screen === 'PriceMarket') navigationRef.navigate('PriceMarket', { productId: pendingNotification.productId, requestKey: Date.now() });
     else if (pendingNotification.screen === 'EventWrapped') navigationRef.navigate('EventWrapped', { eventId: pendingNotification.eventId });
     else if (pendingNotification.screen === 'CrashPad') navigationRef.navigate('CrashPad', { eventId: pendingNotification.eventId });
     else if (pendingNotification.screen === 'DrinkRequest') navigationRef.navigate('DrinkRequest', { eventId: pendingNotification.eventId, eventTitle: pendingNotification.eventTitle, roundId: pendingNotification.roundId });
@@ -385,6 +396,18 @@ function DrinkApp() {
     if (session.user.is_anonymous || Date.now() - pendingQuickPost.at > 5 * 60_000) return;
     void openMomentQuickPost(pendingQuickPost.action, (params) => { if (navigationRef.isReady()) navigationRef.navigate('MomentCamera', params); });
   }, [navigationReady, pendingQuickPost, session]);
+
+  // A friend's referral code (from the install link, a drink2.co link or typed in) is redeemed once a
+  // real account is signed in. Waits a moment so it never races sign-up's own profile setup.
+  useEffect(() => {
+    if (!session || session.user.is_anonymous) return;
+    const timer = setTimeout(() => {
+      void redeemPendingReferral().then((referrer) => {
+        if (referrer) Alert.alert('Welcome to drink2', `You joined with ${referrer}’s invite. Cheers!`);
+      });
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [session?.user.id, session?.user.is_anonymous]);
 
   // Photos and videos shared from other apps open in Moments as a draft, ready to send.
   useEffect(() => {
@@ -484,6 +507,8 @@ function DrinkApp() {
               <Stack.Screen name="Profile" component={ProfileScreen} layout={cardLayout} options={Platform.OS === 'android' ? CHAT_OPTIONS : undefined} />
               <Stack.Screen name="Settings" component={SettingsScreen} />
               <Stack.Screen name="Guide" component={GuideScreen} />
+              <Stack.Screen name="Platinum" component={PlatinumScreen} />
+              <Stack.Screen name="Leaderboard" component={LeaderboardScreen} />
               <Stack.Screen name="Friends" component={FriendsScreen} />
               <Stack.Screen name="EventHistory" component={EventHistoryScreen} />
               <Stack.Screen name="CreateEvent" component={CreateEventScreen} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
@@ -492,6 +517,7 @@ function DrinkApp() {
               <Stack.Screen name="EventDetails" component={EventDetailsScreen} options={quiet({ presentation: 'transparentModal' as const, contentStyle: { backgroundColor: 'transparent' }, animation: 'slide_from_bottom' as const, animationDuration: 320, gestureEnabled: false })} />
               <Stack.Screen name="DrinkRequest" component={DrinkRequestScreen} />
               <Stack.Screen name="BarStock" component={BarStockScreen} />
+              <Stack.Screen name="BarScan" component={BarScanScreen} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
               <Stack.Screen name="PartyGames" component={PartyGamesScreen} options={{ gestureEnabled: false }} />
               <Stack.Screen name="EventWrapped" component={EventWrappedScreen} options={quiet({ animation: 'fade' as const, animationDuration: 280 })} />
               <Stack.Screen name="CrashPad" component={CrashPadScreen} getId={({ params }) => params.eventId} options={quiet({ animation: 'slide_from_bottom' as const, animationDuration: 320 })} />

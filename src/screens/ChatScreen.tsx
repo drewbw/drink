@@ -18,7 +18,6 @@ import * as Haptics from 'expo-haptics';
 import { randomUUID } from 'expo-crypto';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { ProfileAvatar } from '../components/ProfileAvatar';
-import { VerifiedBadge } from '../components/VerifiedBadge';
 import { ProfileFlag } from '../components/ProfileFlag';
 import { PresenceSubtitle } from '../components/PresenceSubtitle';
 import {
@@ -109,8 +108,7 @@ function useBadges(ids: readonly { profile_id: string }[]) {
 function Name({ name, verified, profileId }: { name: string; verified?: boolean; profileId?: string | null }) {
   return <View style={s.nameRow}>
     <Text numberOfLines={1} style={s.name}>{name}</Text>
-    {verified ? <View accessible accessibilityLabel="Verified"><VerifiedBadge size={17} /></View> : null}
-    <ProfileFlag profileId={profileId} size={13} />
+    <ProfileFlag profileId={profileId} size={13} verifiedSize={verified ? 17 : undefined} />
   </View>;
 }
 
@@ -143,8 +141,7 @@ function ChatIntro({ person, verified, replying, top, bottom, animate }: {
     <ProfileAvatar name={person.display_name} uri={person.avatar_url} size={92} />
     <View style={s.introNameRow}>
       <Text numberOfLines={1} style={s.introName}>{person.display_name}</Text>
-      {verified ? <View accessible accessibilityLabel="Verified"><VerifiedBadge size={22} /></View> : null}
-      <ProfileFlag profileId={person.id} size={17} />
+      <ProfileFlag profileId={person.id} size={17} verifiedSize={verified ? 22 : undefined} />
     </View>
     <Text numberOfLines={1} style={s.introHandle}>@{person.handle}</Text>
     <Text style={s.introHint}>{replying ? `Reply to ${first}’s moment.` : `Say hi to ${first}`}</Text>

@@ -15,6 +15,7 @@ import { getNotificationAccess, previewNotificationBell, registerPushNotificatio
 import { playSound } from '../lib/sounds';
 import { withTimeout } from '../lib/network';
 import { setShowPresence } from '../lib/presence';
+import { setPlatinumBadge, usePlatinum } from '../lib/platinum';
 import { setVolumeUnit, useVolumeUnit } from '../lib/units';
 import { canShareMusic, musicSharingOn, openMusicAccessSettings, setMusicSharing } from '../lib/eventMusic';
 import type { RootStackParamList } from '../navigation/types';
@@ -37,6 +38,10 @@ export function SettingsScreen({ navigation }: Props) {
   const [messageAccess, setMessageAccess] = useState<MessageAccess>('on');
   const [allowRequests, setAllowRequests] = useState(true);
   const [showPresence, setShowPresenceValue] = useState(true);
+  // Platinum members choose whether the blue diamond shows beside their name.
+  const { platinum } = usePlatinum();
+  const [showDiamond, setShowDiamond] = useState<boolean | null>(null);
+  const diamondValue = showDiamond ?? platinum?.showBadge ?? true;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -125,6 +130,7 @@ export function SettingsScreen({ navigation }: Props) {
     try {
       await withTimeout(updateProfileSettings({ profile_visibility: 'everyone', allow_friend_requests: allowRequests, message_access: messageAccess, friend_request_alerts: preferences.friend_requests }));
       await withTimeout(setShowPresence(showPresence));
+      if (platinum?.active && showDiamond !== null && showDiamond !== platinum.showBadge) await setPlatinumBadge(showDiamond);
       await savePreferences(preferences);
       playSound('success');
       if (preferences.push_enabled) {
@@ -201,6 +207,7 @@ export function SettingsScreen({ navigation }: Props) {
         <SettingSwitch label="App sound effects" detail="Soft taps, transitions, and pour confirmations." value={preferences.sound_effects} onChange={(value) => change('sound_effects', value)} disabled={saving} />
         <SettingSwitch label="Allow friend requests" detail="Your profile and statistics are visible to everyone in drink2." value={allowRequests} onChange={setAllowRequests} disabled={saving} />
         <SettingSwitch label="Show when I'm online" detail="People you chat with see Online or Last seen. Turn off to hide yours; you won't see theirs either." value={showPresence} onChange={setShowPresenceValue} disabled={saving} />
+        {platinum?.active ? <SettingSwitch label="Show Platinum diamond" detail="The blue diamond beside your name, everywhere it appears." value={diamondValue} onChange={setShowDiamond} disabled={saving} /> : null}
       </View>
       <SpringPressable onPress={() => void previewNotificationBell().catch(() => Alert.alert('Enable notifications', 'Allow notifications in your phone settings first.'))} style={styles.preview}><Text style={styles.smallText}>Preview saved notification sound</Text></SpringPressable>
       <SpringPressable disabled={saving} onPress={() => void save()} style={styles.save}>{saving ? <ActivityIndicator color={colors.inverse} /> : <Text style={styles.saveText}>Save settings</Text>}</SpringPressable>

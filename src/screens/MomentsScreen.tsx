@@ -16,7 +16,6 @@ import * as ImagePicker from 'expo-image-picker';
 import { MomentMedia } from '../components/MomentMedia';
 import { MomentActivitySheet, MomentSettingsSheet, MomentSheet } from '../components/MomentSheets';
 import { MomentReactionBurst, type BurstOrigin } from '../components/MomentReactionBurst';
-import { VerifiedBadge } from '../components/VerifiedBadge';
 import { ProfileFlag } from '../components/ProfileFlag';
 import { useVerifiedMember } from '../lib/verifiedMembers';
 import Reanimated, { Easing as ReEasing, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
@@ -514,8 +513,7 @@ function MomentAuthor({ post, onPress }: { post: Moment; onPress: () => void }) 
     <View style={s.authorCopy}>
       <View style={s.authorLine}>
         <Text numberOfLines={1} style={s.authorName}>{name}</Text>
-        {verified ? <VerifiedBadge size={15} /> : null}
-        <ProfileFlag profileId={post.author_id} size={12} />
+        <ProfileFlag profileId={post.author_id} size={12} verifiedSize={verified ? 15 : undefined} />
       </View>
       <Text numberOfLines={1} style={s.authorTime}>{timeAgo(post.published_at)}</Text>
     </View>

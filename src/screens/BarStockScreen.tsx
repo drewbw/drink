@@ -30,6 +30,7 @@ import {
   clearBarKind,
   getEventBar,
   ICE,
+  isFizzy,
   makeableCocktails,
   removeBarItem,
   setBarItem,
@@ -395,7 +396,7 @@ export function BarStockScreen({ navigation, route }: Props) {
                         onPress={() => toggle(line)}
                         style={styles.slot}
                       >
-                        <Bottle level={line.on ? 1 : 0} tint={line.tint} />
+                        <Bottle level={line.on ? 1 : 0} tint={line.tint} fizzy={isFizzy(line.key)} />
                         <Text style={[styles.slotName, line.on && styles.slotNameOn]}>{line.name}</Text>
                       </Pressable>
                     </Entrance>

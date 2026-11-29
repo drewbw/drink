@@ -145,6 +145,23 @@
           "backgroundColor": "#FFFFFF",
           "style": "dark"
         }
+      ],
+      [
+        "react-native-share",
+        {
+          "ios": [
+            "whatsapp",
+            "instagram",
+            "snapchat",
+            "fb-messenger"
+          ],
+          "android": [
+            "com.whatsapp",
+            "com.instagram.android",
+            "com.snapchat.android",
+            "com.facebook.orca"
+          ]
+        }
       ]
     ],
     "extra": {

@@ -21,7 +21,9 @@ export const reliableFetch: typeof globalThis.fetch = async (input, init) => {
   const url = request?.url ?? String(input);
   const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
   const safe = method === 'GET' || method === 'HEAD';
-  const timeout = /\/storage\/v1\/object\//.test(url) && !safe ? 45_000 : 12_000;
+  // The AI bar scan reads a whole shelf in one model call (a packed one can take a minute or more).
+  const timeout = /\/functions\/v1\/scan-bar-stock\b/.test(url) ? 140_000
+    : /\/storage\/v1\/object\//.test(url) && !safe ? 45_000 : 12_000;
   const controller = new AbortController();
   const callerSignal = init?.signal ?? request?.signal;
   let timer: ReturnType<typeof setTimeout>;

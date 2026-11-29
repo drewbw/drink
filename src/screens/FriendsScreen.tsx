@@ -1,6 +1,5 @@
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { ProfileFlag } from '../components/ProfileFlag';
-import { VerifiedBadge } from '../components/VerifiedBadge';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goBackSafely, pushProfile } from '../navigation/actions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -263,8 +262,7 @@ function PersonIdentity({ avatarUrl, detail, handle, meta, name, onPress, verifi
       <View style={styles.personCopy}>
         <View style={styles.personNameRow}>
           <Text accessibilityLabel={verified ? `${name}, verified` : undefined} style={styles.personName}>{name}</Text>
-          {verified ? <VerifiedBadge size={16} /> : null}
-          <ProfileFlag profileId={profileId} size={13} />
+          <ProfileFlag profileId={profileId} size={13} verifiedSize={verified ? 16 : undefined} />
         </View>
         {handle ? <Text style={styles.handle}>@{handle}</Text> : null}{meta ? <Text style={styles.personMeta}>{meta}</Text> : null}{detail ? <Text style={styles.personDetail}>{detail}</Text> : null}
       </View>

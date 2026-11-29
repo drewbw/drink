@@ -25,7 +25,7 @@ const COPY: Record<Variant, { kicker: string; title: string; body: string; accen
   },
   elite: {
     kicker: 'CONGRATULATIONS', title: 'You’re Elite.',
-    body: 'You’ve reached the highest rank on drink2. Show the diamond beside your name from Edit profile.',
+    body: 'You’ve reached the highest rank on drink2. The Elite badge now shows on your profile.',
     accent: '#3F5F86', halo: '#E3EBF4', wash: '#EEF3F8',
     confetti: ['#11110F', '#3F5F86', '#9DB5D1', '#C6D6E8', '#6F706B', '#DCE7F2'],
   },

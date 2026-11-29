@@ -14,6 +14,8 @@ export type RootStackParamList = {
   Profile: { profileId?: string } | undefined;
   Settings: undefined;
   Guide: undefined;
+  Platinum: undefined;
+  Leaderboard: undefined;
   Friends: { profileId: string; displayName: string } | undefined;
   EventHistory: undefined;
   CreateEvent: undefined;
@@ -22,6 +24,7 @@ export type RootStackParamList = {
   EventDetails: { eventId: string; showInviteRole?: EventRole; openTab?: 'overview' | 'orders' | 'gallery' | 'top' | 'stock'; galleryRefreshKey?: number; notificationRequestId?: string };
   DrinkRequest: { eventId: string; eventTitle: string; fullMenu?: boolean; roundId?: string };
   BarStock: { eventId: string; eventTitle: string };
+  BarScan: { eventId: string; autoQuantity: boolean };
   EventWrapped: { eventId: string };
   CrashPad: { eventId: string; edit?: boolean };
   EventCamera: { eventId: string };

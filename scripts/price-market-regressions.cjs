@@ -86,14 +86,14 @@ test('market line follows the cheapest live chain and removes sold-out or expire
   assert.equal(market.priceMovement({offers:[{...a,history:[a.history[1]]}]},now).direction,'flat');
   const up={...a,cents:6000,history:[a.history[0],{at:at(.1),cents:6000}]};
   assert.equal(market.priceMovement({offers:[up]},now).direction,'up');
-  const expired={...b,history:[{at:at(4),cents:1000}]};
+  const expired={...b,history:[{at:at(30),cents:1000}]};
   assert.equal(market.marketPriceSeries({offers:[expired,a]},now).at(-1).cents,4500);
 });
 test('10000 price simulations agree with independently selected fresh available winner', () => {
   const now=Date.now();let seed=1729;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   for(let i=0;i<10000;i++){
-    const offers=Array.from({length:4},(_,j)=>({id:String(j),cents:100+Math.floor(random()*20000),available:random()>.25,checked_at:new Date(now-random()*4*3600000).toISOString()}));
-    const eligible=offers.filter(o=>o.available&&now-Date.parse(o.checked_at)<2*3600000);
+    const offers=Array.from({length:4},(_,j)=>({id:String(j),cents:100+Math.floor(random()*20000),available:random()>.25,checked_at:new Date(now-random()*52*3600000).toISOString()}));
+    const eligible=offers.filter(o=>o.available&&now-Date.parse(o.checked_at)<26*3600000);
     const expected=eligible.length?Math.min(...eligible.map(o=>o.cents)):undefined;
     assert.equal(market.bestOffer({offers},now)?.cents,expected);
   }
@@ -102,12 +102,12 @@ test('home sale badges vanish for stale evidence, unavailable stock and an ended
   const now=Date.now(),date=new Date(now-1000).toISOString();
   const offer={id:'sale',cents:4999,reference_cents:5799,available:true,checked_at:date,reference_checked_at:date};
   assert.equal(market.homeSaleOffer({offers:[offer],sale_offer_id:'sale'},now)?.id,'sale');
-  for(const change of [{available:false},{reference_cents:null},{reference_cents:4999},{reference_checked_at:new Date(now-4*3600000).toISOString()}]) assert.equal(market.homeSaleOffer({offers:[{...offer,...change}]},now),undefined);
+  for(const change of [{available:false},{reference_cents:null},{reference_cents:4999},{reference_checked_at:new Date(now-30*3600000).toISOString()}]) assert.equal(market.homeSaleOffer({offers:[{...offer,...change}]},now),undefined);
 });
 test('search shows the lowest live price, explicitly falls back to last seen and ignores invalid quotes', () => {
   const now=Date.now(),at=hours=>new Date(now-hours*3600000).toISOString();
   const base={id:'fresh',cents:4999,available:true,checked_at:at(.1),history:[]};
-  const product={offers:[base,{...base,id:'stale',cents:1000,checked_at:at(8)},{...base,id:'sold-out',cents:500,available:false},{...base,id:'future',cents:200,checked_at:at(-2)}]};
+  const product={offers:[base,{...base,id:'stale',cents:1000,checked_at:at(30)},{...base,id:'sold-out',cents:500,available:false},{...base,id:'future',cents:200,checked_at:at(-2)}]};
   assert.equal(market.catalogueOffer(product,now).offer.id,'fresh');assert.equal(market.catalogueOffer(product,now).current,true);
   const last=market.catalogueOffer({offers:product.offers.filter(o=>o.id!=='fresh')},now);
   assert.equal(last.offer.id,'stale');assert.equal(last.current,false);
@@ -141,7 +141,7 @@ test('Great deal requires at least 20 percent real savings and rejects stale/una
   const now=Date.now(),date=new Date(now).toISOString();
   const offer={id:'sale',cents:4000,reference_cents:5000,available:true,checked_at:date,reference_checked_at:date,history:[]};
   assert.equal(market.isGreatDeal({offers:[offer]},offer,now),true);
-  for(const change of [{cents:4001},{available:false},{checked_at:new Date(now-4*3600000).toISOString()}])assert.equal(market.isGreatDeal({offers:[{...offer,...change}]},{...offer,...change},now),false);
+  for(const change of [{cents:4001},{available:false},{checked_at:new Date(now-30*3600000).toISOString()}])assert.equal(market.isGreatDeal({offers:[{...offer,...change}]},{...offer,...change},now),false);
   const historical={...offer,reference_cents:null,history:[{at:new Date(now-7*24*3600000).toISOString(),cents:5000}]};
   assert.equal(market.isGreatDeal({offers:[historical]},historical,now),true);
 });
@@ -151,7 +151,7 @@ test('retailer links accept only supported HTTPS stores with no embedded credent
 });
 test('stale, unavailable and future-dated cheap offers cannot win', () => {
   const now = Date.now(), offer = { id: 'fresh', cents: 4000, available: true, checked_at: new Date(now - 1000).toISOString() };
-  const product = { offers: [{ ...offer, id: 'stale', cents: 1000, checked_at: new Date(now - 7200001).toISOString() }, { ...offer, id: 'soldout', cents: 1000, available: false }, { ...offer, id: 'future', cents: 1000, checked_at: new Date(now + 120000).toISOString() }, offer] };
+  const product = { offers: [{ ...offer, id: 'stale', cents: 1000, checked_at: new Date(now - 26 * 3600000 - 1).toISOString() }, { ...offer, id: 'soldout', cents: 1000, available: false }, { ...offer, id: 'future', cents: 1000, checked_at: new Date(now + 120000).toISOString() }, offer] };
   assert.equal(market.bestOffer(product, now).id, 'fresh');
 });
 test('targets use exact cents and validate input', () => {

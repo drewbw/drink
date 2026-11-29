@@ -8,7 +8,6 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ProfileAvatar } from '../components/ProfileAvatar';
-import { VerifiedBadge } from '../components/VerifiedBadge';
 import { ProfileFlag } from '../components/ProfileFlag';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { PAGER, chatCardOffset, chatsOffset } from '../lib/homeSwipe';
@@ -195,8 +194,7 @@ const NameLine = memo(function NameLine({ name, verified, profileId, unread, sta
   // `stacked`: the line sits in a column (above a handle), where `flex: 1` would stretch it vertically instead.
   return <View style={[s.nameRow, stacked && s.nameRowStacked]}>
     <Text numberOfLines={1} style={[s.name, unread && s.nameUnread]}>{name}</Text>
-    {verified ? <View accessible accessibilityLabel="Verified"><VerifiedBadge size={15} /></View> : null}
-    <ProfileFlag profileId={profileId} size={12} />
+    <ProfileFlag profileId={profileId} size={12} verifiedSize={verified ? 15 : undefined} />
   </View>;
 });
 
