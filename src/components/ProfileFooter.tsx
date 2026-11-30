@@ -13,6 +13,7 @@ type Row = {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   onPress: () => void;
+  hint?: string;
 };
 
 const openDonate = () => {
@@ -42,7 +43,7 @@ export function ProfileFooter({ platinum, showReferrals, name, handle, memberId,
 }) {
   // The price market and leaderboard live on the Home screen's top icons, so they are not repeated here.
   const rows: Row[] = [
-    { key: 'feature', icon: 'bulb-outline', label: 'Feature request', onPress: openFeatureRequest },
+    { key: 'feature', icon: 'bulb-outline', label: 'Feature request', hint: 'Opens your email app', onPress: openFeatureRequest },
     { key: 'donate', icon: 'heart-outline', label: 'Donate', onPress: openDonate },
     { key: 'guide', icon: 'information-circle-outline', label: 'How drink2 works', onPress: onGuide },
     { key: 'logout', icon: 'log-out-outline', label: 'Log out', onPress: onLogout },
@@ -57,7 +58,7 @@ export function ProfileFooter({ platinum, showReferrals, name, handle, memberId,
     <View style={s.group}>
       {rows.map((row, index) => <Fragment key={row.key}>
         {index ? <View style={s.separator} /> : null}
-        <SpringPressable accessibilityRole="button" accessibilityLabel={row.label} onPress={row.onPress} scaleTo={.985} style={s.row}>
+        <SpringPressable accessibilityRole="button" accessibilityLabel={row.label} accessibilityHint={row.hint} onPress={row.onPress} scaleTo={.985} style={s.row}>
           <View style={s.rowIcon}><WiggleIcon color={colors.ink} name={row.icon} size={18} /></View>
           <View style={s.rowCopy}>
             <Text numberOfLines={1} style={s.rowLabel}>{row.label}</Text>

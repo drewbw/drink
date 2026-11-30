@@ -11,11 +11,13 @@ import { SheetGrip, SmoothModal } from '../components/SmoothModal';
 import { MarketLineChart } from '../components/MarketLineChart';
 import { PlatinumBadge } from '../components/PlatinumBadge';
 import { PriceProductImage as ProductImage } from '../components/PriceProductImage';
+import { FlagImage } from '../components/ProfileFlag';
 import {
   bestOffer, bottleSize, catalogueOffer, getPriceCatalogue, getPriceMarket, marketPriceSeries, money, savePriceWatch, targetFromInput,
   type MarketProduct, type PricePoint, type MarketSnapshot, type PriceAlertMode, type PriceWatch,
 } from '../lib/priceMarket';
 import { PLATINUM_FALLBACK_PRICE, usePlatinum } from '../lib/platinum';
+import { PRICE_COUNTRIES, setPriceCountry, type PriceCountry } from '../lib/priceMarket';
 import { registerPushNotifications } from '../lib/notifications';
 import { getPreferences } from '../lib/preferences';
 import { playSound } from '../lib/sounds';
@@ -48,7 +50,7 @@ export function PriceMarketScreen({ navigation, route }: Props) {
   const [catalogueLoading, setCatalogueLoading] = useState(false);
   const [setup, setSetup] = useState(false), [selected, setSelected] = useState<MarketProduct | null>(null);
   const [search, setSearch] = useState(''), [category, setCategory] = useState('All'), [busy, setBusy] = useState(false);
-  const mounted = useRef(true), version = useRef(0), catalogueVersion = useRef(0), busyRef = useRef(false), openedProduct = useRef<string | undefined>(undefined);
+  const mounted = useRef(true), version = useRef(0), catalogueVersion = useRef(0), catalogueCountry = useRef<PriceCountry | null>(null), busyRef = useRef(false), openedProduct = useRef<string | undefined>(undefined);
   const [now, setNow] = useState(Date.now());
   const [success, setSuccess] = useState<MonitorSuccessInfo | null>(null), [successOpen, setSuccessOpen] = useState(false);
   const pendingSuccess = useRef<MonitorSuccessInfo | null>(null);
@@ -58,13 +60,31 @@ export function PriceMarketScreen({ navigation, route }: Props) {
   const tileWidth = (Math.min(width, 640) - 48 - 20) / 3;
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; version.current++; catalogueVersion.current++; }; }, []);
+  const [askCountry, setAskCountry] = useState(false), [savingCountry, setSavingCountry] = useState<PriceCountry | null>(null);
+  const chooseCountry = async (country: PriceCountry) => {
+    if (savingCountry) return;
+    setSavingCountry(country);
+    try {
+      await setPriceCountry(country);
+      if (!mounted.current) return;
+      // A catalogue fetch still in flight belongs to the old country: drop it.
+      catalogueVersion.current++; catalogueCountry.current = null;
+      setAskCountry(false); setCatalogue([]); setCatalogueLoading(false); setLoading(true);
+      void load();
+    } catch (e) { AppAlert.alert('Could not save', e instanceof Error ? e.message : 'Please try again.'); }
+    finally { if (mounted.current) setSavingCountry(null); }
+  };
   const load = useCallback(async (refresh = false) => {
     if (busyRef.current) return;
     const ticket = ++version.current;
     if (refresh) setRefreshing(true);
     try {
       const next = await getPriceMarket();
-      if (mounted.current && version.current === ticket) { setSnapshot(next); setError(''); setNow(Date.now()); }
+      if (mounted.current && version.current === ticket) {
+        setSnapshot(next); setError(''); setNow(Date.now());
+        // First visit: ask where they shop before showing any shelves.
+        if (next.platinum && next.country_chosen === false) setAskCountry(true);
+      }
     } catch (e) { if (mounted.current && version.current === ticket) setError(e instanceof Error ? e.message : 'Could not load the market.'); }
     finally { if (mounted.current && version.current === ticket) { setLoading(false); setRefreshing(false); } }
   }, []);
@@ -87,19 +107,33 @@ export function PriceMarketScreen({ navigation, route }: Props) {
     const known = [...snapshot.products, ...(snapshot.suggested ?? []), ...catalogue].find(matches);
     if (known) open(known);
     else if (!loading) {
-      void getPriceCatalogue().then((products) => { if (!active) return; setCatalogue(products); const p = products.find(matches); if (p) open(p); else { openedProduct.current = intent; setError('This bottle is no longer available.'); } }).catch(() => { if (active) { openedProduct.current = intent; setError('Could not open this bottle. Please try search.'); } });
+      const catalogueTicket = catalogueVersion.current;
+      // Not on this market's shelves: it may be a monitor from the member's other country (its alerts keep
+      // coming after a country change), so look there before calling it gone.
+      const here: PriceCountry = snapshot.country ?? 'NZ';
+      const other: PriceCountry = here === 'AU' ? 'NZ' : 'AU';
+      void (async () => {
+        const shelf = await getPriceCatalogue(here);
+        if (!active) return;
+        if (catalogueVersion.current === catalogueTicket) { setCatalogue(shelf); catalogueCountry.current = here; }
+        const p = shelf.find(matches) ?? (await getPriceCatalogue(other)).find(matches);
+        if (!active) return;
+        if (p) open(p); else { openedProduct.current = intent; setError('This bottle is no longer available.'); }
+      })().catch(() => { if (active) { openedProduct.current = intent; setError('Could not open this bottle. Please try search.'); } });
     }
     return () => { active = false; };
-  }, [route.params?.productId, route.params?.editMonitor, route.params?.requestKey, snapshot.products, snapshot.suggested, loading, catalogue, navigation, unlocked]);
+  }, [route.params?.productId, route.params?.editMonitor, route.params?.requestKey, snapshot.products, snapshot.suggested, snapshot.country, loading, catalogue, navigation, unlocked]);
 
   const loadCatalogue = async () => {
     const ticket = ++catalogueVersion.current;
+    const country = snapshot.country ?? null;
     setCatalogueLoading(true); setCatalogueError('');
-    try { const next = await getPriceCatalogue(); if (mounted.current && catalogueVersion.current === ticket) { setCatalogue(next); setNow(Date.now()); } }
+    try { const next = await getPriceCatalogue(country ?? undefined); if (mounted.current && catalogueVersion.current === ticket) { setCatalogue(next); catalogueCountry.current = country; setNow(Date.now()); } }
     catch (e) { if (mounted.current && catalogueVersion.current === ticket) setCatalogueError(e instanceof Error ? e.message : 'Could not load drinks.'); }
     finally { if (mounted.current && catalogueVersion.current === ticket) setCatalogueLoading(false); }
   };
-  const openSetup = () => { setSelected(null); setSearch(''); setCategory('All'); setSetup(true); if (!catalogue.length) void loadCatalogue(); };
+  // The add list is the member's current market; reload it if the country changed (e.g. in Settings) since it was fetched.
+  const openSetup = () => { setSelected(null); setSearch(''); setCategory('All'); setSetup(true); if (!catalogue.length || catalogueCountry.current !== (snapshot.country ?? null)) void loadCatalogue(); };
   const openEditor = (product: MarketProduct) => { setSelected(product); setSetup(true); };
   const closeSetup = () => { if (!busyRef.current) { setSetup(false); setSelected(null); } };
 
@@ -176,7 +210,7 @@ export function PriceMarketScreen({ navigation, route }: Props) {
         <View style={s.lockMark}><PlatinumBadge size={34} /></View>
         <Text style={s.lockEyebrow}>DRINK2 PLATINUM</Text>
         <Text style={s.lockTitle}>Never overpay for a bottle</Text>
-        <Text style={s.lockMessage}>Track bottle prices across NZ stores and get a push the moment one drops below your price.</Text>
+        <Text style={s.lockMessage}>Track bottle prices across New Zealand and Australian stores and get a push the moment one drops below your price.</Text>
         <SpringPressable accessibilityRole="button" onPress={() => navigation.navigate('Platinum')} containerStyle={{ alignSelf: 'stretch' }} style={s.lockButton}>
           <Text style={s.lockButtonText}>Become a Platinum member</Text>
         </SpringPressable>
@@ -191,33 +225,33 @@ export function PriceMarketScreen({ navigation, route }: Props) {
       {error ? <SpringPressable accessibilityRole="button" onPress={() => void load(true)} style={s.error}><Ionicons name="alert-circle-outline" size={18} color={colors.ink} /><Text style={s.errorText}>{error} Tap to retry.</Text></SpringPressable> : null}
 
       {loading || platinum === null ? <View style={s.loadingBox}><ActivityIndicator color={colors.ink} /></View> : <>
-        <View style={s.sectionHead}>
-          <Text style={s.sectionTitle}>{showingSuggestions ? 'Popular bottles' : 'Your monitors'}</Text>
-          <Text style={s.sectionHint}>{showingSuggestions ? 'Tap one to set an alert' : 'Hold to edit'}</Text>
-        </View>
+        <Animated.View entering={FadeIn.duration(320)} style={s.intro}>
+          <Text accessibilityRole="header" style={s.introTitle}>{showingSuggestions ? 'Popular bottles' : 'Watchlist'}</Text>
+          <Text style={s.introSub}>{showingSuggestions
+            ? `${PRICE_COUNTRIES[snapshot.country ?? 'NZ'].name} · tap a bottle to set an alert`
+            : `${monitors.length} ${monitors.length === 1 ? 'bottle' : 'bottles'}${triggered ? ` · ${triggered} below your price` : ''}`}</Text>
+        </Animated.View>
 
         <View style={s.grid}>
-          {[...cards, ...(cards.length % 2 ? [null] : [])].map((product, index, all) => {
-            const edge = { borderRightWidth: index % 2 === 0 ? StyleSheet.hairlineWidth : 0, borderBottomWidth: index < all.length - 2 ? StyleSheet.hairlineWidth : 0 };
-            return <Animated.View key={product?.id ?? 'filler'} entering={FadeIn.delay(80 + index * 60).duration(380)} style={[s.cell, edge, { width: '50%', height: Math.max(262, Math.round(cell * 1.58)) }]}>
-              {product ? <StockCard
-                product={product}
-                watch={watches.get(product.id)}
-                suggested={showingSuggestions}
-                now={now}
-                onPress={() => showingSuggestions ? openEditor(product) : navigation.navigate('PriceHistory', { productId: product.id })}
-                onLongPress={() => openEditor(product)}
-              /> : <View style={s.filler} />}
-            </Animated.View>;
-          })}
+          {cards.map((product, index) => <Animated.View key={product.id} entering={FadeIn.delay(60 + index * 50).duration(360)}
+            style={[s.cell, index % 2 === 0 && s.cellLeft, index >= 2 && s.cellBelow, { width: '50%' }]}>
+            <StockCard
+              product={product}
+              watch={watches.get(product.id)}
+              suggested={showingSuggestions}
+              now={now}
+              onPress={() => showingSuggestions ? openEditor(product) : navigation.navigate('PriceHistory', { productId: product.id })}
+              onLongPress={() => openEditor(product)}
+            />
+          </Animated.View>)}
         </View>
 
-        <SpringPressable accessibilityRole="button" accessibilityLabel="New price monitor" onPress={openSetup} style={s.addCard}>
-          <Ionicons name="add-circle-outline" size={20} color={colors.ink} />
-          <Text style={s.addCardText}>{showingSuggestions ? 'Set up price monitor' : 'Add another bottle'}</Text>
+        <SpringPressable accessibilityRole="button" accessibilityLabel="Add a bottle to monitor" onPress={openSetup} scaleTo={.97} style={s.add}>
+          <Ionicons name="add" size={18} color={colors.ink} />
+          <Text style={s.addText}>{showingSuggestions ? 'Choose another bottle' : 'Add a bottle'}</Text>
         </SpringPressable>
 
-        <Text style={s.footnote}>Public online shelf prices from NZ stores, checked once a day. In-store prices can differ.</Text>
+        <Text style={s.footnote}>Shelf prices from {PRICE_COUNTRIES[snapshot.country ?? 'NZ'].stores}, checked daily.</Text>
       </>}
     </ScrollView>
 
@@ -256,6 +290,26 @@ export function PriceMarketScreen({ navigation, route }: Props) {
           />}
       </>}
     </SafeAreaView></KeyboardAvoidingView></SmoothModal>
+
+    <SmoothModal visible={askCountry} onRequestClose={() => navigation.canGoBack() ? navigation.goBack() : setAskCountry(false)} transparent motion="sheet" dragToDismiss={false}>
+      <View style={s.scrim}>
+        <SafeAreaView edges={['bottom']} style={s.countrySheet}>
+          <SheetGrip style={s.grabber} />
+          <Text accessibilityRole="header" style={s.countryTitle}>Where do you shop?</Text>
+          <Text style={s.countryBody}>We’ll track prices at the stores in your country. You can change this any time in Settings.</Text>
+          {(['NZ', 'AU'] as const).map((code, index) => <Animated.View key={code} entering={FadeInDown.delay(80 + index * 70).duration(380)}>
+            <SpringPressable accessibilityRole="button" accessibilityLabel={PRICE_COUNTRIES[code].name} disabled={savingCountry !== null} onPress={() => void chooseCountry(code)} scaleTo={.97} style={s.countryOption}>
+              <FlagImage code={code} height={26} />
+              <View style={{ flex: 1 }}>
+                <Text style={s.countryName}>{PRICE_COUNTRIES[code].name}</Text>
+                <Text numberOfLines={2} style={s.countryStores}>{PRICE_COUNTRIES[code].stores}</Text>
+              </View>
+              {savingCountry === code ? <ActivityIndicator color={colors.ink} /> : <Ionicons name="chevron-forward" size={18} color={colors.faint} />}
+            </SpringPressable>
+          </Animated.View>)}
+        </SafeAreaView>
+      </View>
+    </SmoothModal>
 
     <SmoothModal visible={successOpen && !!success} onRequestClose={() => setSuccessOpen(false)} onDismiss={() => setSuccess(null)} transparent motion="sheet">
       <View style={s.scrim}>
@@ -330,7 +384,7 @@ function chartSeries(product: MarketProduct, now: number, ms: number): PricePoin
 
 const toneFor = (cents: number) => cents < 0 ? DOWN : cents > 0 ? UP : colors.ink;
 
-/** One square of the market grid: the bottle's current price, its move and its price line. */
+/** One cell of the market grid: the bottle, its price, how it has moved, and a hairline of its history. */
 function StockCard({ product, watch, suggested, now, onPress, onLongPress }: { product: MarketProduct; watch?: PriceWatch; suggested: boolean; now: number; onPress: () => void; onLongPress: () => void }) {
   const live = bestOffer(product, now);
   const shown = live ?? catalogueOffer(product, now).offer;
@@ -340,38 +394,24 @@ function StockCard({ product, watch, suggested, now, onPress, onLongPress }: { p
   const tone = toneFor(change);
   const target = watch?.target_cents ?? null;
   const below = !!live && target != null && live.cents! < target;
-  const lastChecked = [...product.offers].map((o) => o.checked_at).filter(Boolean).sort().at(-1) ?? null;
   return <SpringPressable
     accessibilityRole="button"
     accessibilityLabel={`${product.name}, ${money(shown?.cents ?? null)}${change ? `, ${change < 0 ? 'down' : 'up'} ${percent.toFixed(1)} percent` : ''}${target != null ? `, alert below ${money(target)}` : ''}`}
     accessibilityHint={suggested ? 'Set a price alert' : 'Open price history. Long press to edit the alert'}
     onPress={onPress}
     onLongPress={onLongPress}
-    scaleTo={.96}
-    containerStyle={{ flex: 1 }}
-    style={[s.tileCell, below && s.tileCellHit]}
+    scaleTo={.97}
+    style={s.stock}
   >
-    <View style={s.cellTop}>
-      <View style={s.cellThumb}><ProductImage product={product} size={42} /></View>
-      <View style={s.cellBadges}>
-        <View style={[s.move, { backgroundColor: change ? tone + '12' : colors.surface }]}>
-          {change ? <Ionicons name={change < 0 ? 'caret-down' : 'caret-up'} size={8} color={tone} /> : null}
-          <Text style={[s.moveText, { color: change ? tone : colors.faint }]}>{percent.toFixed(1)}%</Text>
-        </View>
-        {target != null ? <View style={s.alertTag}>
-          <Ionicons name={below ? 'flash' : 'notifications'} size={9} color={below ? DOWN : colors.muted} />
-          <Text style={[s.alertText, below && { color: DOWN }]}>{money(target)}</Text>
-        </View> : null}
-      </View>
+    <View style={s.stockArt}><ProductImage product={product} size={58} /></View>
+    <Text numberOfLines={2} style={s.stockName}>{product.name.replace(/\s+\d+(\.\d+)?\s?(ml|l|L)$/i, '')}</Text>
+    <Text numberOfLines={1} style={s.stockSize}>{bottleSize(product)}</Text>
+    <Text adjustsFontSizeToFit numberOfLines={1} style={[s.stockPrice, below && { color: DOWN }]}>{money(shown?.cents ?? null)}</Text>
+    <View style={s.stockStats}>
+      <Text style={[s.stockChange, { color: change ? tone : colors.faint }]}>{change ? `${change < 0 ? '▼' : '▲'} ${percent.toFixed(1)}%` : 'No change'}</Text>
+      {target != null ? <Text numberOfLines={1} style={[s.stockAlert, below && { color: DOWN }]}>{below ? 'Below alert' : `Alert ${money(target)}`}</Text> : null}
     </View>
-    <View style={s.cellCopy}>
-      <Text numberOfLines={1} style={s.cellName}>{product.name.replace(/\s+\d+(\.\d+)?\s?(ml|l|L)$/i, '')}</Text>
-      <Text numberOfLines={1} style={s.cellMeta}>{bottleSize(product)} · {live ? live.retailer.split(' · ')[0] : ageLabel(lastChecked, now).replace('Updated ', '')}</Text>
-      <Text adjustsFontSizeToFit numberOfLines={1} style={s.cellPrice}>{money(shown?.cents ?? null)}</Text>
-    </View>
-    <View style={s.cellChart}>
-      <MarketLineChart compact bleed points={series} height={46} color={tone} animateKey={product.id} />
-    </View>
+    <View style={s.stockChart}><MarketLineChart compact bleed points={series} height={30} color={change ? tone : colors.faint} animateKey={product.id} /></View>
   </SpringPressable>;
 }
 
@@ -424,26 +464,15 @@ const s = StyleSheet.create({
   headerCopy: { flex: 1, alignItems: 'center' },
   headerTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 16, letterSpacing: -.3 },
   content: { paddingHorizontal: GUTTER, paddingBottom: 44, width: '100%', maxWidth: 640, alignSelf: 'center' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', borderRadius: 26, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.canvas, overflow: 'hidden' },
-  cell: { borderColor: colors.line },
-  filler: { flex: 1, backgroundColor: colors.surface, opacity: .5 },
-  tileCell: { flex: 1, paddingTop: 20, paddingBottom: 20, overflow: 'hidden' },
-  tileCellHit: { backgroundColor: '#0A7D550A' },
-  cellTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', paddingHorizontal: 18 },
-  cellThumb: { width: 46, height: 46, borderRadius: 13, backgroundColor: '#FFFFFF', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  cellBadges: { alignItems: 'flex-end', gap: 8 },
-  move: { flexDirection: 'row', alignItems: 'center', gap: 2, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3 },
-  moveText: { fontFamily: fonts.bold, fontSize: 10.5, letterSpacing: -.1, fontVariant: ['tabular-nums'] },
-  alertTag: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  alertText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10, fontVariant: ['tabular-nums'] },
-  cellCopy: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: 18, paddingTop: 22 },
-  cellName: { color: colors.ink, fontFamily: fonts.bold, fontSize: 14.5, letterSpacing: -.3 },
-  cellMeta: { color: colors.faint, fontFamily: fonts.medium, fontSize: 11.5, marginTop: 5 },
-  cellPrice: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 25, letterSpacing: -1.1, marginTop: 14, fontVariant: ['tabular-nums'] },
-  cellChart: { marginTop: 18 },
   successTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 21, letterSpacing: -.6 },
   successBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, textAlign: 'center', marginTop: 6, maxWidth: 280 },
   successNote: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12, lineHeight: 17, textAlign: 'center', marginTop: 14 },
+  countrySheet: { backgroundColor: colors.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 8, paddingBottom: 12, maxWidth: 640, width: '100%', alignSelf: 'center' },
+  countryTitle: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 26, letterSpacing: -.9, marginTop: 4 },
+  countryBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, marginTop: 6, marginBottom: 18 },
+  countryOption: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 76, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, paddingHorizontal: 16, marginBottom: 10 },
+  countryName: { color: colors.ink, fontFamily: fonts.bold, fontSize: 16, letterSpacing: -.3 },
+  countryStores: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12, lineHeight: 17, marginTop: 2 },
   successSheet: { backgroundColor: colors.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 8, maxWidth: 640, width: '100%', alignSelf: 'center' },
   successInner: { alignItems: 'center', paddingTop: 14, paddingBottom: 12 },
   successCopy: { alignItems: 'center', alignSelf: 'stretch', marginTop: 20 },
@@ -454,16 +483,29 @@ const s = StyleSheet.create({
   successTarget: { alignItems: 'flex-end' },
   successTargetLabel: { color: colors.faint, fontFamily: fonts.bold, fontSize: 9, letterSpacing: 1.2 },
   successTargetValue: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 16, letterSpacing: -.5, marginTop: 1, fontVariant: ['tabular-nums'] },
-  addCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 54, borderRadius: 18, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.line, marginTop: GAP },
-  addCardText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13.5 },
-  sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 14, marginBottom: 14 },
-  sectionTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 18, letterSpacing: -.4 },
-  sectionHint: { color: colors.faint, fontFamily: fonts.medium, fontSize: 11.5 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  intro: { paddingTop: 6, paddingBottom: 18 },
+  introTitle: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 26, letterSpacing: -.9 },
+  introSub: { color: colors.muted, fontFamily: fonts.medium, fontSize: 13, marginTop: 4 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  cell: { borderColor: colors.line },
+  cellLeft: { borderRightWidth: StyleSheet.hairlineWidth },
+  cellBelow: { borderTopWidth: StyleSheet.hairlineWidth },
+  stock: { paddingTop: 20, paddingBottom: 16, paddingHorizontal: 16, overflow: 'hidden' },
+  stockArt: { width: 58, height: 58, alignItems: 'flex-start', justifyContent: 'center', marginBottom: 16 },
+  stockName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14.5, lineHeight: 19, letterSpacing: -.3, minHeight: 38 },
+  stockSize: { color: colors.faint, fontFamily: fonts.medium, fontSize: 12, marginTop: 3 },
+  stockPrice: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 23, letterSpacing: -1, marginTop: 16, fontVariant: ['tabular-nums'] },
+  stockStats: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3, minHeight: 17 },
+  stockChange: { fontFamily: fonts.bold, fontSize: 12, fontVariant: ['tabular-nums'] },
+  stockAlert: { flexShrink: 1, color: colors.muted, fontFamily: fonts.medium, fontSize: 12, fontVariant: ['tabular-nums'] },
+  stockChart: { marginTop: 14, marginHorizontal: -16, marginBottom: -16 },
+  add: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 56, marginTop: 6 },
+  addText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14 },
+  footnote: { color: colors.faint, fontFamily: fonts.medium, fontSize: 11.5, lineHeight: 17, textAlign: 'center', paddingHorizontal: 24 },
   loadingBox: { paddingVertical: 80, alignItems: 'center' },
   error: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 16, backgroundColor: colors.surface, marginVertical: 10 },
   errorText: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19 },
-  footnote: { color: colors.faint, fontFamily: fonts.medium, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 22, paddingHorizontal: 20 },
   locked: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingBottom: 60 },
   lockMark: { width: 72, height: 72, borderRadius: 24, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   lockEyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 1.8, marginTop: 22 },

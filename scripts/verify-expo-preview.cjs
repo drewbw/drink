@@ -15,7 +15,6 @@ const files = [
   'src/screens/PriceMarketScreen.tsx',
   'src/screens/PriceHistoryScreen.tsx',
   'src/components/PriceChart.tsx',
-  'src/lib/priceMarketAvailability.ts',
   'src/components/InlineEventGallery.tsx',
   'src/components/AutoStockControl.tsx',
   'src/components/MarketSparkline.tsx',

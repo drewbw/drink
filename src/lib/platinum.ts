@@ -86,8 +86,20 @@ export function usePlatinum() {
   return { platinum: status, refresh };
 }
 
-/** Polls until the webhook has recorded a new purchase (usually a few seconds). */
+/**
+ * Asks the server to re-read this member's subscription from RevenueCat and record it now, instead of waiting for
+ * the store's webhook. Never throws; the webhook still lands on its own if this can't run.
+ */
+export async function syncPlatinum(): Promise<void> {
+  if (!supabase) return;
+  try { await withTimeout(supabase.functions.invoke('revenuecat-webhook', { body: { sync: true } }), 15000); } catch { /* the webhook covers it */ }
+}
+
+/** Confirms a new purchase with the server, then polls until it shows (usually instant, at most a few seconds). */
 export async function waitForPlatinum(timeoutMs = 20000): Promise<boolean> {
+  await syncPlatinum();
+  // The window starts once the sync is done (it can take a while on a cold server), and always checks once.
+  if ((await refreshPlatinum()).active) return true;
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     if ((await refreshPlatinum()).active) return true;

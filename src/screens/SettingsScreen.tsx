@@ -16,6 +16,8 @@ import { playSound } from '../lib/sounds';
 import { withTimeout } from '../lib/network';
 import { setShowPresence } from '../lib/presence';
 import { setPlatinumBadge, usePlatinum } from '../lib/platinum';
+import { getPriceCountry, PRICE_COUNTRIES, setPriceCountry, type PriceCountry } from '../lib/priceMarket';
+import { FlagImage } from '../components/ProfileFlag';
 import { setVolumeUnit, useVolumeUnit } from '../lib/units';
 import { canShareMusic, musicSharingOn, openMusicAccessSettings, setMusicSharing } from '../lib/eventMusic';
 import type { RootStackParamList } from '../navigation/types';
@@ -40,6 +42,21 @@ export function SettingsScreen({ navigation }: Props) {
   const [showPresence, setShowPresenceValue] = useState(true);
   // Platinum members choose whether the blue diamond shows beside their name.
   const { platinum } = usePlatinum();
+  const member = platinum?.active === true;
+  const [priceCountry, setPriceCountryValue] = useState<PriceCountry | null>(null);
+  const [savingCountry, setSavingCountry] = useState(false);
+  const countryTouched = useRef(false);
+  // The saved country, unless the member already tapped one while it was loading.
+  useEffect(() => { if (member) void getPriceCountry().then((saved) => { if (!countryTouched.current) setPriceCountryValue(saved); }).catch(() => undefined); }, [member]);
+  const changeCountry = async (next: PriceCountry) => {
+    // One save at a time, so quick taps can't land on the server out of order.
+    if (savingCountry || next === priceCountry) return;
+    countryTouched.current = true;
+    const before = priceCountry;
+    setPriceCountryValue(next); setSavingCountry(true);
+    try { await setPriceCountry(next); } catch (error) { setPriceCountryValue(before); Alert.alert('Could not change country', error instanceof Error ? error.message : 'Please try again.'); }
+    finally { setSavingCountry(false); }
+  };
   const [showDiamond, setShowDiamond] = useState<boolean | null>(null);
   const diamondValue = showDiamond ?? platinum?.showBadge ?? true;
   const [loading, setLoading] = useState(true);
@@ -159,6 +176,21 @@ export function SettingsScreen({ navigation }: Props) {
           </SpringPressable>
         </View>
       </View> : null}
+      {member ? <>
+        <Text style={styles.section}>PRICE MARKET</Text>
+        <View style={[styles.group, styles.choiceGroup]}>
+          <Text style={styles.label}>Country</Text>
+          <View accessibilityRole="radiogroup" style={styles.optionRow}>
+            {(['NZ', 'AU'] as const).map((code) => <SpringPressable key={code} accessibilityRole="radio" accessibilityLabel={PRICE_COUNTRIES[code].name}
+              accessibilityState={{ checked: priceCountry === code }} onPress={() => void changeCountry(code)} scaleTo={.97}
+              containerStyle={{ flex: 1 }} style={[styles.countryOption, priceCountry === code && styles.optionOn]}>
+              <FlagImage code={code} height={16} />
+              <Text style={[styles.optionLabel, priceCountry === code && styles.optionLabelOn]}>{PRICE_COUNTRIES[code].name}</Text>
+            </SpringPressable>)}
+          </View>
+          <Text style={styles.detail}>{priceCountry ? `Prices from ${PRICE_COUNTRIES[priceCountry].stores}.` : 'Pick where you shop to track prices there.'}</Text>
+        </View>
+      </> : null}
       <Text style={styles.section}>ORDERING & EVENTS</Text>
       <View style={styles.group}>
         <SettingSwitch label="Runner mode by default" detail="Return to the drink picker after each order." value={preferences.runner_mode} onChange={(value) => change('runner_mode', value)} disabled={saving} />
@@ -232,5 +264,11 @@ const styles = StyleSheet.create({
   enableBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18, marginTop: 4 },
   enableButton: { alignSelf: 'flex-start', minHeight: 40, marginTop: 12, paddingHorizontal: 16, borderRadius: 20, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   enableButtonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12.5 },
+  choiceGroup: { paddingVertical: 16, gap: 12 },
+  optionRow: { flexDirection: 'row', gap: 10 },
+  optionOn: { borderColor: colors.ink },
+  optionLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 12.5 },
+  optionLabelOn: { color: colors.ink },
+  countryOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 48, borderRadius: 16, borderWidth: 1.5, borderColor: 'transparent', backgroundColor: colors.canvas, paddingHorizontal: 10 },
   save: { minHeight: 56, borderRadius: 18, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginTop: 10 }, saveText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 14 }, dimmed: { opacity: .45 },
 });

@@ -32,6 +32,8 @@ import { Bottle } from '../components/Bottle';
 import { IceBag } from '../components/IceBag';
 import { InvitePoster } from '../components/InvitePoster';
 import { ManualOrderSheet } from '../components/ManualOrderSheet';
+import { VoiceOrderButton, VoiceOrderSheet } from '../components/VoiceOrder';
+import { isDictationAvailable } from '../lib/dictation';
 import { OrdersViewSlider } from '../components/OrdersViewSlider';
 import { servingStrengthLabel } from '../lib/drinkStrength';
 import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
@@ -187,6 +189,7 @@ function EventDetailsContent({ navigation, route }: Props) {
   const [nudging, setNudging] = useState(false);
   const [nudgedId, setNudgedId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [runnerMode, setRunnerMode] = useState(() => getPreferences().runner_mode);
   const stockWrites = useRef(new Map<string, Promise<void>>());
   const pendingStock = useRef(new Map<string, number>());
@@ -444,6 +447,8 @@ function EventDetailsContent({ navigation, route }: Props) {
   // AI bar scan sits on the Stock tab for drink2 Platinum members only.
   const { platinum } = usePlatinum();
   const platinumMember = platinum?.active === true;
+  // Voice to drink (Platinum). Development builds without a speech recognizer (Expo Go) get a preview.
+  const voiceReady = platinumMember && (isDictationAvailable() || __DEV__);
   const openBar = useCallback(() => {
     if (event) navigation.navigate('BarStock', { eventId: event.id, eventTitle: event.title });
   }, [event, navigation]);
@@ -638,6 +643,7 @@ function EventDetailsContent({ navigation, route }: Props) {
       {/* A sign on a wall always hands out the guest role, never host or bartender. */}
       <InvitePoster code={event.join_code} event={event} onClose={() => setPosterOpen(false)} url={guestInviteUrl} visible={posterOpen} />
       <ManualOrderSheet eventId={event.id} initialStock={bar} onClose={() => setManualOpen(false)} onCreated={() => void refreshRequests()} requests={requests} runnerMode={runnerMode} unrestricted={event.guests_can_order_anything === true} visible={manualOpen} />
+      {voiceReady ? <VoiceOrderSheet visible={voiceOpen} onClose={() => setVoiceOpen(false)} eventId={event.id} mode={dashboard.viewer_role === 'guest' ? 'guest' : 'bar'} people={people.map((person) => person.name)} fullMenu={event.guests_can_order_anything === true} onSent={() => void refreshRequests()} /> : null}
       {currentUserId ? <EventMeSheet
         visible={meOpen}
         onClose={() => setMeOpen(false)}
@@ -679,7 +685,7 @@ function EventDetailsContent({ navigation, route }: Props) {
       <TabBar onChange={setTab} tab={tab} tabs={tabs} />
       </View></View>} refreshing={refreshing} onRefresh={() => void refresh()} runnerMode={runnerMode} onRunner={() => setRunnerMode((value) => !value)} currentUserId={currentUserId} dashboard={dashboard} event={event} onBar={openBar} onPickup={pickup} onUndo={takeBack} onCancel={confirmCancel} onComplete={complete} onManual={() => setManualOpen(true)} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onServeEnd={serveEnd} onServeStart={serveStart} requests={requests}>
         <Entrance key={`${tab}-${route.params.galleryRefreshKey ?? 0}`} distance={12} duration={330}>
-        {tab === 'overview' ? <OverviewTab onGames={() => navigation.navigate('PartyGames', { eventId: event.id, eventTitle: event.title })} onPerson={openPerson} onKick={kickPerson} currentUserId={currentUserId} bartenders={bartenderStats} canEnd={dashboard.can_manage || alone} dashboard={dashboard} ending={ending} event={event} hasStockedAlcohol={hasStockedAlcohol} incoming={incoming} delivered={delivered} isOwner={event.owner_id === currentUserId} leaving={leaving} nudged={Boolean(incoming && nudgedId === incoming.request_id)} nudging={nudging} onBarTab={() => setTab('stock')} onCancelOrder={() => { if (incoming) confirmCancel(incoming.request_id); }} onEnd={confirmEnd} onGallery={() => setTab('gallery')} onLeave={confirmLeave} onNudge={() => { if (incoming) void nudge(incoming.request_id); }} onOrders={() => setTab('orders')} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onTop={() => setTab('top')} onWrapped={() => navigation.navigate('EventWrapped', { eventId: event.id })} openCount={openCount} people={people} photos={photos} /> : null}
+        {tab === 'overview' ? <OverviewTab onGames={() => navigation.navigate('PartyGames', { eventId: event.id, eventTitle: event.title })} onPerson={openPerson} onKick={kickPerson} currentUserId={currentUserId} bartenders={bartenderStats} canEnd={dashboard.can_manage || alone} dashboard={dashboard} ending={ending} event={event} hasStockedAlcohol={hasStockedAlcohol} incoming={incoming} delivered={delivered} isOwner={event.owner_id === currentUserId} leaving={leaving} nudged={Boolean(incoming && nudgedId === incoming.request_id)} nudging={nudging} onBarTab={() => setTab('stock')} onCancelOrder={() => { if (incoming) confirmCancel(incoming.request_id); }} onEnd={confirmEnd} onGallery={() => setTab('gallery')} onLeave={confirmLeave} onNudge={() => { if (incoming) void nudge(incoming.request_id); }} onOrders={() => setTab('orders')} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onVoice={voiceReady ? () => setVoiceOpen(true) : undefined} onTop={() => setTab('top')} onWrapped={() => navigation.navigate('EventWrapped', { eventId: event.id })} openCount={openCount} people={people} photos={photos} /> : null}
         {tab === 'gallery' ? <InlineEventGallery canUpload={event.status !== 'completed' && event.status !== 'cancelled'} eventId={event.id} title={event.title} initialPhotos={photos} userId={currentUserId} manage={dashboard.can_manage} onCamera={() => navigation.navigate('EventCamera', { eventId: event.id })} /> : null}
         {tab === 'top' ? <TopTab bartenders={bartenderStats} canInvite={dashboard.can_manage && event.status !== 'completed' && event.status !== 'cancelled'} onInvite={() => setInviteRole('bartender')} onProfile={(profileId) => navigation.navigate('Profile', profileId === currentUserId ? undefined : { profileId })} /> : null}
         {tab === 'stock' ? <StockTab onScan={platinumMember ? () => navigation.navigate('BarScan', { eventId: event.id, autoQuantity: stockSettings?.auto_quantity ?? false }) : undefined} eventId={event.id} settings={stockSettings} onSettings={setStockSettings} bar={bar} menu={menu} onCommit={commitBottles} onEdit={openBar} unrestricted={event.guests_can_order_anything} /> : null}
@@ -722,6 +728,8 @@ type OverviewProps = {
   onNudge: () => void;
   onOrders: () => void;
   onRequest: () => void;
+  /** Voice to drink (Platinum): present only when it can be offered. */
+  onVoice?: () => void;
   onTop: () => void;
   onWrapped: () => void;
   openCount: number;
@@ -785,7 +793,7 @@ function SweepBar() {
   </View>;
 }
 
-function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, canEnd, dashboard, delivered, ending, event, hasStockedAlcohol, incoming, isOwner, leaving, nudged, nudging, onBarTab, onCancelOrder, onEnd, onGallery, onLeave, onNudge, onOrders, onRequest, onTop, onWrapped, openCount, people, photos }: OverviewProps) {
+function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, canEnd, dashboard, delivered, ending, event, hasStockedAlcohol, incoming, isOwner, leaving, nudged, nudging, onBarTab, onCancelOrder, onEnd, onGallery, onLeave, onNudge, onOrders, onRequest, onVoice, onTop, onWrapped, openCount, people, photos }: OverviewProps) {
   const [announcementOpen, setAnnouncementOpen] = useState(false);
   const [visiblePeople, setVisiblePeople] = useState<Record<EventRole, number>>({ host: 24, bartender: 24, guest: 24 });
   const live = event.status !== 'completed' && event.status !== 'cancelled';
@@ -820,10 +828,13 @@ function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, can
       <View style={styles.hero}>
         <Text style={styles.heroHeadline}>{ordering ? `What are you\ndrinking?` : needsStock ? 'Stock the bar' : openCount ? `${openCount} ${openCount === 1 ? 'drink' : 'drinks'}\nwaiting.` : `The bar\nis clear.`}</Text>
       </View>
-      <SpringPressable onPress={ordering ? onRequest : needsStock ? onBarTab : onOrders} style={styles.heroAction}>
-        <Text style={styles.heroActionText}>{ordering ? 'Request a drink' : needsStock ? 'Stock the bar' : 'Open the queue'}</Text>
-        <WiggleIcon color={colors.inverse} name="arrow-forward" size={19} />
-      </SpringPressable>
+      <View style={styles.heroRow}>
+        <SpringPressable containerStyle={styles.heroActionWrap} onPress={ordering ? onRequest : needsStock ? onBarTab : onOrders} style={styles.heroAction}>
+          <Text style={styles.heroActionText}>{ordering ? 'Request a drink' : needsStock ? 'Stock the bar' : 'Open the queue'}</Text>
+          <WiggleIcon color={colors.inverse} name="arrow-forward" size={19} />
+        </SpringPressable>
+        {onVoice && (ordering || (dashboard.can_manage && !needsStock)) ? <VoiceOrderButton onPress={onVoice} accessibilityLabel={ordering ? 'Order a drink by voice' : 'Log a drink by voice'} /> : null}
+      </View>
     </> : event.status === 'cancelled' ? <EmptyState icon="close-circle-outline" title="This event was cancelled" /> : <SpringPressable onPress={onWrapped} style={styles.wrappedCard}>
       <Text style={styles.wrappedKicker}>EVENT WRAPPED</Text>
       <Text style={styles.wrappedTitle}>See the final story</Text>
@@ -1603,6 +1614,8 @@ const styles = StyleSheet.create({
   hero: { paddingTop: 4, paddingBottom: 26 },
   heroHeadline: { color: colors.ink, fontFamily: fonts.regular, fontSize: 33, lineHeight: 46, letterSpacing: -1.6 },
   heroBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, maxWidth: 268, marginTop: 13 },
+  heroRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  heroActionWrap: { flex: 1 },
   heroAction: { minHeight: 60, paddingVertical: 12, gap: 12, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   heroActionText: { flex: 1, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
   heroSecondary: { height: 48, alignItems: 'center', justifyContent: 'center', marginTop: 4 },

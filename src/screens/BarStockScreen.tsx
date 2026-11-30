@@ -24,6 +24,9 @@ import { Bottle, GhostBottle } from '../components/Bottle';
 import { StockPresets } from '../components/StockPresets';
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import { LiquidToggle } from '../components/LiquidSwitch';
+import { VoiceStockSheet } from '../components/VoiceOrder';
+import { isDictationAvailable } from '../lib/dictation';
+import { usePlatinum } from '../lib/platinum';
 import {
   buildBarMenu,
   CATALOGS,
@@ -66,6 +69,10 @@ const MINE = 'Yours';
 export function BarStockScreen({ navigation, route }: Props) {
   const { eventId } = route.params;
   const [items, setItems] = useState<BarItem[]>([]);
+  // Voice to stock (Platinum): a quiet mic in the header. Development builds without a recognizer get a preview.
+  const { platinum } = usePlatinum();
+  const voiceReady = platinum?.active === true && (isDictationAvailable() || __DEV__);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [fullMenu, setFullMenu] = useState(false);
   const [savingFullMenu, setSavingFullMenu] = useState(false);
   const [shelf, setShelf] = useState<BarKind>('alcohol');
@@ -331,8 +338,9 @@ export function BarStockScreen({ navigation, route }: Props) {
       <View style={styles.header}>
         <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
         <Text style={styles.wordmark}>THE BAR</Text>
-        <View style={styles.headerButton} />
+        {voiceReady ? <IconButton accessibilityLabel="Update stock by voice" color={colors.muted} name="mic-outline" onPress={() => setVoiceOpen(true)} size={20} style={styles.headerButton} /> : <View style={styles.headerButton} />}
       </View>
+      {voiceReady ? <VoiceStockSheet visible={voiceOpen} onClose={() => setVoiceOpen(false)} eventId={eventId} stock={items} onSaved={() => void load()} /> : null}
 
       {/* The header holds still while stock loads; the shelves then arrive as one reveal. */}
       {loading ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : <Entrance distance={8} style={styles.body}>

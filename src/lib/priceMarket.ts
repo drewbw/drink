@@ -15,7 +15,16 @@ export type MarketProduct = {
 };
 export type PriceAlertMode = 'ringtone' | 'notification';
 export type PriceWatch = { product_id: string; target_cents: number | null; alerts: boolean; alert_mode?: PriceAlertMode };
-export type MarketSnapshot = { products: MarketProduct[]; watches: PriceWatch[]; enabled: boolean; platinum?: boolean; suggested?: MarketProduct[] };
+export type PriceCountry = 'NZ' | 'AU';
+export type MarketSnapshot = { products: MarketProduct[]; watches: PriceWatch[]; enabled: boolean; platinum?: boolean; suggested?: MarketProduct[]; country?: PriceCountry; country_chosen?: boolean };
+
+/** The stores each market reads, for the country picker. */
+export const PRICE_COUNTRIES: Record<PriceCountry, { name: string; currency: string; stores: string }> = {
+  NZ: { name: 'New Zealand', currency: 'NZD', stores: 'Liquorland, Big Barrel, Thirsty Liquor and Wine Central' },
+  AU: { name: 'Australia', currency: 'AUD', stores: 'Dan Murphy’s and Liquorland' },
+};
+/** Prices format in the market's own currency; a member only ever sees one country's shelves at a time. */
+let activeCurrency = 'NZD';
 export type HomePriceMarket = { drops: MarketProduct[]; sales: MarketProduct[] };
 export type PriceHistoryPeriod = 'all' | '1d' | '1w' | '1m' | '3m' | '1y';
 export type PriceObservation = PricePoint & { offer_id: string; retailer: string; available: boolean };
@@ -44,17 +53,37 @@ export async function getHomePriceMarket(): Promise<HomePriceMarket> {
   return data as HomePriceMarket;
 }
 
-export async function getPriceMarket(): Promise<MarketSnapshot> {
+export async function getPriceMarket(country?: PriceCountry): Promise<MarketSnapshot> {
   if (!supabase) throw new Error('Connect to drink2 to load prices.');
-  const { data, error } = await withTimeout(supabase.rpc('get_price_market', { market_country: 'NZ' }), 15000);
+  const { data, error } = await withTimeout(supabase.rpc('get_price_market_v2', { market_country: country ?? null }), 15000);
   if (error) throw new Error(error.code === 'PGRST202' ? 'Price tracking is being connected. Please try again shortly.' : 'Could not refresh prices. Pull down to try again.');
   if (!data || !Array.isArray(data.products) || !Array.isArray(data.watches)) throw new Error('Your market session could not be restored. Please sign in again.');
-  return data as MarketSnapshot;
+  const snapshot = data as MarketSnapshot;
+  activeCurrency = PRICE_COUNTRIES[snapshot.country ?? 'NZ'].currency;
+  return snapshot;
 }
 
-export async function getPriceCatalogue(): Promise<MarketProduct[]> {
+/** The member's saved market country, or null if they haven't chosen one yet. */
+export async function getPriceCountry(): Promise<PriceCountry | null> {
+  if (!supabase) return null;
+  const { data } = await getSessionUser();
+  if (!data.user) return null;
+  const { data: row } = await withTimeout(supabase.from('notification_preferences').select('price_country').eq('user_id', data.user.id).maybeSingle());
+  const value = (row as { price_country?: string | null } | null)?.price_country;
+  return value === 'NZ' || value === 'AU' ? value : null;
+}
+
+/** Saves the member's market country (asked the first time they open the market; changeable in Settings). */
+export async function setPriceCountry(country: PriceCountry) {
+  if (!supabase) throw new Error('Connect to drink2 first.');
+  const { error } = await withTimeout(supabase.rpc('set_price_country', { country }));
+  if (error) throw new Error('Could not save your country. Please try again.');
+  activeCurrency = PRICE_COUNTRIES[country].currency;
+}
+
+export async function getPriceCatalogue(country?: PriceCountry): Promise<MarketProduct[]> {
   if (!supabase) throw new Error('Connect to drink2 to search drinks.');
-  const { data, error } = await withTimeout(supabase.rpc('get_price_catalogue'), 15000);
+  const { data, error } = await withTimeout(supabase.rpc('get_price_catalogue', { market_country: country ?? null }), 15000);
   if (error || !Array.isArray(data)) throw new Error('Could not load drinks. Please try again.');
   return data as MarketProduct[];
 }
@@ -70,8 +99,9 @@ export async function savePriceWatch(productId: string, watch: { target_cents: n
   if (error) throw new Error((error as { hint?: string }).hint === 'platinum_required' ? 'Price monitors are a drink2 Platinum feature.' : 'Could not save your watchlist. Please try again.');
 }
 
-export function money(cents: number | null, currency = 'NZD') {
-  return cents == null ? '—' : new Intl.NumberFormat('en-NZ', { style: 'currency', currency, minimumFractionDigits: 2 }).format(cents / 100);
+export function money(cents: number | null, currency = activeCurrency) {
+  // Each market in its own locale, so both read "$49.00" rather than "A$49.00".
+  return cents == null ? '—' : new Intl.NumberFormat(currency === 'AUD' ? 'en-AU' : 'en-NZ', { style: 'currency', currency, minimumFractionDigits: 2 }).format(cents / 100);
 }
 export function priceProductImageUrl(uri: string, size: number) {
   try {

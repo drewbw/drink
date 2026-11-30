@@ -25,7 +25,9 @@ import { getPendingBartenderRequests, respondToBartenderRequest, type BartenderR
 import { getMyProfile, getProfileStats } from '../lib/profile';
 import { useUnreadCounts } from '../lib/chat';
 import { GreetingReveal } from '../components/GreetingReveal';
-import { VerifiedCelebration } from '../components/VerifiedCelebration';
+import { EliteCelebration, VerifiedCelebration } from '../components/VerifiedCelebration';
+import { DevPopupShowcase } from '../components/DevPopupShowcase';
+import { POPUP_SHOWCASE } from '../lib/devShowcase';
 import { ReviewPrompt } from '../components/ReviewPrompt';
 import { WelcomeSheet } from '../components/WelcomeSheet';
 import { PremiumNotice } from '../components/PremiumNotice';
@@ -272,6 +274,7 @@ export function HomeScreen({ navigation }: Props) {
     <WelcomeSheet />
     <PremiumNotice />
     <ReviewPrompt />
+    {POPUP_SHOWCASE ? <><EliteCelebration userId={verifiedStats?.userId} elite={false} onViewProfile={() => navigation.navigate('Profile')} /><DevPopupShowcase /></> : null}
   </SafeAreaView>
     <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.swipeDim, dimStyle]} />
   </Reanimated.View></GestureDetector></GestureHandlerRootView>;

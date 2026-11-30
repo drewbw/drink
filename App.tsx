@@ -1,5 +1,5 @@
 import { AppAlert as Alert } from './src/lib/dialogs';
-import { captureInstallReferral, parseReferralLink, redeemPendingReferral, rememberPendingReferral } from './src/lib/referrals';
+import { captureInstallReferral, onReferralRedeemed, parseReferralLink, redeemPendingReferral, rememberPendingReferral } from './src/lib/referrals';
 import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
@@ -399,13 +399,12 @@ function DrinkApp() {
 
   // A friend's referral code (from the install link, a drink2.co link or typed in) is redeemed once a
   // real account is signed in. Waits a moment so it never races sign-up's own profile setup.
+  useEffect(() => onReferralRedeemed((referrer) => {
+    Alert.alert('Welcome to drink2', `You joined with ${referrer}’s invite. Cheers!`);
+  }), []);
   useEffect(() => {
     if (!session || session.user.is_anonymous) return;
-    const timer = setTimeout(() => {
-      void redeemPendingReferral().then((referrer) => {
-        if (referrer) Alert.alert('Welcome to drink2', `You joined with ${referrer}’s invite. Cheers!`);
-      });
-    }, 2500);
+    const timer = setTimeout(() => { void redeemPendingReferral(); }, 2500);
     return () => clearTimeout(timer);
   }, [session?.user.id, session?.user.is_anonymous]);
 

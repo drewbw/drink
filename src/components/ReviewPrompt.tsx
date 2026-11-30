@@ -11,6 +11,7 @@ import { getDialog } from '../lib/dialogs';
 import { isAnyModalPresented } from '../lib/motionActivity';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { getSessionUser } from '../lib/supabase';
+import { finishShowcase, openWhenClear, POPUP_SHOWCASE, useShowcaseTurn } from '../lib/devShowcase';
 import { colors, fonts } from '../theme';
 
 /** Per device: how many times the prompt was closed without reviewing, and whether the review button was used. */
@@ -53,8 +54,15 @@ export function ReviewPrompt() {
   const state = useRef<ReviewState>({ closes: 0, reviewed: false });
   const settled = useRef(false);
 
+  // Dev showcase: shown on every reload, in turn, on any platform and whatever was answered before.
+  const turn = useShowcaseTurn('review');
   useFocusEffect(useCallback(() => {
-    if (decidedThisLaunch) return;
+    if (!POPUP_SHOWCASE || !turn) return;
+    return openWhenClear('review', () => { settled.current = false; setEntered(false); setVisible(true); });
+  }, [turn]));
+
+  useFocusEffect(useCallback(() => {
+    if (decidedThisLaunch || POPUP_SHOWCASE) return;
     // drink2 is reviewed on Google Play; there is no App Store listing to send iPhone users to yet.
     if (Platform.OS !== 'android') { decidedThisLaunch = true; return; }
     let cancelled = false;
@@ -90,6 +98,7 @@ export function ReviewPrompt() {
     if (!visible || settled.current) return;
     settled.current = true;
     setVisible(false);
+    if (POPUP_SHOWCASE) { finishShowcase('review'); return; }
     void writeState({ ...state.current, closes: state.current.closes + 1 });
   };
   const review = () => {
@@ -97,6 +106,7 @@ export function ReviewPrompt() {
     settled.current = true;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     setVisible(false);
+    if (POPUP_SHOWCASE) { finishShowcase('review'); return; }
     void writeState({ ...state.current, reviewed: true });
     // Open the store once the sheet has started away; the Play app first, the web listing if it's missing.
     setTimeout(() => { void Linking.openURL(PLAY_APP).catch(() => Linking.openURL(PLAY_WEB)).catch(() => undefined); }, 260);

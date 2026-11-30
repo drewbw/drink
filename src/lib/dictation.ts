@@ -71,7 +71,20 @@ const tick = () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
  * `stop()` lets the recognizer deliver its last words; `detach()` ends immediately and ignores any late results
  * (for when the person types or sends, so nothing overwrites their edit or refills a cleared box).
  */
-export function useDictation({ getText, setText, enabled }: { getText: () => string; setText: (text: string) => void; enabled: boolean }) {
+export type DictationOptions = {
+  /** Words to expect (drink names, people): passed to the recognizer so it favours them. */
+  contextualStrings?: string[];
+  /** Stop this long after the last word (default 4.5 s). Short for one-line commands like a drink order. */
+  silenceMs?: number;
+  /** Ask the recognizer for extra guesses; the latest final phrase's alternatives come back from `alternatives()`. */
+  maxAlternatives?: number;
+  /** The sentence the development preview types where there is no recognizer (Expo Go). */
+  demoText?: string;
+  /** Dictation couldn't start (microphone permission refused, or the recognizer failed to begin). */
+  onStartFailed?: () => void;
+};
+
+export function useDictation({ getText, setText, enabled, options }: { getText: () => string; setText: (text: string) => void; enabled: boolean; options?: DictationOptions }) {
   const available = isDictationAvailable();
   const [listening, setListening] = useState(false);
   /** Smoothed input loudness, 0..1, for the live level ring/bars. */
@@ -79,6 +92,8 @@ export function useDictation({ getText, setText, enabled }: { getText: () => str
   const session = useRef({ active: false, attached: false, base: '', committed: '', lang: '', retried: false, restart: false });
   const silence = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const setTextRef = useRef(setText); setTextRef.current = setText;
+  const optionsRef = useRef(options); optionsRef.current = options;
+  const alternativesRef = useRef<string[]>([]);
   const getTextRef = useRef(getText); getTextRef.current = getText;
 
   const clearSilence = () => { if (silence.current) clearTimeout(silence.current); silence.current = undefined; };
@@ -113,7 +128,8 @@ export function useDictation({ getText, setText, enabled }: { getText: () => str
       // Continuous needs Android 13+; older Android ends on its own after the first phrase.
       continuous: Platform.OS === 'ios' || (typeof Platform.Version === 'number' && Platform.Version >= 33),
       addsPunctuation: true,
-      maxAlternatives: 1,
+      maxAlternatives: optionsRef.current?.maxAlternatives ?? 1,
+      ...(optionsRef.current?.contextualStrings?.length ? { contextualStrings: optionsRef.current.contextualStrings } : {}),
       iosTaskHint: 'dictation',
       volumeChangeEventOptions: { enabled: true, intervalMillis: 90 },
       androidIntentOptions: { EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS: 3000 },
@@ -143,23 +159,26 @@ export function useDictation({ getText, setText, enabled }: { getText: () => str
     if (!permission?.granted) {
       Alert.alert('Microphone is off', 'Allow drink2 to use the microphone and speech recognition to dictate messages.',
         permission && !permission.canAskAgain ? [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } }] : undefined);
+      optionsRef.current?.onStartFailed?.();
       return;
     }
     const current = getTextRef.current();
     session.current = { active: true, attached: true, base: current, committed: '', lang: deviceLanguage(), retried: false, restart: false };
+    alternativesRef.current = [];
     setListening(true);
     tick();
     armSilence(FIRST_WORDS_MS);
     try { begin(session.current.lang); } catch {
       finish();
       Alert.alert('Dictation isn’t available', 'Speech recognition couldn’t start on this phone.');
+      optionsRef.current?.onStartFailed?.();
     }
   }, [armSilence, begin, finish]);
 
   /** Preview where the recognizer isn't built in: looks and behaves like dictation, typing a sample message. */
   const startDemo = useCallback(() => {
     if (session.current.active) return;
-    const words = 'Hey! Just leaving now, see you at the party in about ten minutes.'.split(' ');
+    const words = (optionsRef.current?.demoText ?? 'Hey! Just leaving now, see you at the party in about ten minutes.').split(' ');
     session.current = { active: true, attached: true, base: getTextRef.current(), committed: '', lang: 'en-NZ', retried: false, restart: false };
     setListening(true);
     tick();
@@ -219,10 +238,13 @@ export function useDictation({ getText, setText, enabled }: { getText: () => str
         const state = session.current;
         if (!state.active || !state.attached) return;
         const transcript = event.results[0]?.transcript ?? '';
-        if (event.isFinal) state.committed = join(state.committed, transcript);
+        if (event.isFinal) {
+          state.committed = join(state.committed, transcript);
+          alternativesRef.current = event.results.slice(1).map((result) => result.transcript).filter(Boolean);
+        }
         const spoken = event.isFinal ? state.committed : join(state.committed, transcript);
         setTextRef.current(join(state.base, spoken).slice(0, 4000));
-        armSilence(SILENCE_MS);
+        armSilence(optionsRef.current?.silenceMs ?? SILENCE_MS);
       }),
       on('volumechange', (event) => {
         if (!session.current.active) return;
@@ -267,5 +289,6 @@ export function useDictation({ getText, setText, enabled }: { getText: () => str
   useEffect(() => { if (!enabled) detach(); }, [detach, enabled]);
   useEffect(() => () => { if (session.current.active) { try { Speech?.abort(); } catch { /* not running */ } } clearSilence(); clearDemo(); }, []);
 
-  return { available, listening, level, toggle, stop, detach };
+  const alternatives = useCallback(() => alternativesRef.current, []);
+  return { available, listening, level, toggle, stop, detach, alternatives };
 }

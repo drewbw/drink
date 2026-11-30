@@ -9,6 +9,9 @@ import { getEventClock, eventNewYearMoment, type EventClock } from '../lib/event
 import { useReducedMotion } from '../lib/motionPreferences';
 import { withTimeout } from '../lib/network';
 import { fonts } from '../theme';
+import { ConfettiRain } from './ConfettiRain';
+
+const NEW_YEAR_CONFETTI = ['#E9C993', '#FFE8AE', '#F581C5', '#91C9FF', '#FFFFFF', '#C1A0FF', '#FFBE67'];
 
 type Celebration = EventClock & { year: number; storageKey: string };
 const monotonic = () => globalThis.performance?.now() ?? Date.now();
@@ -98,6 +101,7 @@ export function NewYearScreen({ year, eventTitle, timeZone, onClose }: { year: n
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {Array.from({ length: 6 }, (_, index) => <Firework key={`${index}:${width}:${height}`} index={index} width={width} height={height} reduced={reduced} running={foreground} />)}
     </View>
+    <ConfettiRain width={width} height={height} reduced={reduced} palette={NEW_YEAR_CONFETTI} delay={200} />
     <SafeAreaView edges={['top','bottom']} style={styles.safe}>
       <View style={styles.top}><Text style={styles.brand}>drink2</Text><Pressable accessibilityRole="button" accessibilityLabel="Close New Year celebration" hitSlop={14} onPress={onClose} style={styles.close}><WiggleIcon name="close" size={18} color="#FFFFFF" /></Pressable></View>
       <View pointerEvents="none" style={styles.message}>
@@ -108,7 +112,7 @@ export function NewYearScreen({ year, eventTitle, timeZone, onClose }: { year: n
     </SafeAreaView>
   </View>;
 }
-function Firework({ index, width, height, reduced, running }: { index: number; width: number; height: number; reduced: boolean; running: boolean }) {
+export function Firework({ index, width, height, reduced, running, palette }: { index: number; width: number; height: number; reduced: boolean; running: boolean; palette?: string[] }) {
   const progress = useRef(new Animated.Value(0)).current;
   const particles = useMemo(() => Array.from({ length: 18 }, (_, part) => {
     const angle = part / 18 * Math.PI * 2;
@@ -122,11 +126,19 @@ function Firework({ index, width, height, reduced, running }: { index: number; w
     progress.stopAnimation();
     progress.setValue(reduced ? .6 : 0);
     if (reduced || !running) return;
-    const loop = Animated.loop(Animated.sequence([Animated.delay(index * 260), Animated.timing(progress, { toValue: 1, duration: 1800, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false }), Animated.delay(300)]));
-    loop.start();
-    return () => loop.stop();
+    // Restarted by hand after every burst: Animated.loop can stall after its first lap on the native driver.
+    let alive = true;
+    let current: Animated.CompositeAnimation | undefined;
+    const burst = (first: boolean) => {
+      if (!alive) return;
+      progress.setValue(0);
+      current = Animated.sequence([Animated.delay(first ? index * 260 : 300 + (index % 3) * 140), Animated.timing(progress, { toValue: 1, duration: 1800, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false })]);
+      current.start(({ finished }) => { if (finished) burst(false); });
+    };
+    burst(true);
+    return () => { alive = false; current?.stop(); };
   }, [index, progress, reduced, running]);
-  const colors = ['#FFBE67','#F581C5','#91C9FF','#FFE8AE','#C1A0FF','#FF886F'];
+  const colors = palette ?? ['#FFBE67','#F581C5','#91C9FF','#FFE8AE','#C1A0FF','#FF886F'];
   return <View style={{ position: 'absolute', left: width * [.22,.78,.5,.14,.84,.5][index], top: height * [.17,.25,.09,.68,.76,.9][index] }}>
     {particles.map((style, part) => <Animated.View key={part} style={[{ position: 'absolute', width: part % 3 ? 3 : 2, height: part % 3 ? 5 : 11, borderRadius: 3, backgroundColor: colors[(index + part % 2) % colors.length] }, style]} />)}
   </View>;

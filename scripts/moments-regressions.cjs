@@ -6,18 +6,38 @@ const ts = require('typescript');
 const React = require('react');
 const { create, act } = require('react-test-renderer');
 global.IS_REACT_ACT_ENVIRONMENT = true;
+const reanimatedChain = () => new Proxy(function chain() { return chain; }, { get: (target, key) => key === 'then' ? undefined : reanimatedChain() });
+const reanimatedHost = { View: 'AnimatedView', Text: 'AnimatedText', Image: 'AnimatedImage', ScrollView: 'AnimatedScrollView', createAnimatedComponent: (component) => component };
+const reanimatedStub = new Proxy({
+  __esModule: true, default: reanimatedHost, ...reanimatedHost,
+  Easing: { bezier: () => 'bezier', out: (value) => value, in: (value) => value, inOut: (value) => value, cubic: 'cubic', quad: 'quad', linear: 'linear', ease: 'ease', sin: 'sin', exp: 'exp', back: () => 'back' },
+  ReduceMotion: { System: 'system', Always: 'always', Never: 'never' },
+  useSharedValue: (value) => ({ value }), useAnimatedStyle: () => ({}), useAnimatedProps: () => ({}), useDerivedValue: (make) => ({ value: make() }),
+  useAnimatedReaction: () => {}, useAnimatedScrollHandler: () => () => {}, useReducedMotion: () => false,
+  withTiming: (value) => value, withSpring: (value) => value, withDelay: (_delay, value) => value, withSequence: (...values) => values[values.length - 1], withRepeat: (value) => value,
+  cancelAnimation: () => {}, interpolate: (_value, _input, output) => output[0], interpolateColor: (_value, _input, output) => output[0], runOnJS: (fn) => fn, runOnUI: (fn) => fn,
+}, { get: (target, key) => key in target ? target[key] : reanimatedChain() });
 function load(file, deps = {}, globals = {}) {
   const exports = {};
   const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(compiled, { exports, module: { exports }, require(id) {
     if (id in deps) return deps[id];
+    // Reanimated's ESM build can't load under Node: components that only animate get an inert stand-in.
+    if (id === 'react-native-reanimated') return reanimatedStub;
+    if (id === 'react-native-worklets') return { scheduleOnRN: (fn, ...args) => fn(...args), scheduleOnUI: (fn, ...args) => fn(...args), runOnJS: (fn) => fn };
     if (id.startsWith('.')) {
       const root = path.resolve(path.dirname(file), id);
-      const source = [root + '.ts', root + '.tsx'].find((candidate) => fs.existsSync(candidate));
+      // Bundled media (sounds, images) resolve to their path, as Metro's asset ids would.
+      if (/\.(wav|mp3|m4a|png|jpe?g|webp|gif|mp4)$/.test(id)) { assert.ok(fs.existsSync(root), `Missing bundled asset: ${root}`); return root; }
+      const source = [root + '.ts', root + '.tsx', root + '/index.ts', root + '/index.tsx'].find((candidate) => fs.existsSync(candidate));
       if (source) return load(source, deps, globals);
     }
-    return require(id);
-  }, console, fetch: globalThis.fetch, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame: (callback) => setTimeout(callback, 0), URL, Intl, ...globals }, { filename: file });
+    try { return require(id); } catch (error) {
+      // Native-only SDKs whose ESM builds can't load under Node: components become host views, the rest inert.
+      if (!/^(expo-|@expo\/|react-native-)/.test(id)) throw error;
+      return new Proxy({ __esModule: true }, { get: (target, key) => key in target ? target[key] : typeof key === 'string' && /^[A-Z]/.test(key) ? key : reanimatedChain() });
+    }
+  }, console, fetch: globalThis.fetch, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame: (callback) => setTimeout(callback, 0), URL, Intl, process: { env: {} }, __DEV__: false, ...globals }, { filename: file });
   return exports;
 }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -27,6 +47,9 @@ const native = { View: 'View', Text: 'Text', Pressable: 'Pressable', TextInput: 
   TurboModuleRegistry: { get: () => null }, AccessibilityInfo: { isScreenReaderEnabled: async () => true, addEventListener: () => ({ remove() {} }) },
   PixelRatio: { get: () => 3 }, StyleSheet: { create: (value) => value, flatten: (value) => value, absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'android', Version: 35 }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } };
 native.useWindowDimensions = () => ({ width: 360, height: 720, fontScale: 1 });
+native.Dimensions = native.Dimensions ?? { get: () => ({ width: 360, height: 720, scale: 3, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };
+native.Modal = native.Modal ?? 'Modal';
+native.Easing = native.Easing ?? { bezier: () => 'bezier', out: (v) => v, in: (v) => v, inOut: (v) => v, cubic: 'cubic', linear: 'linear', ease: 'ease', quad: 'quad' };
 native.Animated = { Value: class { constructor(value) { this.value = value; } setValue(value) { this.value = value; } interpolate() { return this.value; } }, View: 'AnimatedView', FlatList: native.FlatList, event: () => () => {}, spring: () => ({ start() {}, stop() {} }) };
 native.PanResponder = { create: handlers => ({ panHandlers: handlers }) };
 const base = { '../components/MotionSurface': {MotionSurface:'View'}, '../components/MomentEmojiPicker': {MomentEmojiPicker:'EmojiPicker'}, react: React, 'expo-status-bar': { StatusBar: 'StatusBar' }, '../components/SmoothModal': { ModalPresence: ({ children }) => children }, 'expo-image': { Image: { prefetch: async () => true } }, '../lib/motionPreferences': { useReducedMotion: () => true }, '../components/MomentUploadProgress': { MomentUploadProgress: 'UploadProgress' }, '../components/MomentSendCelebration': { MomentSendCelebration: 'Celebration' }, '../components/MomentReactionBurst': { MomentReactionBurst: 'ReactionBurst' }, '../components/MomentGallery': { MomentGallery: 'Gallery' }, 'expo-linear-gradient': { LinearGradient: 'Gradient' }, 'react-native': native, '@expo/vector-icons': { Ionicons: 'Icon' }, 'react-native-safe-area-context': { SafeAreaView: 'SafeArea', useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, '@react-navigation/native': { useIsFocused: () => true, useFocusEffect: (cb) => React.useEffect(cb, [cb]) }, 'expo-haptics': { impactAsync: async () => {}, ImpactFeedbackStyle: { Light: 'light' } }, '../components/ProfileAvatar': { ProfileAvatar: 'Avatar' }, '../components/MomentSheets': { MomentActivitySheet: 'ActivitySheet', MomentSettingsSheet: 'SettingsSheet', MomentSheet: 'Sheet', momentSheetStyles: {} }, '../lib/momentWidget': { syncMomentWidget: async () => {} }, '../lib/friends': { getFriends: async () => [] }, '../lib/supabase': { supabase: null, getSessionUser: async () => ({ data: { user: { id: 'reader' } } }) }, '../lib/dialogs': { AppAlert: { alert() {} } } };
@@ -127,7 +150,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
   await test('native counters continue from their current value on data refresh and replay on profile focus', async () => {
     const shared = { value: 0 }; const starts = [];
     const { CountUpNative } = load('src/components/CountUpNative.tsx', { react: React, 'react-native': native,
-      'react-native-reanimated': { __esModule: true, default: { createAnimatedComponent: () => 'AnimatedInput' }, cancelAnimation() {}, Easing: { out: value => value, cubic: 'cubic' }, ReduceMotion: { System: 'system' }, useSharedValue: () => shared, useAnimatedProps: callback => callback(), useAnimatedReaction: () => {}, withTiming: (target, config) => { starts.push({ from: shared.value, target, config }); return target; } },
+      'react-native-reanimated': { __esModule: true, default: { createAnimatedComponent: () => 'AnimatedInput' }, cancelAnimation() {}, Easing: { out: value => value, cubic: 'cubic', bezier: () => 'bezier' }, ReduceMotion: { System: 'system' }, useSharedValue: () => shared, useAnimatedProps: callback => callback(), useAnimatedReaction: () => {}, withTiming: (target, config) => { starts.push({ from: shared.value, target, config }); return target; } },
     });
     let tree;
     await act(async () => { tree = create(React.createElement(CountUpNative, { value: 10, replay: 0 })); });
@@ -135,7 +158,8 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     await act(async () => tree.update(React.createElement(CountUpNative, { value: 20, replay: 0 })));
     await act(async () => tree.update(React.createElement(CountUpNative, { value: 20, replay: 1 })));
     assert.deepEqual(starts.map(item => item.from), [0, 7, 0]);
-    assert.ok(starts.every(item => item.config.duration === 1250 && item.config.reduceMotion === 'system'));
+    // Small counts tick evenly; bigger ones run a little longer, capped at 1.4 s.
+    assert.ok(starts.every(item => item.config.duration === Math.min(1400, 500 + Math.min(item.target, 30) * 32) && item.config.reduceMotion === 'system'));
     const input = tree.root.findByType('AnimatedInput');
     assert.equal(input.props.allowFontScaling, false, 'font scaling is accounted for in the fitted font size');
     assert.equal(tree.root.findByType('View').props.style.alignSelf, 'stretch', 'digits get the full stat cell rather than hidden Text width');
@@ -183,8 +207,10 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
   });
   await test('moment notification routing accepts only UUID post identifiers', async () => {
     const { getNotificationDestination } = load('src/lib/notificationDestination.ts');
-    assert.equal(getNotificationDestination({ screen: 'Moments', postId: 'https://evil.example' }), null);
-    assert.equal(getNotificationDestination({ notificationKind: 'moment-post' }), null);
+    // A bad or missing id still opens Moments, but the id itself is never passed on.
+    assert.deepEqual({ ...getNotificationDestination({ screen: 'Moments', postId: 'https://evil.example' }) }, { screen: 'Moments', mode: 'friends' });
+    assert.deepEqual({ ...getNotificationDestination({ notificationKind: 'moment-post' }) }, { screen: 'Moments', mode: 'friends' });
+    assert.deepEqual({ ...getNotificationDestination({ notificationKind: 'moment-reaction', postId: '../x' }) }, { screen: 'Moments', mode: 'mine' });
     assert.equal(getNotificationDestination({ screen: 'Moments', postId: '12345678-1234-1234-1234-123456789012' }).screen, 'Moments');
   });
   await test('Moment downloads use the supported legacy media methods and remove their temporary file', async () => {

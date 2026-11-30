@@ -43,7 +43,7 @@ function sourceModule(path, dependencies = {}, globals = {}) {
       if (id.startsWith('.')) {
         const base = nodePath.resolve(nodePath.dirname(path), id);
         if (/\.(png|jpe?g|webp)$/.test(id)) { assert.ok(fs.existsSync(base), `Missing bundled image: ${base}`); return base; }
-        const file = [base + '.ts', base + '.tsx'].find((candidate) => fs.existsSync(candidate));
+        const file = [base + '.ts', base + '.tsx', base + '/index.ts', base + '/index.tsx'].find((candidate) => fs.existsSync(candidate));
         if (file) return sourceModule(file, dependencies, { ...globals, __testExports: [] });
       }
       try { return require(id); } catch (error) {
@@ -53,7 +53,9 @@ function sourceModule(path, dependencies = {}, globals = {}) {
         return new Proxy({ __esModule: true }, { get: (target, key) => key in target ? target[key] : typeof key === 'string' && /^[A-Z]/.test(key) ? key : chain() });
       }
     },
-    console, setTimeout, clearTimeout, setInterval, clearInterval, URL, Request, Response, AbortController, fetch, ...globals,
+    console, setTimeout, clearTimeout, setInterval, clearInterval, URL, Request, Response, AbortController, fetch,
+    // Expo inlines EXPO_PUBLIC_* at build time; under Node they are simply unset.
+    process: { env: {} }, __DEV__: false, ...globals,
   }, { filename: path });
   return exports;
 }
@@ -266,7 +268,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   await test('scheduled events preserve the exact selected date and time', async () => {
     const createEvent = sourceModule('src/screens/CreateEventScreen.tsx', {
       react: React, 'react/jsx-runtime': require('react/jsx-runtime'),
-      'react-native-qrcode-svg': 'QRCode', '../lib/supabase': {}, '../lib/errors': {}, '@expo/vector-icons': { Ionicons: {} }, 'expo-haptics': {}, 'react-native': { StyleSheet: { create: (value) => value }, Platform: { OS: 'android' } },
+      'react-native-qrcode-svg': 'QRCode', '../lib/supabase': {}, '../lib/errors': {}, '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-haptics': {}, 'react-native': { StyleSheet: { create: (value) => value }, Platform: { OS: 'android' } },
       'react-native-safe-area-context': {}, '../components/Motion': {},
       '../lib/events': { EVENT_TYPES: [], ROLE_LABELS: {} }, '../lib/friends': {}, '../lib/invites': {},
       '../lib/preferences': { getPreferences: () => ({ private_events: true }) },
@@ -543,6 +545,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     StyleSheet: { create: (value) => value, flatten: (style) => Array.isArray(style) ? Object.assign({}, ...style) : style, absoluteFill: {} }, Platform: { OS: 'android' },
     ActivityIndicator: 'ActivityIndicator', View: 'View', Text: 'Text', ScrollView: 'ScrollView', FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent, ListEmptyComponent, ...props }) => React.createElement('FlatList', { ...props, data }, typeof ListHeaderComponent === 'function' ? React.createElement(ListHeaderComponent) : ListHeaderComponent, data.length ? data.map((item, index) => React.createElement(React.Fragment, { key: props.keyExtractor?.(item, index) ?? index }, renderItem({ item, index }))) : (typeof ListEmptyComponent === 'function' ? React.createElement(ListEmptyComponent) : ListEmptyComponent), typeof ListFooterComponent === 'function' ? React.createElement(ListFooterComponent) : ListFooterComponent), Image: 'Image', Pressable: 'Pressable', RefreshControl: 'RefreshControl', KeyboardAvoidingView: 'KeyboardAvoidingView', TextInput: 'TextInput', Modal: ({ visible, children, ...props }) => React.createElement('Modal', { visible, ...props }, visible ? children : null), Alert: { alert() {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+    Dimensions: { get: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }), addEventListener: () => ({ remove() {} }) },
     Animated: { createAnimatedComponent: (component) => component, Value: class { interpolate() { return this; } setValue() {} stopAnimation() {} }, View: 'AnimatedView', Text: 'AnimatedText', timing: () => ({ start() {}, stop() {} }), spring: () => ({ start() {}, stop() {} }), sequence: () => ({ start() {}, stop() {} }), parallel: () => ({ start() {}, stop() {} }), loop: () => ({ start() {}, stop() {} }), delay: () => ({ start() {}, stop() {} }),
       // Derived values (the liquid controls combine their thumb position and stretch).
       ...Object.fromEntries(['multiply', 'add', 'subtract', 'divide', 'modulo', 'diffClamp'].map((name) => [name, () => ({ interpolate() { return this; }, setValue() {}, stopAnimation() {} })])) },
@@ -562,7 +565,8 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     'expo-image': { Image: 'Image' },
     './Motion': motion,
     '../lib/eventStats': { getEventFunStats: async () => { throw new Error('Stats not configured in this fixture'); }, statNumber: (value) => String(value) },
-    'react-native-svg': { __esModule: true, default: 'Svg', ...Object.fromEntries(['Circle','ClipPath','Defs','Ellipse','G','Line','LinearGradient','Path','Rect','Stop'].map((name) => [name,name])) },
+    // Every SVG element renders as a host node named after it (Polygon, RadialGradient, ...), so new art never breaks fixtures.
+    'react-native-svg': new Proxy({ __esModule: true, default: 'Svg' }, { get: (target, key) => key in target ? target[key] : typeof key === 'string' && /^[A-Z]/.test(key) ? key : undefined }),
     react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': native,
     '@react-navigation/native': { useFocusEffect: (callback) => React.useEffect(callback, [callback]) },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
@@ -947,7 +951,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.ok(text.includes('PICK UP')); assert.ok(text.includes('Mark as ready'));
     await act(async () => tree.update(React.createElement(OrderCard, { ...props, guest: true, request: { ...props.request, request_status: 'completed' } })));
     text = tree.root.findAllByType('Text').flatMap((n) => n.children);
-    assert.ok(text.includes('READY TO COLLECT')); assert.equal(text.includes('Cancel this order'), false);
+    assert.ok(text.some((s) => typeof s === 'string' && /^ready to collect$/i.test(s))); assert.equal(text.includes('Cancel this order'), false);
     assert.equal(text.some((s) => typeof s === 'string' && /collected/i.test(s)), false);
     await act(async () => tree.unmount());
   });
@@ -1050,7 +1054,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const events = sourceModule('src/lib/events.ts', { './supabase': {} });
     const inviteLib = sourceModule('src/lib/invites.ts', { './supabase': {}, 'react-native': {} });
     const { CreateEventScreen } = sourceModule('src/screens/CreateEventScreen.tsx', { ...common,
-      '@expo/vector-icons': { Ionicons: {} }, 'react-native-qrcode-svg': 'QRCode',
+      '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'react-native-qrcode-svg': 'QRCode',
       'expo-haptics': { notificationAsync: async () => {}, NotificationFeedbackType: { Success: 1 } },
       '../lib/events': { ...events, createEvent: async () => { creates++; return event; }, getEvent: async () => ({ people: [], currentUserId: 'profile1' }) },
       '../lib/friends': {}, '../lib/invites': { ...inviteLib, getEventInvites: async () => [{ token: 'a'.repeat(32), role: 'guest' }] },

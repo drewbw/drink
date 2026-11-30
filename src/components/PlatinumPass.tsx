@@ -77,13 +77,10 @@ export function PlatinumPass({ platinum, name, memberId, onPress, showJoin = tru
         <Text numberOfLines={1} style={s.name}>{name.toUpperCase()}</Text>
         <Text style={s.date}>{date.label ? <Text style={s.dateLabel}>{date.label}  </Text> : null}{date.value}</Text>
       </View>
-    </> : <>
+    </> : <View style={s.bottom}>
       <Text style={s.offer}>{PLATINUM_FALLBACK_PRICE}<Text style={s.offerPer}> / month</Text></Text>
-      <View style={s.bottom}>
-        <Text style={s.name}>PRICE MARKET · AI SCAN · LEADERBOARD</Text>
-        {showJoin ? <View style={s.join}><Text style={s.joinText}>Join</Text></View> : null}
-      </View>
-    </>}
+      {showJoin ? <View style={s.join}><Text style={s.joinText}>Join</Text></View> : null}
+    </View>}
   </SpringPressable>;
 }
 
@@ -98,7 +95,7 @@ const s = StyleSheet.create({
   name: { flex: 1, color: SOFT, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 1.6 },
   date: { color: SOFT, fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 1.2, fontVariant: ['tabular-nums'] },
   dateLabel: { color: MUTED, fontFamily: fonts.bold, fontSize: 8, letterSpacing: 1.4 },
-  offer: { color: WHITE, fontFamily: fonts.bold, fontSize: 22, letterSpacing: -.6, marginTop: 8 },
+  offer: { flexShrink: 1, color: WHITE, fontFamily: fonts.bold, fontSize: 22, letterSpacing: -.6 },
   offerPer: { color: MUTED, fontFamily: fonts.medium, fontSize: 13, letterSpacing: 0 },
   join: { minHeight: 32, borderRadius: 999, backgroundColor: WHITE, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
   joinText: { color: '#111113', fontFamily: fonts.bold, fontSize: 12.5 },

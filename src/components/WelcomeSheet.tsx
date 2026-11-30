@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { claimShowcase, finishShowcase, POPUP_SHOWCASE, showcaseTurn } from '../lib/devShowcase';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -67,11 +68,12 @@ export function WelcomeSheet() {
     let clearFor = 0;
     const tick = () => {
       if (cancelled) return;
-      const clear = navigation.isFocused() && AppState.currentState === 'active' && !isAnyModalPresented() && !getDialog();
+      const clear = navigation.isFocused() && AppState.currentState === 'active' && !isAnyModalPresented() && !getDialog() && (!POPUP_SHOWCASE || showcaseTurn('welcome'));
       clearFor = clear ? clearFor + TICK_MS : 0;
       if (clearFor >= SETTLE_MS) {
         decided.current = true;
         if (__DEV__) devShownThisSession = true;
+        claimShowcase('welcome');
         setVisible(true);
         return;
       }
@@ -106,6 +108,7 @@ export function WelcomeSheet() {
   const close = (guide = false) => {
     if (!visible) return;
     setVisible(false);
+    finishShowcase('welcome');
     if (userId.current) void AsyncStorage.setItem(SEEN_KEY + userId.current, String(Date.now())).catch(() => undefined);
     if (guide) {
       // Open the guide once the sheet is off screen (with a fallback if the dismiss callback never comes).

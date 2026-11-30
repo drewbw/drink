@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.112.0';
-import { extractBigBarrel, extractWineCentral, validateExtraction, validateSource, type Source } from './validation.ts';
+import { AU_HOSTS, extractBigBarrel, extractColesLiquor, extractDanMurphys, extractWineCentral, validateExtraction, validateSource, type Source } from './validation.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
@@ -19,6 +19,10 @@ Deno.serve(async (req: Request) => {
       method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(45000),
       body: JSON.stringify({ url: source.url, maxAge: 0, timeout: 40000, onlyMainContent: true,
         formats: source.allowed_host === 'bigbarrel.co.nz' ? ['markdown'] : ['markdown', 'rawHtml'],
+        // Australian stores price by region; read them as an Australian visitor.
+        ...(AU_HOSTS.includes(source.allowed_host) ? { location: { country: 'AU' } } : {}),
+        // Dan Murphy's adds its product record after the page boots; give it a moment to land.
+        ...(source.allowed_host === 'www.danmurphys.com.au' ? { waitFor: 2500 } : {}),
       }),
     });
     if (!response.ok) throw new Error(`collector_http_${response.status}`);
@@ -26,21 +30,31 @@ Deno.serve(async (req: Request) => {
     if (!result.success || !result.data || typeof result.data.markdown !== 'string') throw new Error('collector_invalid_response');
     const finalUrl = result.data.metadata?.sourceURL ?? result.data.metadata?.url ?? source.url;
     validateSource({ ...source, url: finalUrl });
+    const html = result.data.rawHtml ?? '';
+    // Dan Murphy's renders its bottle price into the page markup, not the readable text: that is its evidence.
+    if (source.allowed_host === 'www.danmurphys.com.au') return validateExtraction(extractDanMurphys(html, source), html, source);
     const extracted = source.allowed_host === 'bigbarrel.co.nz' ? extractBigBarrel(result.data.markdown, source)
-      : extractWineCentral(result.data.rawHtml ?? '', result.data.markdown, source);
+      : source.allowed_host === 'www.liquorland.com.au' || source.allowed_host === 'www.firstchoiceliquor.com.au' ? extractColesLiquor(html, result.data.markdown, source)
+      : extractWineCentral(html, result.data.markdown, source);
     return validateExtraction(extracted, result.data.markdown, source);
   };
+  // Australian pages sometimes arrive before their product record renders: one immediate retry, for the first
+  // read and the confirmation read alike.
+  const scrapeWithRetry = (source: Source) => scrape(source).catch((e) => {
+    if (AU_HOSTS.includes(source.allowed_host) && e instanceof Error && e.message === 'structured_product_missing') return scrape(source);
+    throw e;
+  });
   const outcomes = await Promise.allSettled(sources.map(async (source) => {
     try {
       validateSource(source);
       if (!key) throw new Error('firecrawl_key_missing');
-      const first = await scrape(source);
+      const first = await scrapeWithRetry(source);
       const { data: previous, error: readError } = await db.rpc('price_check_current', { check_id: source.offer_id });
       if (readError) throw new Error('baseline_unavailable');
       let confirmed = false;
       if (previous != null && previous !== first.cents) {
         if (Math.abs(first.cents - previous) / previous > .4) throw new Error('large_change_needs_review');
-        const second = await scrape(source);
+        const second = await scrapeWithRetry(source);
         if (second.cents !== first.cents || second.available !== first.available) throw new Error('price_confirmation_failed');
         confirmed = true;
       }

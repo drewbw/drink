@@ -4,7 +4,7 @@ export type DrinkStrength = 'none' | 'light' | 'standard' | 'strong';
  * The bar is stocked per event. Everything a guest can order is derived from that stock, so the
  * menu can never offer something nobody brought — and the bar team can pull any line off it.
  */
-export type BarKind = 'alcohol' | 'mixer' | 'water' | 'cocktail';
+export type BarKind = 'alcohol' | 'mixer' | 'water' | 'cocktail' | 'coffee';
 
 /**
  * Ice is stocked on every event and is the one line the bar runs out of most. It lives on the water
@@ -24,7 +24,7 @@ export type BarItem = {
   guest_disabled: boolean;
   custom: boolean;
   position: number;
-  /** Bottles left. Null means stocked but uncounted; zero takes the line off the menu. */
+  /** Bottles left. Null means stocked but uncounted; zero means the item has run out. */
   quantity: number | null;
 };
 
@@ -47,6 +47,7 @@ export type MenuDrink = {
   detail: string | null;
   /** What it looks like in the glass. */
   tint: string;
+  outOfStock?: boolean;
 };
 
 /**
@@ -126,11 +127,40 @@ export const WATER_CATALOG: StockEntry[] = [
   { key: 'tonic-water', name: 'Tonic water', group: 'Water', tint: '#E2EFF2', fizzy: true },
 ];
 
+/** The coffee station. Its own shelf, so none of it ever shows up as a spirit, mixer or water. */
+export const COFFEE_CATALOG: StockEntry[] = [
+  { key: 'espresso-beans', name: 'Espresso beans', group: 'Coffee', tint: '#5A3A22' },
+  { key: 'decaf-beans', name: 'Decaf beans', group: 'Coffee', tint: '#7A5236' },
+  { key: 'full-cream-milk', name: 'Full cream milk', group: 'Milk', tint: '#F7F3EA' },
+  { key: 'trim-milk', name: 'Trim milk', group: 'Milk', tint: '#EEF2F5' },
+  { key: 'oat-milk', name: 'Oat milk', group: 'Milk', tint: '#EADFC8' },
+  { key: 'almond-milk', name: 'Almond milk', group: 'Milk', tint: '#E9DCCB' },
+  { key: 'soy-milk', name: 'Soy milk', group: 'Milk', tint: '#EFE7D2' },
+  { key: 'lactose-free-milk', name: 'Lactose free milk', group: 'Milk', tint: '#F1EEE6' },
+  { key: 'chocolate', name: 'Drinking chocolate', group: 'Café', tint: '#7B4B32' },
+  { key: 'chai', name: 'Chai', group: 'Café', tint: '#C99D6C' },
+  { key: 'matcha', name: 'Matcha', group: 'Café', tint: '#9DB46B' },
+  { key: 'sugar', name: 'Sugar', group: 'Café', tint: '#F4F1EA' },
+  { key: 'vanilla-syrup', name: 'Vanilla syrup', group: 'Syrups', tint: '#E8D3A6' },
+  { key: 'caramel-syrup', name: 'Caramel syrup', group: 'Syrups', tint: '#C98A3E' },
+  { key: 'hazelnut-syrup', name: 'Hazelnut syrup', group: 'Syrups', tint: '#A9733F' },
+];
+
+/** Coffee lines that are on and not run out. Null means the full menu is open, so anything goes. */
+export function coffeeStock(items: BarItem[], fullMenu: boolean): Set<string> | null {
+  if (fullMenu) {
+    // Full menu: everything is on unless the bar switched a line off or it has run out.
+    const off = new Set(items.filter((item) => item.kind === 'coffee' && (item.guest_disabled || item.quantity === 0)).map((item) => item.item_key));
+    return new Set(COFFEE_CATALOG.map((entry) => entry.key).filter((key) => !off.has(key)));
+  }
+  return new Set(items.filter((item) => item.kind === 'coffee' && item.available && inStock(item)).map((item) => item.item_key));
+}
+
 /** Anything the bar team typed in themselves. A warm amber reads as "spirit" without claiming one. */
 export const DEFAULT_TINT = '#C08A3E';
 
 const STOCK_BY_KEY = new Map<string, StockEntry>(
-  [...ALCOHOL_CATALOG, ...MIXER_CATALOG, ...WATER_CATALOG].map((entry) => [entry.key, entry]),
+  [...ALCOHOL_CATALOG, ...MIXER_CATALOG, ...WATER_CATALOG, ...COFFEE_CATALOG].map((entry) => [entry.key, entry]),
 );
 
 export function tintFor(itemKey: string) {
@@ -222,6 +252,7 @@ export const CATALOGS: Record<Exclude<BarKind, 'cocktail'>, StockEntry[]> = {
   alcohol: ALCOHOL_CATALOG,
   mixer: MIXER_CATALOG,
   water: WATER_CATALOG,
+  coffee: COFFEE_CATALOG,
 };
 
 export const STRENGTH_LABELS: Record<DrinkStrength, string> = {
@@ -259,9 +290,12 @@ function recipeToDrink(recipe: Recipe): MenuDrink {
  * off. Absence of a row means "yes, if we can make it" — so stocking gin and tonic is enough, and
  * pulling the gin & tonic line is a single deliberate switch.
  */
-export function buildBarMenu(items: BarItem[], fullMenu = false): BarMenu {
+export function buildBarMenu(items: BarItem[], fullMenu = false, showDepleted = false): BarMenu {
+  const visible = (item: BarItem) => item.available && (showDepleted || inStock(item));
+  const stockedKeys = (ingredients: BarItem[]) => new Set(ingredients.filter(inStock).map((item) => item.item_key));
   if (fullMenu) {
     const eventId = items[0]?.event_id ?? '';
+    const byKey = new Map(items.map((item) => [`${item.kind}:${item.item_key}`, item]));
     const disabled = new Set(items.filter((item) => item.guest_disabled).map((item) => `${item.kind}:${item.item_key}`));
     const catalogItems = (kind: Exclude<BarKind, 'cocktail'>, entries: StockEntry[]) => entries
       .filter((entry) => !disabled.has(`${kind}:${entry.key}`))
@@ -276,29 +310,31 @@ export function buildBarMenu(items: BarItem[], fullMenu = false): BarMenu {
       guest_disabled: false,
       custom: false,
       position,
-      quantity: null,
-      }));
+      quantity: byKey.get(`${kind}:${entry.key}`)?.quantity ?? null,
+      }))
+      .filter(visible);
     const catalogKeys = new Set([...ALCOHOL_CATALOG, ...MIXER_CATALOG, ...WATER_CATALOG].map((entry) => entry.key));
-    const custom = items.filter((item) => item.custom && inStock(item) && (item.kind === 'cocktail' || !catalogKeys.has(item.item_key)));
+    const custom = items.filter((item) => item.custom && !item.guest_disabled && visible(item) && (item.kind === 'cocktail' || !catalogKeys.has(item.item_key)));
     const pours = [...catalogItems('alcohol', ALCOHOL_CATALOG), ...custom.filter((item) => item.kind === 'alcohol')];
     const mixers = [...catalogItems('mixer', MIXER_CATALOG), ...custom.filter((item) => item.kind === 'mixer')];
     const waters = [...catalogItems('water', WATER_CATALOG), ...custom.filter((item) => item.kind === 'water')];
-    const stocked = new Set([...pours, ...mixers, ...waters].map((item) => item.item_key));
+    const stocked = stockedKeys([...pours, ...mixers, ...waters]);
     const houseCocktails = custom
       .filter((item) => item.kind === 'cocktail')
       .map<MenuDrink>((item) => ({ key: item.item_key, name: item.name, alcohol: null, mixer: item.detail, strength: 'standard', detail: item.detail, tint: DEFAULT_TINT }));
+    const depleted = new Set(items.filter((item) => item.kind !== 'cocktail' && item.quantity === 0).map((item) => item.item_key));
     const cocktails = COCKTAIL_CATALOG
       .filter((recipe) => !disabled.has(`cocktail:${recipe.key}`))
-      .map(recipeToDrink);
+      .map((recipe) => ({ ...recipeToDrink(recipe), outOfStock: recipe.needs.some((key) => depleted.has(key)) }))
+      .filter((recipe) => showDepleted || !recipe.outOfStock);
     return { pours, mixers, waters, cocktails: [...houseCocktails, ...cocktails], stocked };
   }
 
-  // A counted line that has run out is off the menu without anyone having to remember to switch it.
-  const live = items.filter((item) => (item.kind === 'cocktail' ? item.available : inStock(item)));
+  const live = items.filter((item) => item.kind === 'cocktail' ? item.available : visible(item));
   const pours = live.filter((item) => item.kind === 'alcohol');
   const mixers = live.filter((item) => item.kind === 'mixer');
   const waters = live.filter((item) => item.kind === 'water');
-  const stocked = new Set([...pours, ...mixers, ...waters].map((item) => item.item_key));
+  const stocked = stockedKeys([...pours, ...mixers, ...waters]);
   const pulled = new Set(items.filter((item) => item.kind === 'cocktail' && !item.available).map((item) => item.item_key));
 
   // Only the bar's own inventions are listed straight from the table. Catalog rows exist purely to
@@ -306,9 +342,10 @@ export function buildBarMenu(items: BarItem[], fullMenu = false): BarMenu {
   const houseCocktails = live
     .filter((item) => item.kind === 'cocktail' && item.custom)
     .map<MenuDrink>((item) => ({ key: item.item_key, name: item.name, alcohol: null, mixer: item.detail, strength: 'standard', detail: item.detail, tint: DEFAULT_TINT }));
+  const listed = new Set([...pours, ...mixers, ...waters].map((item) => item.item_key));
   const poured = COCKTAIL_CATALOG
-    .filter((recipe) => !pulled.has(recipe.key) && recipe.needs.every((need) => stocked.has(need)))
-    .map(recipeToDrink);
+    .filter((recipe) => !pulled.has(recipe.key) && recipe.needs.every((need) => listed.has(need)))
+    .map((recipe) => ({ ...recipeToDrink(recipe), outOfStock: !recipe.needs.every((need) => stocked.has(need)) }));
 
   return { pours, mixers, waters, cocktails: [...houseCocktails, ...poured], stocked };
 }
@@ -324,9 +361,14 @@ export function makeableCocktails(items: BarItem[], fullMenu = false) {
     .map((recipe) => ({ ...recipeToDrink(recipe), on: !pulled.has(recipe.key) }));
 }
 
-/** Names a built drink the way a bartender would call it out. */
-export function nameBuiltDrink(pour: string | null, mixer: string | null, mixerKey?: string) {
+/** Names a built drink the way a bartender would call it out: "Vodka & coke", "Vodka, coke & lemonade". */
+export function nameBuiltDrink(pour: string | null, mixer: string | null, mixerKey?: string, mixer2?: string | null) {
   if (pour && mixerKey === ICE) return `${pour}, on the rocks`;
+  if (mixer && mixer2) {
+    const named = pour ? `${pour}, ${mixer.toLowerCase()} & ${mixer2.toLowerCase()}` : `${mixer} & ${mixer2.toLowerCase()}`;
+    // Tickets hold 60 characters; the ingredients still list both mixers in full.
+    return named.length <= 60 ? named : `${(pour ?? mixer).slice(0, 44)} with 2 mixers`;
+  }
   if (pour && mixer) return `${pour} & ${mixer.toLowerCase()}`;
   if (pour) return `${pour}, neat`;
   if (mixer) return mixer;
@@ -334,10 +376,23 @@ export function nameBuiltDrink(pour: string | null, mixer: string | null, mixerK
 }
 
 /** True when the bar still holds everything a past order needed, so it can be sent again as-is. */
-export function isReorderable(drink: { drink_name: string; alcohol: string | null; mixer: string | null }, menu: BarMenu) {
+export function isReorderable(drink: { drink_name: string; alcohol: string | null; mixer: string | null; mixer_2?: string | null }, menu: BarMenu) {
   const held = (value: string | null, pool: BarItem[]) =>
-    !value || pool.some((item) => item.name.toLowerCase() === value.toLowerCase());
+    !value || pool.some((item) => inStock(item) && item.name.toLowerCase() === value.toLowerCase());
   const same = (left: string | null, right: string | null) => (left?.trim().toLowerCase() ?? '') === (right?.trim().toLowerCase() ?? '');
-  if (menu.cocktails.some((cocktail) => same(cocktail.name, drink.drink_name) && same(cocktail.alcohol, drink.alcohol) && same(cocktail.mixer, drink.mixer))) return true;
-  return held(drink.alcohol, menu.pours) && held(drink.mixer, [...menu.mixers, ...menu.waters]);
+  const matches = (cocktail: MenuDrink) => same(cocktail.name, drink.drink_name) && same(cocktail.alcohol, drink.alcohol) && same(cocktail.mixer, drink.mixer);
+  const recipe = drink.mixer_2 ? undefined : menu.cocktails.find(matches);
+  if (recipe) return !recipe.outOfStock;
+  if (!drink.mixer_2 && COCKTAIL_CATALOG.some((cocktail) => same(cocktail.name, drink.drink_name) && same(cocktail.spirit, drink.alcohol) && same(cocktail.mix, drink.mixer))) return false;
+  return held(drink.alcohol, menu.pours) && held(drink.mixer, [...menu.mixers, ...menu.waters]) && held(drink.mixer_2 ?? null, [...menu.mixers, ...menu.waters]);
+}
+
+/** Every mixer in a drink, in order: the first and the optional second. */
+export function drinkMixers(drink: { mixer: string | null; mixer_2?: string | null }) {
+  return [drink.mixer, drink.mixer_2].filter((value): value is string => Boolean(value?.trim()));
+}
+
+/** The ingredient line under a drink: "Vodka · Coke · Lemonade". */
+export function drinkSpec(drink: { alcohol: string | null; mixer: string | null; mixer_2?: string | null }, separator = ' · ') {
+  return [drink.alcohol, ...drinkMixers(drink)].filter(Boolean).join(separator);
 }

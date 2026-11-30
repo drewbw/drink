@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { claimShowcase, finishShowcase, POPUP_SHOWCASE, showcaseTurn } from '../lib/devShowcase';
 import { useCallback, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -35,10 +36,11 @@ export function PremiumNotice() {
     let clearFor = 0;
     const tick = () => {
       if (cancelled) return;
-      const clear = navigation.isFocused() && AppState.currentState === 'active' && !isAnyModalPresented() && !getDialog();
+      const clear = navigation.isFocused() && AppState.currentState === 'active' && !isAnyModalPresented() && !getDialog() && (!POPUP_SHOWCASE || showcaseTurn('premium'));
       clearFor = clear ? clearFor + TICK_MS : 0;
       if (clearFor >= SETTLE_MS) {
         decided.current = true;
+        claimShowcase('premium');
         setVisible(true);
         return;
       }
@@ -48,7 +50,7 @@ export function PremiumNotice() {
       const id = (await getSessionUser().catch(() => null))?.data.user?.id;
       if (cancelled || !id) return;
       // A storage failure counts as seen: never risk showing it on every launch.
-      const seen = await AsyncStorage.getItem(SEEN_KEY + id).catch(() => 'error');
+      const seen = POPUP_SHOWCASE ? null : await AsyncStorage.getItem(SEEN_KEY + id).catch(() => 'error');
       if (cancelled) return;
       if (seen) { decided.current = true; return; }
       userId.current = id;
@@ -61,6 +63,7 @@ export function PremiumNotice() {
   const close = () => {
     if (!visible) return;
     setVisible(false);
+    finishShowcase('premium');
     if (userId.current) void AsyncStorage.setItem(SEEN_KEY + userId.current, String(Date.now())).catch(() => undefined);
   };
 
@@ -70,10 +73,9 @@ export function PremiumNotice() {
       <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 10 }]}>
         <SheetGrip style={s.grip} />
         <View style={s.badge}><Ionicons name="diamond-outline" size={24} color={colors.inverse} /></View>
-        <Text style={s.eyebrow}>ATTENTION</Text>
-        <Text accessibilityRole="header" style={s.title}>Introducing Premium</Text>
+        <Text accessibilityRole="header" style={s.title}>Introducing Platinum</Text>
         <Text style={s.body}>
-          Keeping drink2 running costs more every month. To keep the app fast, reliable and improving, we’ve introduced a Premium plan for our newest top features.
+          Keeping drink2 running costs more every month. To keep the app fast, reliable and improving, we’ve introduced Platinum for our newest top features.
         </Text>
         <Text style={s.thanks}>Thank you for being part of drink2.</Text>
         <Pressable accessibilityRole="button" onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined); close(); }} style={({ pressed }) => [s.button, pressed && s.buttonPressed]}>
@@ -89,8 +91,7 @@ const s = StyleSheet.create({
   sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 24, paddingTop: 10, backgroundColor: colors.canvas },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 22 },
   badge: { alignSelf: 'center', width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, marginTop: 6 },
-  eyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11, lineHeight: 15, letterSpacing: 1.6, textAlign: 'center', marginTop: 20 },
-  title: { color: colors.ink, fontFamily: fonts.bold, fontSize: 27, lineHeight: 34, letterSpacing: -.9, textAlign: 'center', marginTop: 6 },
+  title: { color: colors.ink, fontFamily: fonts.bold, fontSize: 27, lineHeight: 34, letterSpacing: -.9, textAlign: 'center', marginTop: 20 },
   body: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 12, paddingHorizontal: 6 },
   thanks: { color: colors.ink, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, textAlign: 'center', marginTop: 14 },
   button: { height: 54, borderRadius: 999, marginTop: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },

@@ -77,11 +77,68 @@ export function extractWineCentral(html: string, markdown: string, source: Sourc
     available: offer.availability.endsWith('/InStock'), public_single_purchase: true, online_price: true, price_quote: quote,
     reference_cents: source.allowed_host === 'www.liquorland.co.nz' ? liquorlandReference(html, product.name, Math.round(price * 100)) : undefined };
 }
+/** Australia. Shared by both AU adapters: the one Product record whose name is the expected bottle. */
+function structuredProduct(html: string, source: Source) {
+  const scripts = [...html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)];
+  const records = scripts.flatMap((script) => { try { const value = JSON.parse(script[1]); return Array.isArray(value) ? value : value['@graph'] ?? [value]; } catch { return []; } });
+  const product = records.find((p) => p && /Product/.test(p['@type']) && typeof p.name === 'string' && source.expected_names.some((name) => normalize(name) === normalize(p.name)));
+  if (!product) throw new Error('structured_product_missing');
+  const raw = product.offers;
+  const offers = Array.isArray(raw) ? raw : [raw];
+  if (offers.length !== 1 || !offers[0] || offers[0]['@type'] !== 'Offer') throw new Error('structured_offer_ambiguous');
+  const offer = offers[0];
+  if (offer.priceCurrency !== 'AUD') throw new Error('currency_mismatch');
+  if (!/^https?:\/\/schema.org\/(InStock|OutOfStock|SoldOut|LimitedAvailability)\s*$/.test(String(offer.availability ?? ''))) throw new Error('availability_unknown');
+  const price = Number(offer.price);
+  if (!Number.isFinite(price)) throw new Error('price_invalid');
+  const units = titleUnits(product.name);
+  if (units.size !== source.size_ml || units.pack !== source.pack_count) throw new Error('variant_mismatch');
+  return { product, offer, price };
+}
+
+/**
+ * Dan Murphy's (national online price). The product record carries the bottle price; the page's own pack
+ * picker must show the same "$48.80" for the single bottle, or the read is rejected.
+ */
+export function extractDanMurphys(html: string, source: Source): Extracted {
+  const { product, offer, price } = structuredProduct(html, source);
+  // Prices of $1,000 or more are shown with a thousands comma ("$1,049.00").
+  const [dollars, cents] = price.toFixed(2).split('.');
+  const amount = `${dollars.replace(/\B(?=(\d{3})+(?!\d))/g, ',?')}\\.${cents}`;
+  // The quote is the price exactly as the page shows it, so the evidence check finds it in the markup.
+  const shown = new RegExp(`class="pack__price[^"]*"[^>]*>\\s*(\\$${amount})\\s*<`).exec(html);
+  if (!shown) throw new Error('price_evidence_missing');
+  return { name: product.name, price, currency: 'AUD', size_ml: source.size_ml, pack_count: source.pack_count,
+    available: /InStock|LimitedAvailability/.test(offer.availability), public_single_purchase: true, online_price: true, price_quote: shown[1] };
+}
+
+/**
+ * Liquorland and First Choice (Coles). The product record carries the price; the main product block of the
+ * page must show it on its own line ("$49" or "$49.50"), and a "Was $59.00" becomes the reference price.
+ */
+export function extractColesLiquor(html: string, markdown: string, source: Source): Extracted {
+  const { product, offer, price } = structuredProduct(html, source);
+  const start = markdown.search(/^# /m);
+  if (start < 0) throw new Error('product_heading_missing');
+  const main = markdown.slice(start).split(/## Product Details|You may also like|Related products|Similar products/i)[0];
+  const cents = Math.round(price * 100);
+  const line = main.split('\n').map((value) => value.trim()).find((value) => /^\$[\d,]+(?:\.\d{2})?$/.test(value) && Math.round(Number(value.slice(1).replace(/,/g, '')) * 100) === cents);
+  if (!line) throw new Error('price_evidence_missing');
+  if (/member\s*(?:only|price)|flybuys\s*price/i.test(main)) throw new Error('conditional_price');
+  const was = main.match(/Was Price reduced from\s+\$([\d,]+(?:\.\d{2})?)/i);
+  const reference = was ? Math.round(Number(was[1].replace(/,/g, '')) * 100) : undefined;
+  return { name: product.name, price, currency: 'AUD', size_ml: source.size_ml, pack_count: source.pack_count,
+    available: /InStock|LimitedAvailability/.test(offer.availability), public_single_purchase: true, online_price: true, price_quote: line,
+    reference_cents: reference && reference > cents && reference <= 999999 ? reference : undefined };
+}
+
+export const AU_HOSTS = ['www.danmurphys.com.au', 'www.liquorland.com.au', 'www.firstchoiceliquor.com.au'];
+
 export function validateSource(source: Source) {
   const url = new URL(source.url);
   if (url.protocol !== 'https:' || url.hostname !== source.allowed_host || url.username || url.password || url.port) throw new Error('source_not_allowed');
   // Hard allowlist keeps administrative URL mistakes away from internal networks.
-  if (!['bigbarrel.co.nz', 'www.liquorland.co.nz', 'www.winecentral.co.nz', 'thirstyliquorpapakura.co.nz'].includes(url.hostname)) throw new Error('retailer_not_supported');
+  if (!['bigbarrel.co.nz', 'www.liquorland.co.nz', 'www.winecentral.co.nz', 'thirstyliquorpapakura.co.nz', ...AU_HOSTS].includes(url.hostname)) throw new Error('retailer_not_supported');
 }
 export function validateExtraction(value: unknown, markdown: string, source: Source): Extracted & { cents: number } {
   if (!value || typeof value !== 'object') throw new Error('extraction_missing');

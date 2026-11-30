@@ -162,6 +162,13 @@
             "com.facebook.orca"
           ]
         }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "drink2 uses the microphone so you can order a drink or update stock by voice.",
+          "speechRecognitionPermission": "drink2 turns what you say into a drink order or a stock update."
+        }
       ]
     ],
     "extra": {

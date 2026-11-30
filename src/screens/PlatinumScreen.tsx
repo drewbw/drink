@@ -11,9 +11,10 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { IconButton, SpringPressable } from '../components/Motion';
 import { PlatinumBadge } from '../components/PlatinumBadge';
 import { PlatinumPass } from '../components/PlatinumPass';
+import { PlatinumCelebration } from '../components/PlatinumCelebration';
 import { AppAlert as Alert } from '../lib/dialogs';
 import {
-  getPlatinumPrice, manageSubscription, PLATINUM_FALLBACK_PRICE, purchasePlatinum, purchasesAvailable, restorePlatinum, usePlatinum, type PlatinumStatus,
+  getPlatinumPrice, manageSubscription, PLATINUM_FALLBACK_PRICE, purchasePlatinum, purchasesAvailable, restorePlatinum, syncPlatinum, usePlatinum, type PlatinumStatus,
 } from '../lib/platinum';
 import { getMyProfile } from '../lib/profile';
 import { goBackSafely } from '../navigation/actions';
@@ -25,6 +26,7 @@ type Perk = { icon: keyof typeof Ionicons.glyphMap | 'platinum'; title: string }
 
 // Only what is live today. Add a perk here when it ships, never before.
 const PERKS: Perk[] = [
+  { icon: 'mic-outline', title: 'Voice to drink' },
   { icon: 'trending-up-outline', title: 'Price market' },
   { icon: 'scan-outline', title: 'AI bar scan' },
   { icon: 'podium-outline', title: 'Global leaderboard' },
@@ -40,18 +42,28 @@ const formatDate = (iso: string) => {
 };
 
 export function PlatinumScreen({ navigation }: Props) {
-  const { platinum } = usePlatinum();
+  const { platinum, refresh } = usePlatinum();
   const [price, setPrice] = useState(PLATINUM_FALLBACK_PRICE);
   const [busy, setBusy] = useState<'buy' | 'restore' | null>(null);
   const [name, setName] = useState('');
   const [memberId, setMemberId] = useState<string | undefined>(undefined);
   const [exporting, setExporting] = useState<'save' | 'share' | null>(null);
   const [saved, setSaved] = useState(false);
+  const [celebrate, setCelebrate] = useState(false);
   const cardRef = useRef<ViewInstance>(null);
   const cardSize = useRef({ width: 0, height: 0 });
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const member = platinum?.active === true;
-  const paying = member && platinum?.store !== 'referral' && platinum?.store !== 'manual';
+  // Only store subscriptions can be managed or cancelled in Google Play; referral, promotional and manual time can't.
+  const paying = member && (platinum?.store === 'play_store' || platinum?.store === 'app_store' || platinum?.store === 'stripe');
+
+  // Opening the page without Platinum: check with the store once, in case a purchase's webhook went missing.
+  const checked = useRef(false);
+  useEffect(() => {
+    if (checked.current || !platinum || platinum.active || !purchasesAvailable()) return;
+    checked.current = true;
+    void syncPlatinum().then(() => refresh());
+  }, [platinum, refresh]);
 
   useEffect(() => {
     let alive = true;
@@ -107,7 +119,7 @@ export function PlatinumScreen({ navigation }: Props) {
       const outcome = await purchasePlatinum();
       if (outcome === 'subscribed') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-        Alert.alert('Welcome to Platinum', 'The price market, AI bar scan, leaderboard and blue diamond are unlocked.');
+        setCelebrate(true);
       } else if (outcome === 'pending') {
         Alert.alert('Almost there', 'Google Play confirmed your subscription. Platinum will unlock within a minute.');
       }
@@ -199,6 +211,7 @@ export function PlatinumScreen({ navigation }: Props) {
         </View>
         <Text style={s.legal}>Billed monthly by Google Play. Renews until you cancel, at least 24 hours before renewal.</Text>
       </View> : null}
+    <PlatinumCelebration visible={celebrate} onClose={() => setCelebrate(false)} />
   </SafeAreaView>;
 }
 

@@ -73,6 +73,7 @@
     "typecheck": "tsc --noEmit",
     "test:production": "node scripts/production-regressions.cjs",
     "test:prices": "node scripts/price-market-regressions.cjs",
+    "test:referrals": "node scripts/referral-regressions.cjs",
     "test:web": "node scripts/web-order-regressions.cjs",
     "test:moments": "node scripts/moments-regressions.cjs",
     "sync:web-assets": "node scripts/sync-web-menu.cjs"

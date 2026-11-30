@@ -7,6 +7,7 @@ import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-na
 import Reanimated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { useReducedMotion } from '../lib/motionPreferences';
+import { finishShowcase, openWhenClear, POPUP_SHOWCASE, useShowcaseTurn } from '../lib/devShowcase';
 import { colors, fonts } from '../theme';
 import { SpringPressable } from './Motion';
 import { SmoothModal } from './SmoothModal';
@@ -25,7 +26,7 @@ const COPY: Record<Variant, { kicker: string; title: string; body: string; accen
   },
   elite: {
     kicker: 'CONGRATULATIONS', title: 'You’re Elite.',
-    body: 'You’ve reached the highest rank on drink2. The Elite badge now shows on your profile.',
+    body: 'A thousand serves poured. You’ve reached the highest rank on drink2, and there’s nowhere left to climb.',
     accent: '#3F5F86', halo: '#E3EBF4', wash: '#EEF3F8',
     confetti: ['#11110F', '#3F5F86', '#9DB5D1', '#C6D6E8', '#6F706B', '#DCE7F2'],
   },
@@ -55,7 +56,15 @@ export function EliteCelebration({ userId, elite, onViewProfile }: { userId: str
 function Celebration({ variant, userId, qualifies, onViewProfile }: { variant: Variant; userId: string | null | undefined; qualifies: boolean; onViewProfile?: () => void }) {
   const [open, setOpen] = useState(false);
 
+  const turn = useShowcaseTurn(variant);
   useEffect(() => {
+    // Dev showcase: celebrate on every reload, in turn, whether or not this account qualifies.
+    if (!POPUP_SHOWCASE || !turn || !userId) return;
+    return openWhenClear(variant, () => setOpen(true));
+  }, [turn, userId, variant]);
+
+  useEffect(() => {
+    if (POPUP_SHOWCASE) return;
     const keyFor = variant === 'elite' ? eliteKey : storageKey;
     const claimedSet = variant === 'elite' ? eliteClaimed : claimed;
     if (!qualifies || !userId || claimedSet.has(userId)) return;
@@ -69,7 +78,7 @@ function Celebration({ variant, userId, qualifies, onViewProfile }: { variant: V
     return () => { active = false; };
   }, [qualifies, userId, variant]);
 
-  const close = () => setOpen(false);
+  const close = () => { setOpen(false); finishShowcase(variant); };
   const [sheetTop, setSheetTop] = useState<number | null>(null);
   return <SmoothModal motion="sheet" scrimColor="#0B12204D" onRequestClose={close} statusBarTranslucent visible={open}>
     <View style={styles.backdrop}>
@@ -148,7 +157,7 @@ const styles = StyleSheet.create({
   halo: { position: 'absolute', width: 132, height: 132, borderRadius: 66, backgroundColor: '#D8E8FF' },
   badgeShadow: { shadowColor: BLUE, shadowOpacity: .35, shadowRadius: 16, shadowOffset: { width: 0, height: 8 } },
   kicker: { color: BLUE, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 2, marginTop: 14 },
-  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 32, lineHeight: 44, letterSpacing: -1.4, marginTop: 6, textAlign: 'center' },
+  title: { color: colors.ink, fontFamily: fonts.bold, fontSize: 27, lineHeight: 34, letterSpacing: -.9, marginTop: 8, textAlign: 'center' },
   body: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, textAlign: 'center', marginTop: 6, maxWidth: 290 },
   actions: { alignSelf: 'stretch', flexDirection: 'row', gap: 8, marginTop: 24 },
   primarySlot: { flex: 1.4 },
