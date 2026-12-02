@@ -115,7 +115,10 @@ export async function waitForPlatinum(timeoutMs = 20000): Promise<boolean> {
 let purchasesModule: typeof PurchasesType | null | undefined;
 function loadPurchases(): typeof PurchasesType | null {
   if (purchasesModule !== undefined) return purchasesModule;
-  const expoGo = Constants.executionEnvironment === 'storeClient';
+  // Expo Go can't take a Play payment. Detected the same ways the RevenueCat SDK does (its own check is the ExpoGo
+  // module), so it's never configured there: no "Error configuring Purchases" in development.
+  const expoGo = Constants.executionEnvironment === 'storeClient' || Constants.appOwnership === 'expo'
+    || Boolean((globalThis as { expo?: { modules?: { ExpoGo?: unknown } } }).expo?.modules?.ExpoGo);
   if (expoGo || Platform.OS !== 'android' || !REVENUECAT_ANDROID_KEY) return (purchasesModule = null);
   try {
     // Required lazily so Expo Go and builds without the native module never load it.

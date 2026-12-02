@@ -42,7 +42,12 @@ function load(file, deps = {}, globals = {}) {
 }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let passed = 0;
-const test = async (name, run) => { await run(); passed++; console.log('PASS', name); };
+// A failing test is reported and the rest still run, so one stale test can't hide the ones after it.
+const failures = [];
+async function test(name, run) {
+  try { await run(); passed++; console.log(`PASS ${name}`); }
+  catch (error) { failures.push(name); console.log(`FAIL ${name}\n  ${String(error?.stack ?? error).split('\n').slice(0, 4).join('\n  ')}`); }
+}
 const native = { View: 'View', Text: 'Text', Pressable: 'Pressable', TextInput: 'TextInput', ActivityIndicator: 'ActivityIndicator', ScrollView: 'ScrollView', FlatList: ({ data, renderItem }) => React.createElement('List', null, data.map((item, index) => React.createElement(React.Fragment, { key: index }, renderItem({ item, index })))),
   TurboModuleRegistry: { get: () => null }, AccessibilityInfo: { isScreenReaderEnabled: async () => true, addEventListener: () => ({ remove() {} }) },
   PixelRatio: { get: () => 3 }, StyleSheet: { create: (value) => value, flatten: (value) => value, absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'android', Version: 35 }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } };
@@ -50,9 +55,19 @@ native.useWindowDimensions = () => ({ width: 360, height: 720, fontScale: 1 });
 native.Dimensions = native.Dimensions ?? { get: () => ({ width: 360, height: 720, scale: 3, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };
 native.Modal = native.Modal ?? 'Modal';
 native.Easing = native.Easing ?? { bezier: () => 'bezier', out: (v) => v, in: (v) => v, inOut: (v) => v, cubic: 'cubic', linear: 'linear', ease: 'ease', quad: 'quad' };
-native.Animated = { Value: class { constructor(value) { this.value = value; } setValue(value) { this.value = value; } interpolate() { return this.value; } }, View: 'AnimatedView', FlatList: native.FlatList, event: () => () => {}, spring: () => ({ start() {}, stop() {} }) };
+native.Animated = { Value: class { constructor(value) { this.value = value; } setValue(value) { this.value = value; } interpolate() { return this.value; } stopAnimation(callback) { callback?.(this.value); } }, View: 'AnimatedView', FlatList: native.FlatList, event: () => () => {}, spring: () => ({ start() {}, stop() {} }), timing: () => ({ start() {}, stop() {} }), parallel: () => ({ start() {}, stop() {} }) };
+// Moments sheets measure the keyboard themselves (useKeyboardInset).
+native.Keyboard = { addListener: () => ({ remove() {} }), dismiss() {} };
+// A build without the optional Drink2SystemBars module (Expo Go, older binaries): setNavigationBarContrast is a no-op.
+native.NativeModules = {};
 native.PanResponder = { create: handlers => ({ panHandlers: handlers }) };
-const base = { '../components/MotionSurface': {MotionSurface:'View'}, '../components/MomentEmojiPicker': {MomentEmojiPicker:'EmojiPicker'}, react: React, 'expo-status-bar': { StatusBar: 'StatusBar' }, '../components/SmoothModal': { ModalPresence: ({ children }) => children }, 'expo-image': { Image: { prefetch: async () => true } }, '../lib/motionPreferences': { useReducedMotion: () => true }, '../components/MomentUploadProgress': { MomentUploadProgress: 'UploadProgress' }, '../components/MomentSendCelebration': { MomentSendCelebration: 'Celebration' }, '../components/MomentReactionBurst': { MomentReactionBurst: 'ReactionBurst' }, '../components/MomentGallery': { MomentGallery: 'Gallery' }, 'expo-linear-gradient': { LinearGradient: 'Gradient' }, 'react-native': native, '@expo/vector-icons': { Ionicons: 'Icon' }, 'react-native-safe-area-context': { SafeAreaView: 'SafeArea', useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, '@react-navigation/native': { useIsFocused: () => true, useFocusEffect: (cb) => React.useEffect(cb, [cb]) }, 'expo-haptics': { impactAsync: async () => {}, ImpactFeedbackStyle: { Light: 'light' } }, '../components/ProfileAvatar': { ProfileAvatar: 'Avatar' }, '../components/MomentSheets': { MomentActivitySheet: 'ActivitySheet', MomentSettingsSheet: 'SettingsSheet', MomentSheet: 'Sheet', momentSheetStyles: {} }, '../lib/momentWidget': { syncMomentWidget: async () => {} }, '../lib/friends': { getFriends: async () => [] }, '../lib/supabase': { supabase: null, getSessionUser: async () => ({ data: { user: { id: 'reader' } } }) }, '../lib/dialogs': { AppAlert: { alert() {} } } };
+const base = { '../components/MotionSurface': {MotionSurface:'View'}, '../components/MomentEmojiPicker': {MomentEmojiPicker:'EmojiPicker'}, react: React, 'expo-status-bar': { StatusBar: 'StatusBar' }, '../components/SmoothModal': { ModalPresence: ({ children }) => children }, 'expo-image': { Image: { prefetch: async () => true } }, '../lib/motionPreferences': { useReducedMotion: () => true, isReducedMotionEnabled: () => true }, '../components/MomentUploadProgress': { MomentUploadProgress: 'UploadProgress' }, '../components/MomentSendCelebration': { MomentSendCelebration: 'Celebration' }, '../components/MomentReactionBurst': { MomentReactionBurst: 'ReactionBurst' }, '../components/MomentGallery': { MomentGallery: 'Gallery' }, 'expo-linear-gradient': { LinearGradient: 'Gradient' }, 'react-native': native, '@expo/vector-icons': { Ionicons: 'Icon', MaterialCommunityIcons: 'MaterialIcon' }, 'react-native-safe-area-context': { SafeAreaView: 'SafeArea', useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, '@react-navigation/native': { useIsFocused: () => true, useFocusEffect: (cb) => React.useEffect(cb, [cb]), useRoute: () => ({ key: 'moments-route', name: 'Moments' }), StackActions: { pop: (count = 1) => ({ type: 'POP', payload: { count } }) } }, 'expo-haptics': { impactAsync: async () => {}, ImpactFeedbackStyle: { Light: 'light' } }, '../components/ProfileAvatar': { ProfileAvatar: 'Avatar' }, '../components/MomentSheets': { MomentActivitySheet: 'ActivitySheet', MomentSettingsSheet: 'SettingsSheet', MomentSheet: 'Sheet', momentSheetStyles: {} }, '../lib/momentWidget': { syncMomentWidget: async () => {} }, '../lib/friends': { getFriends: async () => [] }, '../lib/supabase': { supabase: null, getSessionUser: async () => ({ data: { user: { id: 'reader' } } }) }, '../lib/dialogs': { AppAlert: { alert() {} } } };
+// Moments is a page in the Android Mix · Home · Moments pager (SwipePage): it listens for focus and removal, checks
+// focus on mount (preloading when parked) and reads the stack. By default it sits directly on Home.
+const momentsNavigation = (overrides = {}) => ({ addListener: () => () => {}, isFocused: () => true, canGoBack: () => true, dispatch() {}, goBack() {}, navigate() {},
+  getState: () => ({ key: 'stack', index: 1, routes: [{ key: 'home-route', name: 'Home' }, { key: 'moments-route', name: 'Moments' }], routeNames: ['Home', 'Moments'] }), ...overrides });
+// Reaction buttons launch their burst from the tapped point, so presses carry the touch position.
+const tap = { nativeEvent: { pageX: 320, pageY: 480 } };
 const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: 'photo', media_url: 'https://media', thumbnail_url: 'https://thumb', published_at: new Date().toISOString(), expires_at: new Date(Date.now() + 100000).toISOString(), caption: 'Right here', preset: 'here', is_mine: false, can_react: true, seen_at: null, my_reaction: null };
 (async () => {
   await test('cached film resources become ready without an SVG load event', async () => {
@@ -314,7 +329,10 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     const moments = { getMoments: async (mode) => { requests.push(mode); return { posts: [], hasMore: false }; }, getMomentSettings: async () => ({ recent_emoji: [], relations: [] }), getMomentSummary: async () => ({ streak: 0, unseen: 0 }) };
     const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', { ...base, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: 'Media' } });
     const resets = [];
-    const navigation = { goBack() { throw Error('Home must not pop an unrelated previous screen'); }, navigate() {}, reset: (state) => resets.push(state), getState: () => ({ routeNames: ['Home', 'Moments'] }) }; let tree;
+    // The link opened Moments over an unrelated screen (no Home beneath it): Home resets to a fresh Home root.
+    const unrelated = () => { throw Error('Home must not pop an unrelated previous screen'); };
+    const navigation = momentsNavigation({ goBack: unrelated, popTo: unrelated, replace: unrelated, reset: (state) => resets.push(state),
+      getState: () => ({ key: 'stack', index: 1, routes: [{ key: 'profile-route', name: 'Profile' }, { key: 'moments-route', name: 'Moments' }], routeNames: ['Home', 'Moments'] }) }); let tree;
     await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation, route: { params: { mode: 'library' } } })); await pause(5); });
     await act(async () => { tree.update(React.createElement(MomentsScreen, { navigation, route: { params: { postId: 'friend-post', refreshKey: 1 } } })); await pause(5); });
     assert.equal(requests.at(-1), 'feed');
@@ -334,7 +352,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     const deps = { ...base, 'react-native': listNative, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: (props) => { mediaReady = props.onReady; return React.createElement('Media', props); } } };
     const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', deps);
     let tree;
-    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: { goBack() {}, navigate() {} }, route: { params: {} } })); await pause(5); });
+    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: momentsNavigation(), route: { params: {} } })); await pause(5); });
     await act(async () => { const layout = tree.root.findAll((node) => node.props.onLayout)[0]; layout.props.onLayout({ nativeEvent: { layout: { height: 600 } } }); });
     await act(async () => { viewable({ viewableItems: [] }); await pause(950); });
     assert.equal(receipts, 0, 'unloaded media cannot mark seen');
@@ -351,10 +369,16 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     const moments = { getMoments: async () => ({ posts: [post, own], hasMore: false }), getMomentSettings: async () => ({ recent_emoji: [], relations: [] }), getMomentSummary: async () => ({ streak: 0, unseen: 1 }) };
     const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', { ...base, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: 'Media' } });
     let tree;
-    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: { goBack() {}, navigate: (...args) => calls.push(args) }, route: { params: {} } })); await pause(5); });
+    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: momentsNavigation({ navigate: (...args) => calls.push(args) }), route: { params: {} } })); await pause(5); });
     await act(async () => tree.root.findAll((node) => node.props.onLayout)[0].props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
     await act(async () => tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === "Open Friend's profile").props.onPress());
-    assert.equal(tree.root.findAllByType('Pressable').filter((node) => node.props.accessibilityLabel === 'Open your profile').length, 0, 'offscreen authors do not appear in the top header');
+    // Each sender line rides on its own card (offscreen with its post); the fixed top header carries no author at all.
+    const author = (label) => tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === label);
+    const topHeader = tree.root.findByProps({ accessibilityLabel: 'Home' }).parent;
+    assert.equal(topHeader.findAll((node) => /^Open .*profile/.test(node.props.accessibilityLabel ?? '')).length, 0, 'offscreen authors do not appear in the top header');
+    const cardOf = (node) => { for (let at = node.parent; at; at = at.parent) if (at.props.post && 'height' in at.props) return at.props.post.id; return null; };
+    assert.equal(cardOf(author("Open Friend's profile")), post.id, 'a sender line belongs to its own post');
+    assert.equal(cardOf(author('Open your profile')), own.id, 'your own name only appears on your own (offscreen) card');
     await act(async () => tree.root.findAll((node) => typeof node.props.onViewableItemsChanged === 'function')[0].props.onViewableItemsChanged({ viewableItems: [{ item: own, isViewable: true }] }));
     await act(async () => tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === 'Open your profile').props.onPress());
     assert.equal(calls[0][0], 'Profile'); assert.equal(calls[0][1].profileId, 'author');
@@ -371,7 +395,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     const moments = { getMoments: async (mode) => { modes.push(mode); return { posts: [activeOwn, expiredOwn], hasMore: true }; }, getMomentSettings: async () => ({ recent_emoji: [], relations: [] }), getMomentSummary: async () => ({ streak: 1, unseen: 0 }), markMomentSeen: async () => { receipts++; } };
     const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', { ...base, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: 'Media' } });
     let tree;
-    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: { goBack() {}, navigate() {} }, route: { params: { mode: 'archive' } } })); await pause(5); });
+    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: momentsNavigation(), route: { params: { mode: 'archive' } } })); await pause(5); });
     await act(async () => tree.root.findAll((node) => node.props.onLayout)[0].props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
     assert.equal(modes[0], 'library');
     const gallery = tree.root.findByType('Gallery');
@@ -381,8 +405,11 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     await act(async () => gallery.props.onOpen(expiredOwn));
     const media = tree.root.findByType('Media');
     assert.equal(media.props.active, true);
-    await act(async () => { media.props.onReady(); await pause(950); });
-    assert.equal(receipts, 0);
+    // Load first, then wait in a separate act: updates inside one act only commit when it ends, so the view timer
+    // would otherwise never start before the check.
+    await act(async () => media.props.onReady());
+    await act(async () => { await pause(950); });
+    assert.equal(receipts, 0, 'your own archived post never creates a read receipt');
     await act(async () => tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === 'Back to archive').props.onPress());
     assert.equal(tree.root.findByType('Gallery').props.posts.length, 2);
     assert.equal(tree.root.findByType('Gallery').props.initialOffset, 240, 'returning preserves the gallery scroll position');
@@ -393,11 +420,12 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     const moments = { getMoments: async () => ({ posts: [post], hasMore: false }), getMomentSettings: async () => ({ recent_emoji: ['❤️', '🫶'], relations: [] }), getMomentSummary: async () => ({ streak: 0, unseen: 1 }), reactToMoment: () => { calls++; return new Promise((_r, fail) => { reject = fail; }); } };
     const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', { ...base, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: 'Media' } });
     let tree;
-    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: { goBack() {}, navigate() {} }, route: { params: {} } })); await pause(5); });
+    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: momentsNavigation(), route: { params: {} } })); await pause(5); });
     await act(async () => tree.root.findAll((node) => node.props.onLayout)[0].props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
-    assert.equal(tree.root.findAllByType('Pressable').filter((node) => node.props.accessibilityLabel?.startsWith('React ')).length, 3, 'the separate heart never consumes a recent emoji slot');
+    // Two quick emoji sit beside the heart (the comments button took the third slot); the heart never takes one of them.
+    assert.deepEqual(tree.root.findAllByType('Pressable').map((node) => node.props.accessibilityLabel).filter((label) => label?.startsWith('React ')), ['React 🫶', 'React 😂'], 'the separate heart never consumes a recent emoji slot');
     const heart = tree.root.findAll((node) => node.props.accessibilityLabel === 'Send heart reaction')[0];
-    await act(async () => { heart.props.onPress(); heart.props.onPress(); }); assert.equal(calls, 1);
+    await act(async () => { heart.props.onPress(tap); heart.props.onPress(tap); }); assert.equal(calls, 1);
     assert.equal(tree.root.findByType('ReactionBurst').props.emoji, '❤️', 'a guarded tap launches one matching burst');
     await act(async () => { reject(new Error('Network failed')); await pause(1); });
     assert.ok(tree.root.findAll((node) => node.props.accessibilityLabel === 'Send heart reaction').length);
@@ -405,23 +433,24 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     await act(async () => tree.unmount());
   });
   await test('reaction bursts follow the selected emoji and stale completion cannot dismiss a newer burst', async () => {
-    const writes = [];
-    const moments = { getMoments: async () => ({ posts: [post], hasMore: false }), getMomentSettings: async () => ({ recent_emoji: ['🔥'], relations: [] }), getMomentSummary: async () => ({ streak: 0, unseen: 1 }), reactToMoment: async (_id, value) => { writes.push(value); } };
+    const writes = []; let seenAfterReaction = 0;
+    const moments = { getMoments: async () => ({ posts: [post], hasMore: false }), getMomentSettings: async () => ({ recent_emoji: ['🔥'], relations: [] }), getMomentSummary: async () => ({ streak: 0, unseen: 1 }), reactToMoment: async (_id, value) => { writes.push(value); }, markMomentSeen: async () => { seenAfterReaction++; } };
     const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', { ...base, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: 'Media' } });
     let tree;
-    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: { goBack() {}, navigate() {} }, route: { params: {} } })); await pause(5); });
+    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: momentsNavigation(), route: { params: {} } })); await pause(5); });
     await act(async () => tree.root.findAll((node) => node.props.onLayout)[0].props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
-    await act(async () => { tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === 'React 🔥').props.onPress(); });
+    await act(async () => { tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === 'React 🔥').props.onPress(tap); });
     const first = tree.root.findByType('ReactionBurst').props;
     assert.equal(first.emoji, '🔥');
-    await act(async () => { tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === 'Send heart reaction').props.onPress(); });
+    await act(async () => { tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === 'Send heart reaction').props.onPress(tap); });
     const second = tree.root.findByType('ReactionBurst').props;
     assert.equal(second.emoji, '❤️');
     await act(async () => first.onFinished(first.id));
     assert.equal(tree.root.findByType('ReactionBurst').props.id, second.id);
-    await act(async () => { tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === 'Remove heart reaction').props.onPress(); });
+    await act(async () => { tree.root.findAllByType('Pressable').find((node) => node.props.accessibilityLabel === 'Remove heart reaction').props.onPress(tap); });
     assert.equal(tree.root.findAllByType('ReactionBurst').length, 0, 'removing a reaction does not celebrate');
     assert.deepEqual(writes, ['🔥', '❤️', null]);
+    assert.equal(seenAfterReaction, 1, 'reacting counts as having seen the post, once');
     await act(async () => tree.unmount());
   });
   await test('fallback paging stays silent, aligned and limited to one interval', async () => {
@@ -433,10 +462,10 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
       spring: () => { springs++; return { start() {}, stop() {} }; },
     };
     const moments = { getMoments: async () => ({ posts: [post, second], hasMore: false }), getMomentSettings: async () => ({ recent_emoji: [], relations: [] }), getMomentSummary: async () => ({ streak: 0, unseen: 2 }) };
-    const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', { ...base, 'react-native': listNative, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: 'Media' }, '../lib/motionPreferences': { useReducedMotion: () => false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeArea', useSafeAreaInsets: () => ({ top: 30, bottom: 0 }) }, 'expo-haptics': { selectionAsync: async () => { ticks++; }, impactAsync: async () => { ticks++; } } });
+    const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', { ...base, 'react-native': listNative, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: 'Media' }, '../lib/motionPreferences': { useReducedMotion: () => false, isReducedMotionEnabled: () => false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeArea', useSafeAreaInsets: () => ({ top: 30, bottom: 0 }) }, 'expo-haptics': { selectionAsync: async () => { ticks++; }, impactAsync: async () => { ticks++; } } });
     let tree;
     const offset = (y) => ({ nativeEvent: { contentOffset: { y } } });
-    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: { goBack() {}, navigate() {} }, route: { params: {} } })); await pause(5); });
+    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: momentsNavigation(), route: { params: {} } })); await pause(5); });
     await act(async () => tree.root.findAll((node) => node.props.onLayout)[0].props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
     const beforeWrites = transformWrites;
     assert.equal(listProps.onScroll, undefined, 'scrolling has no per-frame JavaScript listener or transform graph');
@@ -534,7 +563,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     const moments = { getMoments: async () => ({ posts: [post, second, third], hasMore: false }), getMomentSettings: async () => ({ recent_emoji: [], relations: [] }), getMomentSummary: async () => ({ streak: 0, unseen: 3 }) };
     const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', { ...base, 'react-native': listNative, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: (props) => { renders.set(props.uri, (renders.get(props.uri) ?? 0) + 1); return React.createElement('Media', props); } } });
     let tree;
-    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: { goBack() {}, navigate() {} }, route: { params: {} } })); await pause(5); });
+    await act(async () => { tree = create(React.createElement(MomentsScreen, { navigation: momentsNavigation(), route: { params: {} } })); await pause(5); });
     await act(async () => tree.root.findAll((node) => node.props.onLayout)[0].props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
     const initialThird = renders.get('media-3');
     await act(async () => viewable({ viewableItems: [] }));
@@ -560,7 +589,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
   await test('native capture locks double taps, keeps the draft after upload failure, and retries with one post ID', async () => {
     let captures = 0, finishCapture, publishes = 0, filterExports = 0, cameraWindowHeight = 720, filterFrame;
     const keys = [], publishedMedia = [];
-    const cameraNative = { ...native, useWindowDimensions: () => ({ width: 360, height: cameraWindowHeight }), KeyboardAvoidingView: 'Keyboard', Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, Linking: { openSettings() {} }, Animated: { Value: class { setValue() {} interpolate() { return 1; } }, View: 'Animated', timing: () => ({ start() {} }), spring: () => ({ start() {} }) } };
+    const cameraNative = { ...native, useWindowDimensions: () => ({ width: 360, height: cameraWindowHeight }), KeyboardAvoidingView: 'Keyboard', Keyboard: native.Keyboard, BackHandler: { addEventListener: () => ({ remove() {} }) }, Linking: { openSettings() {} }, Animated: { Value: class { setValue() {} interpolate() { return 1; } }, View: 'Animated', timing: () => ({ start() {} }), spring: () => ({ start() {} }) } };
     const settings = { audience: ['friend'], recent_emoji: [], relations: [], circles: [], timezone_set: true };
     const momentDeps = { releaseMomentDraftFiles() {}, getMomentSettings: async () => settings, getMomentSummary: async () => ({ streak: 1 }), momentLocalKey: async () => 'draft-key', rememberMomentDraft: async () => {}, saveMomentPreferences: async () => settings,
       publishMoment: async (draft) => { assert.equal(draft.preset, 'custom'); assert.equal(draft.caption, ''); publishes++; keys.push(draft.id); publishedMedia.push(draft.uri); if (publishes <= 2) throw new Error('Upload failed'); return { id: draft.id }; } };
@@ -572,7 +601,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
       '@react-native-async-storage/async-storage': { getItem: async () => null, removeItem: async () => {} },
       '../lib/moments': momentDeps, '../lib/friends': { getFriends: async () => [{ profile_id: 'friend', display_name: 'Ava' }] },
       '../lib/momentMedia': { prepareMomentDraft: async draft => draft, prepareMomentPhoto: async (uri) => ({ uri: uri === 'filtered' ? 'baked-film' : 'photo', thumbnail: 'thumb', bytes: 100, duration: 0, mime: 'image/jpeg', kind: 'photo', width: 1024, height: 2048 }) },
-      '../lib/motionPreferences': { useReducedMotion: () => true }, '../components/MomentMedia': { MomentMedia: 'Media' },
+      '../lib/motionPreferences': { useReducedMotion: () => true, isReducedMotionEnabled: () => true }, '../components/MomentMedia': { MomentMedia: 'Media' },
       'expo-haptics': { selectionAsync: async () => {}, impactAsync: async () => {}, notificationAsync: async () => {}, ImpactFeedbackStyle: { Medium: 'medium' }, NotificationFeedbackType: { Success: 'success' } },
     });
     const destinations = [];
@@ -590,7 +619,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     await act(async () => { finishCapture({ uri: 'captured', width: 1080, height: 1920 }); await pause(5); });
     assert.equal(tree.root.findByType('TextInput').props.value, '', 'new photos start without a preset caption');
     await act(async () => tree.root.findByType('FilmPhoto').props.onReady());
-    let send = tree.root.findAll((node) => node.props.accessibilityLabel === 'Send moment to 1 friends')[0];
+    let send = tree.root.findAll((node) => node.props.accessibilityLabel === 'Send moment to 1 friend')[0];
     await act(async () => { send.props.onPress(); await pause(5); }); assert.equal(publishes, 1);
     assert.equal(tree.root.findByType('FilmPhoto').props.uri, 'photo', 'failed upload keeps the captured photo');
     await act(async () => tree.root.findByProps({ accessibilityLabel: 'Disposable film filter' }).props.onPress());
@@ -598,12 +627,12 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     cameraWindowHeight = 420;
     await act(async () => tree.update(React.createElement(MomentCameraScreen, { navigation }))); 
     await act(async () => tree.root.findByType('FilmPhoto').props.onReady());
-    send = tree.root.findAll((node) => node.props.accessibilityLabel === 'Send moment to 1 friends')[0];
+    send = tree.root.findAll((node) => node.props.accessibilityLabel === 'Send moment to 1 friend')[0];
     await act(async () => { send.props.onPress(); send.props.onPress(); await pause(5); });
     assert.equal(publishes, 1, 'publishing waits for the bounded film canvas');
     await act(async () => { tree.root.findAllByType('FilmPhoto')[1].props.onReady(); await pause(20); }); assert.equal(publishes, 2);
     assert.equal(tree.root.findByType('FilmPhoto').props.uri, 'photo', 'the film preview retains the unprocessed original');
-    send = tree.root.findAll((node) => node.props.accessibilityLabel === 'Send moment to 1 friends')[0];
+    send = tree.root.findAll((node) => node.props.accessibilityLabel === 'Send moment to 1 friend')[0];
     await act(async () => { send.props.onPress(); await pause(5); }); assert.equal(publishes, 3);
     assert.equal(filterExports, 1, 'an upload retry never bakes the filter twice');
     assert.equal(filterFrame.width, 1024, 'film export uses the bounded source resolution');
@@ -622,7 +651,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     const draft = { ownerId: 'reader', id: 'kept', uri: 'saved-photo', thumbnail: 'saved-thumb', kind: 'photo', film: false, recipients: [], caption: 'Keep me', preset: 'custom' };
     const { MomentCameraScreen } = load('src/screens/MomentCameraScreen.tsx', {
       ...base, 'react-native-view-shot': { captureRef() {} }, '../components/MomentFilmPhoto': { MomentFilmPhoto: 'FilmPhoto' },
-      'react-native': { ...native, KeyboardAvoidingView: 'Keyboard', Keyboard: { dismiss() {} }, Animated: { ...native.Animated, timing: () => ({ start() {}, stop() {} }) } },
+      'react-native': { ...native, KeyboardAvoidingView: 'Keyboard', Keyboard: native.Keyboard, Animated: { ...native.Animated, timing: () => ({ start() {}, stop() {} }) } },
       'expo-camera': { CameraView: 'Camera', useCameraPermissions: () => [{ granted: true }, async () => {}] },
       'expo-image-picker': { launchImageLibraryAsync: async () => { picks++; return { canceled: true, assets: [] }; } },
       'expo-crypto': { randomUUID: () => 'new-id' }, 'expo-file-system': { File: class { exists = true; } },
@@ -659,7 +688,10 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     const people = [
       { id: 'a', name: 'Olivia', seen_at: 'now', reaction: '🔥' },
       { id: 'b', name: 'Noah', seen_at: 'now', reaction: null },
-      { id: 'c', name: 'Unseen person', seen_at: null, reaction: '❤️' },
+      // A reaction counts as a view (the feed marks a reacted post seen; that receipt can land just after the reaction).
+      { id: 'd', name: 'Quick reactor', seen_at: null, reaction: '🫶', reacted_at: 'now' },
+      // Received but never opened or reacted to: never listed, by name or avatar.
+      { id: 'c', name: 'Unseen person', seen_at: null, reaction: null },
     ];
     const { MomentActivitySheet } = load('src/components/MomentSheets.tsx', { ...base,
       '../lib/moments': { getMomentActivity: async () => ({ people }) }, './SmoothModal': { SmoothModal: 'Modal' },
@@ -669,7 +701,9 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     await act(async () => { tree = create(React.createElement(MomentActivitySheet, { post, close() {} })); await pause(5); });
     const labels = tree.root.findAllByType('Text').map(node => node.props.children);
     assert.ok(labels.includes('Olivia')); assert.ok(labels.includes('Noah')); assert.ok(labels.includes('🔥'));
-    assert.ok(!labels.includes('Unseen person')); assert.ok(!labels.includes('❤️'));
+    assert.ok(labels.includes('Quick reactor')); assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Reaction: 🫶' }).length, 1);
+    assert.ok(!labels.includes('Unseen person'));
+    assert.deepEqual(tree.root.findAllByType('Avatar').map((node) => node.props.name).sort(), ['Noah', 'Olivia', 'Quick reactor'], 'unseen recipients get no row at all');
     assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Reaction: 🔥' }).length, 1);
     await act(async () => tree.unmount());
   });
@@ -684,6 +718,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     await act(async () => tree.unmount());
   });
 
+  if (failures.length) { console.log(`MOMENTS_REGRESSIONS_FAILED ${failures.length} failed, ${passed} passed`); process.exit(1); }
   console.log(`MOMENTS_REGRESSIONS_OK ${passed} passed`);
 })().catch((error) => { console.error(error); process.exit(1); });
 

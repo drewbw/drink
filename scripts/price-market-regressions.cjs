@@ -173,28 +173,39 @@ test('price pushes resolve to a validated product route', () => {
 (async () => {
   let handler, audible = true;
   const channels = [];
+  const appState = { currentState: 'active' };
   const notifications = load('src/lib/notifications.ts', {
-    'react-native': { Platform: { OS: 'android' }, AppState: { currentState: 'active' } },
+    'react-native': { Platform: { OS: 'android' }, AppState: appState },
     '@react-native-async-storage/async-storage': { default: {} },
     'expo-constants': { default: { appOwnership: 'standalone' } },
     expo: { isRunningInExpoGo: () => false }, 'expo-device': {}, './supabase': {}, './network': {}, './sounds': {},
     './preferences': { notificationEnabled: () => true, getPreferences: () => ({ notification_sound: audible }) },
     'expo-notifications': {
-      AndroidImportance: { HIGH: 4, DEFAULT: 3 }, setNotificationHandler: (next) => { handler = next; },
-      setNotificationCategoryAsync: async () => {}, setNotificationChannelAsync: async (id, config) => channels.push({ id, ...config }),
+      AndroidImportance: { MAX: 5, HIGH: 4, DEFAULT: 3 }, AndroidAudioUsage: { NOTIFICATION_RINGTONE: 6 }, AndroidAudioContentType: { SONIFICATION: 4 },
+      AndroidNotificationVisibility: { PUBLIC: 1 }, setNotificationHandler: (next) => { handler = next; },
+      setNotificationCategoryAsync: async () => {}, deleteNotificationChannelAsync: async () => {},
+      // The SDK reports 'custom' only when the build bundles the named sound.
+      setNotificationChannelAsync: async (id, config) => { channels.push({ id, ...config }); return { id, sound: config.sound ? 'custom' : null }; },
     },
   });
   notifications.configureNotificationPresentation();
   let serial = 0;
   const receive = (mode) => handler.handleNotification({ request: { identifier: String(++serial), content: { data: { notificationKind: 'price-drop', alertMode: mode } } } });
   assert.equal((await receive('notification')).shouldPlaySound, false);
+  // Open app: a ringtone alert rings in the app itself (PriceRingHost), so the system adds no banner or second sound.
+  const open = await receive('ringtone');
+  assert.equal(open.shouldPlaySound, false); assert.equal(open.shouldShowBanner, false); assert.equal(open.shouldShowList, true);
+  appState.currentState = 'background';
   assert.equal((await receive('ringtone')).shouldPlaySound, true);
   audible = false;
   assert.equal((await receive('ringtone')).shouldPlaySound, false);
-  passed++; console.log('PASS foreground price alerts honor notification versus ringtone and global mute');
+  audible = true; appState.currentState = 'active';
+  passed++; console.log('PASS foreground price alerts honor notification versus ringtone, the in-app ring and global mute');
   await notifications.configureNotificationChannels();
   assert.equal(channels.find((c) => c.id === 'drink-price-ring-v1').sound, 'bell.wav');
   assert.equal(channels.find((c) => c.id === 'drink-price-notification-v1').sound, null);
-  passed++; console.log('PASS Android price modes use separate bell and quiet notification channels');
+  const ring = channels.find((c) => c.id === 'drink-price-ring-v2');
+  assert.equal(ring.sound, 'price_ring.wav'); assert.equal(ring.importance, 5); assert.equal(ring.audioAttributes.usage, 6);
+  passed++; console.log('PASS Android price modes use a ringtone channel, the bell fallback and a quiet notification channel');
   console.log(`PRICE_MARKET_REGRESSIONS_OK ${passed} passed`);
 })().catch((error) => { console.error(error); process.exitCode = 1; });

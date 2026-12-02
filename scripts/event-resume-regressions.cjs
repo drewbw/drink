@@ -88,8 +88,9 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
   });
   await test('the same invitation can join again after leaving without reusing a stale screen', async () => {
     let joins = 0, opens = 0;
+    // A Stayover (crash pad) opens its own screen; this invitation is an ordinary event, so it must open EventDetails.
     const { JoinRoleScreen } = sourceModule('src/screens/JoinRoleScreen.tsx', {
-      ...common, '../navigation/actions': {}, '../lib/events': { ROLE_LABELS: { guest: { singular: 'Guest' } } },
+      ...common, '../navigation/actions': {}, '../lib/events': { ROLE_LABELS: { guest: { singular: 'Guest' } }, CRASH_PAD: 'crash_pad' },
       'expo-haptics': { notificationAsync: async () => {}, NotificationFeedbackType: { Success: 1 } },
       '../lib/invites': { previewEventJoin: async () => ({ event_id: eventId, invited_role: 'guest', access: { removed: false } }), joinEventWithRole: async () => { joins++; return { event_id: eventId }; } },
     });

@@ -24,6 +24,8 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
       'expo-application': { nativeBuildVersion: '41' }, 'expo-updates': { useUpdates: () => ({ isUpdatePending: false }), isEnabled: false },
       '@react-native-async-storage/async-storage': { getItem: async () => null },
       '../lib/playUpdates': { checkPlayUpdate: async () => ({ available: true, build: 42 }), PLAY_STORE_URL: 'https://play.google.com/store/apps/details?id=com.drink2.mobile' },
+      // A found update also rings the notification bell once; the prompt is what this test covers.
+      '../lib/notifications': { showUpdateNotification: async () => {} },
       '../lib/supabase': { supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => { throw Error('offline'); } }) }) }) } },
     }, { __DEV__: false });
     let tree; await act(async () => { tree = create(React.createElement(AppUpdatePrompt, { enabled: true })); });
@@ -36,7 +38,7 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
       'react-native': { ...native, Alert: { alert: (...args) => alerts.push(args) } }, 'expo-application': {},
       'expo-updates': { isEnabled: true, useUpdates: () => ({ isUpdatePending: true }), fetchUpdateAsync: async () => { fetches++; return { isNew: false }; }, reloadAsync: async () => reloads++ },
       '@react-native-async-storage/async-storage': { getItem: async () => null }, '../lib/supabase': { supabase: null },
-      '../lib/playUpdates': { checkPlayUpdate: async () => null },
+      '../lib/playUpdates': { checkPlayUpdate: async () => null }, '../lib/notifications': { showUpdateNotification: async () => {} },
     }, { __DEV__: false });
     let tree; await act(async () => { tree = create(React.createElement(AppUpdatePrompt, { enabled: true })); });
     await act(async () => alerts[0][2].find((button) => button.text === 'Update now').onPress());
@@ -88,11 +90,13 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
   await test('custom presets start with an empty shelf and save the chosen stock without stale quantity drafts', async () => {
     const item = { kind: 'alcohol', item_key: 'gin', name: 'Gin', quantity: 1.25, custom: false, detail: null }; let saved;
     const { StockPresets } = sourceModule('src/components/StockPresets.tsx', { ...common,
-      '../lib/stockPresets': { getStockPresets: async () => [], presetChoices: () => [item], presetFromStock: () => [item], saveStockPreset: async (_name, items) => { saved = items; return { id: 'saved', name: 'House', items }; } },
+      '../lib/stockPresets': { ...common['../lib/stockPresets'], getStockPresets: async () => [], presetChoices: () => [item], presetFromStock: () => [item], saveStockPreset: async (_name, items) => { saved = items; return { id: 'saved', name: 'House', items }; } },
     });
     let tree; await act(async () => { tree = create(React.createElement(StockPresets, { eventId: 'event', stock: [], onApplied() {} })); });
-    const presetSlots = () => tree.root.findAllByType('Pressable').filter((node) => /, \d+ items$/.test(node.props.accessibilityLabel ?? ''));
-    assert.equal(presetSlots().length, 0);
+    // The shelf always offers the built-in house default first; with nothing saved, it holds no custom presets.
+    const presetSlots = () => tree.root.findAllByType('Pressable').filter((node) => /, \d+ items?$/.test(node.props.accessibilityLabel ?? ''));
+    const builtIn = common['../lib/stockPresets'].DEFAULT_STOCK_PRESET;
+    assert.deepEqual(presetSlots().map((node) => node.props.accessibilityLabel), [`${builtIn.name}, ${builtIn.items.length} items`]);
     await act(async () => tree.root.findAllByType('Pressable').find((n) => n.findAllByType('Text').some((t) => t.children.includes('Add your own + preset'))).props.onPress());
     await act(async () => tree.root.findByProps({ accessibilityLabel: 'Gin quantity' }).props.onChangeText('1.5'));
     for (let n = 0; n < 2; n++) await act(async () => tree.root.findByProps({ accessibilityRole: 'checkbox' }).props.onPress());
@@ -100,7 +104,7 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
     await act(async () => tree.root.findByProps({ accessibilityLabel: 'Preset name' }).props.onChangeText('House'));
     await act(async () => tree.root.findAllByType('Pressable').find((n) => n.findAllByType('Text').some((t) => t.children.includes('Save preset'))).props.onPress());
     assert.equal(saved[0].quantity, 1.25);
-    assert.equal(presetSlots().length, 1); assert.equal(presetSlots()[0].props.accessibilityLabel, 'House, 1 items');
+    assert.equal(presetSlots().length, 2); assert.equal(presetSlots()[1].props.accessibilityLabel, 'House, 1 item');
     await act(async () => tree.unmount());
   });
 };

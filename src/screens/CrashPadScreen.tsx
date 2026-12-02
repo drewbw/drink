@@ -175,7 +175,6 @@ function CrashPadContent({ navigation, route }: Props) {
   const isHost = Boolean(event && userId && event.owner_id === userId);
   const ended = event?.status === 'completed' || event?.status === 'cancelled';
   const copy = (key: string, value: string) => { copyText(value); success(); setCopied(key); };
-  const openChat = (peerId: string) => { void Haptics.selectionAsync().catch(() => undefined); navigation.navigate('Chat', { peerId }); };
 
   const toggleEssential = async (key: string) => {
     if (!isHost || !event) return;
@@ -317,9 +316,7 @@ function CrashPadContent({ navigation, route }: Props) {
 
       {/* Primary actions. */}
       <Entrance delay={40} distance={12} style={styles.actions}>
-        {isHost
-          ? <SpringPressable accessibilityRole="button" disabled={ended} onPress={() => setInviting(true)} style={[styles.primary, ended && styles.dim]}><Ionicons color={colors.inverse} name="person-add-outline" size={18} /><Text numberOfLines={1} style={styles.primaryText}>Invite guests</Text></SpringPressable>
-          : <SpringPressable accessibilityHint="Opens a chat with your host" accessibilityLabel={`Message ${hostName}`} accessibilityRole="button" onPress={() => openChat(event.owner_id)} style={styles.primary}><Ionicons color={colors.inverse} name="chatbubble" size={17} /><Text numberOfLines={1} style={styles.primaryText}>Message {hostFirst}</Text></SpringPressable>}
+        {isHost ? <SpringPressable accessibilityRole="button" disabled={ended} onPress={() => setInviting(true)} style={[styles.primary, ended && styles.dim]}><Ionicons color={colors.inverse} name="person-add-outline" size={18} /><Text numberOfLines={1} style={styles.primaryText}>Invite guests</Text></SpringPressable> : null}
         {secondary.length ? <View style={styles.secondaryRow}>{secondary.map((item) => <SpringPressable accessibilityLabel={item.label} accessibilityRole="button" containerStyle={[styles.secondaryWrap, wideRequest && item.key === 'request' && styles.secondaryWide]} disabled={item.disabled} key={item.key} onPress={item.onPress} style={[styles.secondary, item.disabled && styles.dim]}>
           <Ionicons color={colors.ink} name={item.icon} size={16} /><Text numberOfLines={1} style={styles.secondaryText}>{item.label}</Text>
         </SpringPressable>)}</View> : null}
@@ -349,7 +346,7 @@ function CrashPadContent({ navigation, route }: Props) {
 
       <TabSwap index={HOST_TABS.indexOf(view)}>
       {view === 'guests' ? <View style={styles.panel}>
-        <GuestsPanel disabled={ended} onAllocate={openAllocate} onHousehold={(house) => openHousehold({ kind: 'edit', household: house })} onInvite={() => setInviting(true)} onMessage={(person) => openChat(person.profileId)} onMove={(person) => openHousehold({ kind: 'move', person })} onRooms={() => setRoomsOpen(true)} people={stayers} stay={stay} />
+        <GuestsPanel disabled={ended} onAllocate={openAllocate} onHousehold={(house) => openHousehold({ kind: 'edit', household: house })} onInvite={() => setInviting(true)} onMove={(person) => openHousehold({ kind: 'move', person })} onRooms={() => setRoomsOpen(true)} people={stayers} stay={stay} />
         <Text style={styles.hint}>Tap a guest to message them, allocate a room or move them between households.</Text>
       </View> : null}
 

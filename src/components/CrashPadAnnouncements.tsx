@@ -8,7 +8,7 @@ import Reanimated, { FadeIn, FadeInDown, LinearTransition, useAnimatedStyle, use
 import { AnnouncementSheet, SENT_HOLD_MS, fetchPosts, pageSize, type Post } from './EventPosts';
 import { EventPostItem } from './EventPostItem';
 import { SpringPressable } from './Motion';
-import { chatClient, useLiveRows } from '../lib/chat';
+import { liveClient, useLiveRows } from '../lib/liveRows';
 import { getAnnouncementsSeen, markAnnouncementsSeen } from '../lib/crashPad';
 import { usePostSocial } from '../lib/eventPostSocial';
 import { useReducedMotion } from '../lib/motionPreferences';
@@ -106,7 +106,7 @@ export function CrashPadAnnouncements({ eventId, viewerId, isHost, hostName, end
     const id = pending.current ?? randomUUID();
     pending.current = id;
     try {
-      const { error } = await chatClient().from('event_posts').upsert({ id, event_id: eventId, author_id: viewerId, body: draft.trim() }, { onConflict: 'id', ignoreDuplicates: true });
+      const { error } = await liveClient().from('event_posts').upsert({ id, event_id: eventId, author_id: viewerId, body: draft.trim() }, { onConflict: 'id', ignoreDuplicates: true });
       if (error) throw error;
       pending.current = null;
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
@@ -124,7 +124,7 @@ export function CrashPadAnnouncements({ eventId, viewerId, isHost, hostName, end
     Alert.alert('Delete this announcement?', 'Guests won’t see it any more.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => void (async () => {
-        const { error } = await chatClient().from('event_posts').delete().eq('id', post.id);
+        const { error } = await liveClient().from('event_posts').delete().eq('id', post.id);
         if (error) { Alert.alert('Couldn’t delete', errorText(error)); return; }
         setOlder((current) => current.filter((row) => row.id !== post.id));
         setPosts((current) => current?.filter((row) => row.id !== post.id) ?? current);

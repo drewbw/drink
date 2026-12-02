@@ -64,7 +64,12 @@ const settleManualSheet = async (tree) => act(async () => {
   tree.root.findAll((node) => node.type?.name === 'SmoothModal')[0].props.onEntered();
 });
 let passed = 0;
-async function test(name, run) { await run(); passed++; console.log(`PASS ${name}`); }
+// A failing test is reported and the rest still run, so one stale test can't hide the ones after it.
+const failures = [];
+async function test(name, run) {
+  try { await run(); passed++; console.log(`PASS ${name}`); }
+  catch (error) { failures.push(name); console.log(`FAIL ${name}\n  ${String(error?.stack ?? error).split('\n').slice(0, 4).join('\n  ')}`); }
+}
 
 (async () => {
   const fastClock = { setTimeout: (fn, ms) => setTimeout(fn, Math.max(1, ms / 100)) };
@@ -555,9 +560,11 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   const theme = { colors: new Proxy({}, { get: () => '#000000' }), fonts: new Proxy({}, { get: () => 'sans' }) };
   const motion = { ...Object.fromEntries(['IconButton', 'SpringPressable', 'WiggleIcon', 'WigglePressable', 'Entrance'].map((key) => [key, key])), Boop: ({ children }) => children ?? null };
   const net = sourceModule('src/lib/network.ts', {}, fastClock);
+  // The built-in "drink2 default" preset (and its helpers) are plain data, so fixtures share the real ones.
+  const stockPresetsLib = sourceModule('src/lib/stockPresets.ts', { './supabase': {} });
   const common = {
     '../lib/bartenderRounds': { getBartenderRound: async () => null, getActiveBartenderRound: async () => null, roundIsOpen: () => false },
-    '../lib/stockPresets': { getStockPresets: async () => [], presetChoices: () => [], presetFromStock: () => [] },
+    '../lib/stockPresets': { ...stockPresetsLib, getStockPresets: async () => [], presetChoices: () => [], presetFromStock: () => [] },
     './supabase': {},
     './AnimatedDecisionRow': { AnimatedDecisionRow: ({ onDecision, children }) => children((accept) => { void onDecision(accept, async () => {}); }, false) },
     '../lib/stockAutomation': { getStockSettings: async () => ({ auto_quantity: false, consumption_rate: 1 }) },
@@ -1197,8 +1204,9 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     let finishSlide;
     const eventsLib = sourceModule('src/lib/events.ts', { './supabase': {} });
     const { EventDetailsScreen } = sourceModule('src/screens/EventDetailsScreen.tsx', { ...common,
+      // The exit slides the whole page past the bottom edge (the 844pt window plus an overshoot), so nothing stays visible.
       'react-native': { ...native, Animated: { ...native.Animated, timing: (_value, config) => ({
-        start: (done) => { if (config.toValue === 844) finishSlide = done; },
+        start: (done) => { if (config.toValue > 844) finishSlide = done; },
         stop() {},
       }) } },
       '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-image': { Image: 'Image' }, 'react-native-qrcode-svg': 'QRCode',
@@ -1240,6 +1248,7 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.equal(resets[0].routes[1], eventRoute);
     assert.deepEqual(pops, []);
     await act(async () => pressBack());
+    assert.deepEqual(pops, [], 'a second Back during the slide neither pops early nor restarts the exit');
     await act(async () => finishSlide({ finished: true }));
     assert.deepEqual(pops, ['Home']);
     assert.equal(resets.length, 1);
@@ -1326,7 +1335,8 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-image': { Image: 'Image' }, 'react-native-qrcode-svg': 'QRCode',
       '../components/Bottle': { Bottle: 'Bottle' }, '../components/IceBag': { IceBag: 'IceBag' },
       '../components/InvitePoster': { InvitePoster: 'InvitePoster' }, '../components/ManualOrderSheet': { ManualOrderSheet: 'ManualOrderSheet' },
-      '../lib/supabase': { supabase: null }, '../lib/bar': { buildBarMenu: () => ({ pours: [], cocktails: [], mixers: [], waters: [] }) },
+      // The voice order sheet reads the stock catalogues when the screen module loads.
+      '../lib/supabase': { supabase: null }, '../lib/bar': { ...bar, buildBarMenu: () => ({ pours: [], cocktails: [], mixers: [], waters: [] }) },
       '../lib/drinks': { getEventDrinkRequests: async () => [] }, '../lib/gallery': {}, '../lib/invites': {},
       '../lib/events': { EVENT_TYPES: [], getEvent: async () => { throw new Error('offline'); }, getEventDashboard: async () => null },
     }, fastClock);
@@ -1417,17 +1427,25 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       'react-native': { ...native, Switch: 'Switch', Linking: { openSettings: async () => {} } },
       '../lib/profile': { getMyProfile: async () => ({ profile: { ...profile, allow_friend_requests: true } }), updateProfileSettings: async () => {} },
       '../lib/preferences': { DEFAULT_PREFERENCES: defaults, loadPreferences: async () => defaults, savePreferences: async (value) => { saved = value; } },
-      '../lib/notifications': { registerPushNotifications: async () => { registrations++; return { registered: true }; } },
+      '../lib/notifications': { registerPushNotifications: async () => { registrations++; return { registered: true }; }, getNotificationAccess: async () => 'on', previewNotificationBell: async () => {} },
       '../lib/sounds': { playSound: () => {} },
+      '../lib/presence': { setShowPresence: async () => {} },
+      '../lib/platinum': { usePlatinum: () => ({ platinum: null }), setPlatinumBadge: async () => {} },
+      '../lib/priceMarket': { getPriceCountry: async () => null, setPriceCountry: async () => {}, PRICE_COUNTRIES: {} },
+      '../lib/units': { useVolumeUnit: () => 'ml', setVolumeUnit: () => {} },
     });
     let tree; await act(async () => { tree = create(React.createElement(SettingsScreen, { navigation: { canGoBack: () => true, goBack: () => { backs++; } } })); });
     const labels = ['Event invitations', 'Your drink delivered', 'Someone ordered a drink', 'Event ended'];
-    const toggle = (label) => tree.root.findAllByType('Switch').find((node) => node.props.accessibilityLabel === label);
-    for (const label of labels) assert.ok(toggle(label));
+    // Settings rows use the liquid toggle: a native switch-role pressable that flips its value when tapped.
+    const toggle = (label) => tree.root.findAll((node) => node.type === 'Pressable' && node.props.accessibilityRole === 'switch' && node.props.accessibilityLabel === label)[0];
+    for (const label of labels) { assert.ok(toggle(label), label); assert.equal(toggle(label).props.accessibilityState.checked, true); }
     const text = tree.root.findAllByType('Text').flatMap((node) => node.children);
     for (const legacy of ['Order reminders', 'Friend requests', 'Bartender invitations']) assert.equal(text.includes(legacy), false);
-    await act(async () => { toggle('Event ended').props.onValueChange(false); toggle('Someone ordered a drink').props.onValueChange(false); });
-    await act(async () => { toggle('Push notifications').props.onValueChange(false); });
+    await act(async () => { toggle('Event ended').props.onPress(); });
+    await act(async () => { toggle('Someone ordered a drink').props.onPress(); });
+    assert.equal(toggle('Event ended').props.accessibilityState.checked, false);
+    assert.equal(toggle('Your drink delivered').props.accessibilityState.checked, true, 'each type toggles independently');
+    await act(async () => { toggle('Push notifications').props.onPress(); });
     for (const label of labels) assert.equal(toggle(label).props.disabled, true);
     const save = tree.root.findAllByType('SpringPressable').find((node) => node.findAllByType('Text').some((t) => t.children.includes('Save settings')));
     await act(async () => { await save.props.onPress(); });
@@ -1484,26 +1502,43 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     storage.set('drink2:pending-guest-link','{bad json'); await upgrade.finishGuestUpgrade(); assert.equal(storage.size,0);
     await upgrade.acceptGuestUpgradeLink('drink2://invite/'+'a'.repeat(32)+'?guest_link=invalid'); assert.equal(storage.size,0);
   });
+  // The guest menu tabs (Your mix, Cocktails, Coffee, Recent) are the real liquid segmented control, so tests tap tabs by label.
+  // The outgoing tab pane stays mounted (hidden, untouchable) until its slide settles, so a tap waits for the swap to finish.
+  const menuTabs = () => ({ '../components/LiquidSegmentedControl': sourceModule('src/components/LiquidSegmentedControl.tsx', common) });
+  const chooseMenuTab = async (tree, label) => {
+    await act(async () => tree.root.findAll((node) => node.type === 'Pressable' && node.props.accessibilityRole === 'tab' && node.props.accessibilityLabel === label)[0].props.onPress());
+    await act(async () => pause(30));
+  };
   await test('recent recipes retain ingredients, double taps deduplicate, and another order uses a new key', async () => {
     let finish; const sent=[],routes=[];let keys=0;
     const recipe={name:'Same name',alcohol:'Bourbon',mixer:'Coke',strength:'strong'};
-    const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,
+    const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,...menuTabs(),
       '../lib/supabase':{supabase:null},'../lib/events':{getGuestFullMenu:async()=>false},
       '../lib/bar':{...bar,getCachedEventBar:()=>[],getEventBar:async()=>[],isReorderable:()=>true,buildBarMenu:()=>({pours:[{item_key:'bourbon',name:'Bourbon'}],mixers:[{item_key:'coke',name:'Coke'}],waters:[],cocktails:[{...recipe,alcohol:'Scotch',strength:'light',key:'same'}]})},
       '../lib/drinks':{getSavedDrinks:async()=>[],getMyRecentDrinks:async()=>[{...recipe,drink_name:recipe.name}],newOrderKey:()=>String(++keys).padStart(16,'x'),createDrinkRequest:async(_event,order)=>{sent.push(order);if(sent.length===1)await new Promise(resolve=>finish=resolve);return{request_id:'r'+sent.length};}},
       '../lib/sounds':{playSound(){}},'expo-haptics':{selectionAsync:async()=>{},notificationAsync:async()=>{},NotificationFeedbackType:{Success:1}},'../components/DrinkGlass':{DrinkGlass:'DrinkGlass'},
-    });
-    let tree; await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo:(...r)=>routes.push(r)},route:{params:{eventId:'e',eventTitle:'Night'}}}));});
-    await act(async()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Recent & saved').props.onPress());
-    const row=tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityRole==='radio'&&n.findAllByType('Text').some(t=>t.children.includes('Same name')));
-    await act(async()=>row.props.onPress());
-    const send=()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Send order');
-    await act(async()=>{send().props.onPress();send().props.onPress();});
+    },fastClock);
+    // A sent order shows its moment and then returns to the queue, so "another order" is the guest coming back to order again.
+    const orderRecent=async()=>{
+      let tree; await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo:(...r)=>routes.push(r)},route:{params:{eventId:'e',eventTitle:'Night'}}}));});
+      await chooseMenuTab(tree,'Recent');
+      const row=tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityRole==='radio'&&n.findAllByType('Text').some(t=>t.children.includes('Same name')));
+      await act(async()=>row.props.onPress());
+      return {tree,send:()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Send order')};
+    };
+    const first=await orderRecent();
+    await act(async()=>{first.send().props.onPress();first.send().props.onPress();});
     assert.equal(sent.length,1);assert.equal(sent[0].alcohol,'Bourbon');assert.equal(sent[0].mixer,'Coke');assert.equal(sent[0].strength,'strong');
     await act(async()=>{finish();await pause(1);});
-    await act(async()=>send().props.onPress());
-    assert.equal(sent.length,2);assert.notEqual(sent[0].clientOrderKey,sent[1].clientOrderKey);assert.equal(routes[0][0],'EventDetails');
-    assert.equal(routes[0][1].openTab,'orders');await act(async()=>tree.unmount());
+    await act(async()=>first.send().props.onPress());
+    assert.equal(sent.length,1,'a tap after the order lands cannot file it twice');
+    await act(async()=>pause(30));
+    assert.equal(routes.length,1);assert.equal(routes[0][0],'EventDetails');assert.equal(routes[0][1].openTab,'orders');
+    await act(async()=>first.tree.unmount());
+    const again=await orderRecent();
+    await act(async()=>again.send().props.onPress());
+    assert.equal(sent.length,2);assert.equal(sent[1].alcohol,'Bourbon');assert.notEqual(sent[0].clientOrderKey,sent[1].clientOrderKey);
+    await act(async()=>{await pause(30);again.tree.unmount();});
   });
   await test('all app-owned alerts use the styled dialog service', async () => {
     function files(dir){return fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?files(nodePath.join(dir,e.name)):[nodePath.join(dir,e.name)]);}
@@ -1528,16 +1563,24 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
       '../lib/bar':{...bar,getCachedEventBar:()=>stock,getEventBar:async()=>stock},
       '../lib/drinks':{getSavedDrinks:async()=>[],getMyRecentDrinks:async()=>[],newOrderKey:()=>String(sent.length),createDrinkRequest:async(_e,order)=>{sent.push(order);return{request_id:'r'};}},
       '../lib/sounds':{playSound(){}},'expo-haptics':{selectionAsync:async()=>{},notificationAsync:async()=>{},NotificationFeedbackType:{Success:1}},
-    });
-    let tree;await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}}));});
-    const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
+    },fastClock);
+    // A sent order leaves for the queue, so the neat order is placed from a fresh visit to the menu.
+    const open=async()=>{let tree;await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}}));});return tree;};
+    let tree=await open();
+    let press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
     await act(async()=>press('Send order').props.onPress());
     assert.equal(sent[0].name,'Bourbon, on the rocks');assert.equal(sent[0].mixer,null);assert.equal(sent[0].serve.ice,'regular');assert.equal(sent[0].serve.ratio,'1:0');
-    await act(async()=>press('Customise drink').props.onPress());await act(async()=>press('Ice').props.onPress());
+    await act(async()=>{await pause(30);tree.unmount();});
+    tree=await open();
+    await act(async()=>press('Customise drink').props.onPress());
+    assert.equal(press('With ice').props.accessibilityState.checked,true);
+    await act(async()=>press('With ice').props.onPress());
+    assert.equal(press('With ice').props.accessibilityState.checked,false);
     await act(async()=>tree.root.findAllByType('Pressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes('Done'))).props.onPress());
+    assert.ok(tree.root.findAllByType('Text').some(n=>n.children.includes('Bourbon, neat')),'the mix preview names the neat pour before sending');
     await act(async()=>press('Send order').props.onPress());
-    assert.equal(sent[1].name,'Bourbon, neat');assert.equal(sent[1].serve.ice,'none');assert.equal(sent[1].mixer,null);
-    await act(async()=>tree.unmount());
+    assert.equal(sent[1].name,'Bourbon, neat');assert.equal(sent[1].serve.ice,'none');assert.equal(sent[1].mixer,null);assert.equal(sent[1].serve.ratio,'1:0');
+    await act(async()=>{await pause(30);tree.unmount();});
   });
   await test('a guest sees a selected bottle go out of stock without losing the tile or submitting it', async () => {
     let refreshStock, created = 0;
@@ -1579,15 +1622,15 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   await test('cocktail customisation preserves selection and submits strength, delivery and notes', async () => {
     const recipe={key:'gin-tonic',name:'Gin & tonic',alcohol:'Gin',mixer:'Tonic water, lime',strength:'standard',tint:'#DDDFCC'};
     let sent;
-    const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,
+    const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,...menuTabs(),
       '../lib/supabase':{supabase:null},'../lib/events':{getGuestFullMenu:async()=>false},
       '../lib/bar':{...bar,getCachedEventBar:()=>[],getEventBar:async()=>[],buildBarMenu:()=>({pours:[],mixers:[],waters:[],cocktails:[recipe]})},
       '../lib/drinks':{getSavedDrinks:async()=>[],getMyRecentDrinks:async()=>[],newOrderKey:()=>'order-key',createDrinkRequest:async(_e,order)=>{sent=order;return{request_id:'r'};}},
       '../lib/sounds':{playSound(){}},'expo-haptics':{selectionAsync:async()=>{},notificationAsync:async()=>{},NotificationFeedbackType:{Success:1}},
-    });
+    },fastClock);
     let tree;await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}}));});
     const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
-    await act(async()=>press('Cocktails').props.onPress());await act(async()=>press('Gin & tonic').props.onPress());
+    await chooseMenuTab(tree,'Cocktails');await act(async()=>press('Gin & tonic').props.onPress());
     await act(async()=>press('Customise drink').props.onPress());await act(async()=>press('Strong').props.onPress());
     assert.equal(press('Gin & tonic').props.accessibilityState.checked,true);
     await act(async()=>press('Bring it to me').props.onPress());
@@ -1706,18 +1749,23 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
   await test('gallery tab selects and saves a subset without opening the separate screen', async () => {
     let finish;let haptics=0;const exported=[];
     const photos=[1,2,3].map(n=>({id:String(n),event_id:'e',uploader_id:n===2?'other':'g',storage_path:'e/g/'+n+'.jpg',signed_url:'url'+n,taken_at:new Date().toISOString()}));
-    const {InlineEventGallery}=sourceModule('src/components/InlineEventGallery.tsx',{...common,'expo-haptics':{impactAsync:async()=>{haptics++;},ImpactFeedbackStyle:{Medium:2}},'../lib/gallery':{getEventPhotos:async()=>photos,exportEventGallery:async(targets)=>{exported.push(targets.map(p=>p.id));await new Promise(resolve=>finish=resolve);return targets.length;}}});
+    const {InlineEventGallery}=sourceModule('src/components/InlineEventGallery.tsx',{...common,'expo-haptics':{impactAsync:async()=>{haptics++;},selectionAsync:async()=>{},ImpactFeedbackStyle:{Medium:2}},'../lib/gallery':{getEventPhotos:async()=>photos,exportEventGallery:async(targets)=>{exported.push(targets.map(p=>p.id));await new Promise(resolve=>finish=resolve);return targets.length;}}});
     let tree;await act(async()=>{tree=create(React.createElement(InlineEventGallery,{eventId:'e',title:'Night',initialPhotos:photos,userId:'g',manage:false,canUpload:true,onCamera(){}}));});
     const press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
-    assert.equal(press('Event photo 1').props.delayLongPress,750);
+    // Selection needs a deliberate hold (the tile's own squish-and-tick tuning), never an ordinary tap.
+    const hold=press('Event photo 1').props.delayLongPress;assert.ok(hold>=400&&hold<=800,`long-press delay ${hold}`);
     await act(async()=>press('Event photo 1').props.onLongPress());assert.equal(haptics,1);
-    await act(async()=>press('Event photo 1').props.onLongPress());assert.equal(haptics,1);
+    assert.equal(press('Event photo 1').props.accessibilityState.selected,true);
+    // A repeated long press while already selecting is inert: it neither resets the selection nor gives start-selection feedback.
+    await act(async()=>press('Event photo 1').props.onLongPress());const repeatHaptics=haptics;
+    assert.equal(press('Event photo 1').props.accessibilityState.selected,true);
     await act(async()=>press('Event photo 3').props.onPress());
     await act(async()=>{press('Save selected photos').props.onPress();press('Save selected photos').props.onPress();});
     assert.deepEqual(exported,[['1','3']]);
     await act(async()=>{finish();await pause(1);});await act(async()=>press('Event photo 2').props.onPress());
     assert.equal(Boolean(tree.root.findAllByType('IconButton').find(n=>n.props.accessibilityLabel==='Delete selected photos')),false);
     await act(async()=>tree.unmount());
+    assert.equal(repeatHaptics,1,'a long press that cannot start a new selection must not buzz as if it had');
   });
   await test('gallery tab opens large previews, saves an individual original and keeps every photo inline', async () => {
     const exported=[];let camera=0;
@@ -2066,8 +2114,12 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     let tree; await act(async () => { tree = create(React.createElement(SmoothModal, props)); });
     await act(async () => tree.root.findByType('Modal').props.onShow());
     assert.ok(transitions.at(-1).items.every(item => item.config.useNativeDriver));
-    assert.equal(transitions.at(-1).items[0].config.duration, 380);
-    assert.equal(transitions.at(-1).items[0].config.delay, 24);
+    // The slide uses the shared sheet timing (a full sheet travel, slower than a popup) after the first-frame delay.
+    const timing = sourceModule('src/lib/modalTransition.ts', common);
+    assert.equal(transitions.at(-1).items[0].config.duration, timing.MODAL_ENTER.sheet);
+    assert.ok(timing.MODAL_ENTER.sheet > timing.MODAL_ENTER.popup && timing.MODAL_ENTER.sheet <= 420);
+    assert.equal(transitions.at(-1).items[0].config.delay, timing.SHEET_FIRST_FRAME_DELAY);
+    assert.ok(timing.SHEET_FIRST_FRAME_DELAY > 0);
     await act(async () => tree.update(React.createElement(SmoothModal, { ...props, visible: false, children: null })));
     assert.equal(tree.root.findByType('Modal').props.visible, true); assert.equal(tree.root.findAllByType('Sheet').length, 1);
     assert.equal(dismissals, 0);
@@ -2094,41 +2146,73 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     await act(async () => tree.unmount());
   });
   await test('native popup motion eases in and out and rejects an already-queued completion from an interrupted close', async () => {
-    const timings = [], queued = [], delays = []; let exits = 0;
+    // Pop-ups now spring in (scale, drift and fade on POPUP_SPRING) and leave on an eased fade-and-shrink. A close can complete
+    // two ways, both delivered to JS through scheduleOnRN: its fade's completion callback, or the UI-thread watch that ends the
+    // close the frame the surface is effectively gone (GONE_AT). Shared values jump straight to their targets here.
+    const timings = [], springs = [], queued = [], delays = [], reactions = []; let exits = 0;
     const { ModalMotionNative } = sourceModule('src/components/ModalMotionNative.tsx', { react: React, 'react-native': native,
       'react-native-reanimated': { __esModule: true, default: { View: 'UIFrame' },
         useSharedValue: (initial) => React.useRef({ value: initial }).current, useAnimatedStyle: (style) => style(), cancelAnimation() {},
-        Easing: { bezier: (...points) => points, cubic: 'cubic', out: value => value, inOut: value => value, quad: 'quad' },
+        useAnimatedReaction: (prepare, react) => { const slot = React.useRef({ previous: null }).current; Object.assign(slot, { prepare, react }); if (!reactions.includes(slot)) reactions.push(slot); },
+        Easing: { bezier: (...points) => points, cubic: 'cubic', out: value => value, in: value => value, inOut: value => value, quad: 'quad' },
         withDelay: (delay, target) => { delays.push(delay); return target; },
         withTiming: (target, config, done) => { timings.push({ target, config, done }); return target; },
-      }, 'react-native-worklets': { scheduleOnRN: (callback) => queued.push(callback) },
+        withSpring: (target, config, done) => { springs.push({ target, config, done }); return target; },
+        withSequence: (...steps) => steps.at(-1),
+      }, 'react-native-worklets': { scheduleOnRN: (callback, ...args) => queued.push(() => callback(...args)) },
+      'react-native-gesture-handler': { GestureHandlerRootView: 'GestureRoot', GestureDetector: ({ children }) => children, usePanGesture: (config) => config },
     });
+    const motion = sourceModule('src/lib/modalTransition.ts', { react: React });
+    // One UI-thread frame of every animated reaction (the GONE_AT watch), with Reanimated's (current, previous) arguments.
+    const uiFrame = () => { for (const slot of reactions) { const now = slot.prepare(); slot.react(now, slot.previous); slot.previous = now; } };
+    const flush = () => act(async () => { while (queued.length) queued.shift()(); });
     const props = { visible: true, showToken: 0, reduced: false, distance: 10, popup: true, openDuration: 260, closeDuration: 220, background: '#0008', onExited: () => exits++ };
     let tree; await act(async () => { tree = create(React.createElement(ModalMotionNative, props)); });
-    assert.equal(timings.length, 0, 'entrance waits for the native window to be shown');
+    assert.equal(timings.length + springs.length, 0, 'entrance waits for the native window to be shown');
     await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1 })));
-    assert.deepEqual(timings.slice(-2).map(item => item.config.duration), [260, 250]);
-    await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1, visible: false })));
-    assert.deepEqual(timings.slice(-2).map(item => item.config.duration), [220, 220]);
-    timings.at(-1).done(true);
+    // In: scale, drift and opacity all ride the same pop-up spring; only the opacity spring reports the entrance.
+    assert.deepEqual(springs.map(item => item.target), [1, 0, 1]);
+    assert.ok(springs.every(item => JSON.stringify(item.config) === JSON.stringify(motion.POPUP_SPRING)));
+    assert.equal(typeof springs.at(-1).done, 'function');
+    const close = async () => { timings.length = 0; delays.length = 0; await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1, visible: false }))); return timings.at(-1); };
+    // Out: an eased fade (led by a short delay) while the scale shrinks on an accelerating curve.
+    let fade = await close();
+    assert.equal(fade.target, 0); assert.equal(fade.config.duration, motion.POPUP_EXIT.fade.duration);
+    assert.deepEqual([...fade.config.easing], [...motion.POPUP_EXIT.fade.curve]); assert.ok(delays.includes(motion.POPUP_EXIT.fade.delay));
+    assert.ok(timings.some(item => item.target === motion.POPUP_EXIT.shrink.scale && String(item.config.easing) === String(motion.POPUP_EXIT.shrink.curve)));
+    // The fade's completion is queued, then the pop-up reopens before JS runs it: it must not unmount the open pop-up.
+    fade.done(true);
     await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1 })));
-    await act(async () => queued.shift()()); assert.equal(exits, 0);
-    await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1, visible: false })));
-    timings.at(-1).done(true); await act(async () => queued.shift()()); assert.equal(exits, 1);
+    await flush(); assert.equal(exits, 0);
+    fade = await close(); fade.done(true); await flush(); assert.equal(exits, 1);
+    // A close also ends the frame the surface is gone.
+    await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1 })));
+    await close(); uiFrame(); await flush(); assert.equal(exits, 2, 'the gone watch ends a close without waiting out the curve');
     await act(async () => tree.unmount());
 
     await act(async () => { tree = create(React.createElement(ModalMotionNative, { ...props, popup: false, distance: 844 })); });
-    const initial = tree.root.findAllByType('UIFrame').at(-1).props.style[1];
+    const initial = tree.root.findAllByType('UIFrame').at(-1).props.style.at(-1);
     assert.equal(initial.opacity, 1, 'a closed sheet is fully opaque and offscreen');
     assert.equal(initial.transform[0].translateY, 844);
-    assert.equal(initial.transform[1].scale, 1);
+    assert.equal(initial.transform[1].scaleY, 1);
     const sheetProps = { ...props, popup: false, distance: 844, showToken: 1, openDuration: 380, closeDuration: 360 };
+    springs.length = 0; delays.length = 0;
     await act(async () => tree.update(React.createElement(ModalMotionNative, sheetProps)));
-    assert.deepEqual(delays, [24, 24]);
-    assert.equal(timings.at(-2).config.duration, 380);
+    // The first slide waits one frame for the native window; the landing swell starts that much later too.
+    assert.deepEqual(delays, [motion.SHEET_FIRST_FRAME_DELAY, motion.SHEET_FIRST_FRAME_DELAY + motion.SHEET_SETTLE.delay]);
+    assert.ok(springs.some(item => item.target === 1 && JSON.stringify(item.config) === JSON.stringify(motion.SHEET_SPRING) && item.done));
     await act(async () => tree.update(React.createElement(ModalMotionNative, { ...sheetProps, visible: false })));
+    delays.length = 0;
     await act(async () => tree.update(React.createElement(ModalMotionNative, sheetProps)));
-    assert.deepEqual(delays, [24, 24], 'a sheet reversing direction resumes without a second delay');
+    assert.deepEqual(delays, [motion.SHEET_SETTLE.delay], 'a sheet reversing direction resumes without a second first-frame delay');
+    await act(async () => tree.unmount());
+
+    // The gone watch's completion is queued from the UI thread too. Reopened before JS runs it, it must be rejected like the fade's.
+    exits = 0;
+    await act(async () => { tree = create(React.createElement(ModalMotionNative, { ...props, showToken: 1 })); });
+    await close(); uiFrame();
+    await act(async () => tree.update(React.createElement(ModalMotionNative, { ...props, showToken: 1 })));
+    await flush(); assert.equal(exits, 0, 'a gone-watch completion queued before reopening must not report the open pop-up as exited');
     await act(async () => tree.unmount());
   });
   await test('native sheets use a hardware-accelerated refresh-rate driver and ignore a stale exit after reopening', async () => {
@@ -2177,9 +2261,9 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     const created = [];
     const sounds = sourceModule('src/lib/sounds.ts', {
       'react-native': { AppState: { currentState: 'active' } },
-      'expo-audio': { setAudioModeAsync: async () => {}, createAudioPlayer: source => { const player = { source, volume: 0, seekTo: async () => {}, play() { played++; }, remove() {} }; created.push(player); return player; } },
+      'expo-audio': { setAudioModeAsync: async () => {}, createAudioPlayer: source => { const player = { source, volume: 0, loop: false, seekTo: async () => {}, play() { played++; }, pause() {}, remove() {} }; created.push(player); return player; } },
       './preferences': { getPreferences: () => preferences },
-      ...Object.fromEntries(['tap','transition','order_delivered','bell','bird'].map(name => [`../../assets/sounds/${name}.wav`, name])),
+      ...Object.fromEntries(['tap','transition','order_delivered','bell','bird','price_ring'].map(name => [`../../assets/sounds/${name}.wav`, name])),
     }, { Date: class extends Date { static now() { return now; } } });
     sounds.playSound('bell'); await pause(1);
     assert.equal(played, 1); assert.equal(created[0].volume, 1);
@@ -2187,6 +2271,15 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     sounds.playSound('bell'); await pause(1); assert.equal(played, 1);
     now += 100; sounds.playSound('tap'); await pause(1);
     assert.equal(played, 2); assert.equal(created[1].volume, .16);
+    sounds.releaseSounds();
+    // The price ringtone loops while the app shows a ringing alert, follows the notification-sound setting and stops on demand.
+    preferences = { notification_sound: false, sound_effects: true };
+    assert.equal(sounds.startRing(1000), false);
+    preferences = { notification_sound: true, sound_effects: false };
+    assert.equal(sounds.startRing(1000), true); await pause(1);
+    const ring = created.at(-1);
+    assert.equal(ring.source, 'price_ring'); assert.equal(ring.loop, true); assert.equal(played, 3);
+    sounds.stopRing(); assert.equal(ring.loop, false);
     sounds.releaseSounds();
   });
 
@@ -2262,8 +2355,11 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
         useSharedValue: initial => React.useRef({ value: initial }).current,
         useAnimatedStyle: fn => fn(), cancelAnimation() {}, Easing: native.Easing,
         interpolate: (progress, _stops, values) => progress === 0 ? values[0] : values.at(-1),
-        withTiming: (value, config, done) => { runs.push({ value, config, done }); return .5; } },
+        // The collapse now runs on a clamped spring (reduced motion: a zero-length timing); either hands back a mid-flight value.
+        withTiming: (value, config, done) => { runs.push({ value, config, done }); return .5; },
+        withSpring: (value, config, done) => { runs.push({ value, config, done, spring: true }); return .5; } },
     });
+    const collapseMotion = sourceModule('src/lib/orderCollapseMotion.ts');
     const props = { collapsing: false, radius: 28, onCollapsed: () => ended++, children: React.createElement('Card') };
     let tree; await act(async () => { tree = create(React.createElement(OrderCollapseNative, props)); });
     await act(async () => tree.root.findByType('View').props.onLayout({ nativeEvent: { layout: { height: 180 } } }));
@@ -2276,7 +2372,9 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.equal(shell.props.style[1].height, 90);
     assert.equal(shell.props.style[1].opacity, undefined, 'the rounded card stays opaque as it shrinks');
     assert.equal(tree.root.findByType('View').props.onLayout, undefined, 'no JS layout callbacks are dispatched each shrinking frame');
-    assert.equal(runs.at(-1).config.duration, 380);
+    assert.equal(runs.at(-1).spring, true);
+    assert.deepEqual({ ...runs.at(-1).config }, { ...collapseMotion.ORDER_COLLAPSE_SPRING });
+    assert.equal(runs.at(-1).config.overshootClamping, true, 'the row never bounces open again');
     assert.equal(runs.at(-1).value, 1);
     runs.at(-1).done(true); await act(async () => tree.unmount()); queued.shift()(); assert.equal(ended, 0);
   });
@@ -2301,5 +2399,6 @@ async function test(name, run) { await run(); passed++; console.log(`PASS ${name
     assert.equal(sent.alcohol, 'Rye'); assert.equal(sent.mixer, 'Ginger ale'); assert.equal(sent.unassigned, true);
     await act(async () => tree.unmount());
   });
+  if (failures.length) { console.log(`PRODUCTION_REGRESSIONS_FAILED ${failures.length} failed, ${passed} passed`); process.exit(1); }
   console.log(`PRODUCTION_REGRESSIONS_OK ${passed} passed`);
 })().catch((error) => { console.error(error); process.exit(1); });

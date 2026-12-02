@@ -10,6 +10,7 @@ import * as Haptics from 'expo-haptics';
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -56,6 +57,8 @@ function useVerifiedProfiles(profiles: readonly { profile_id: string | null }[])
 }
 
 export function FriendsScreen({ navigation, route }: Props) {
+  // From the search box: the keyboard closes as the profile opens, instead of staying up over it.
+  const openProfile = (profileId: string) => { Keyboard.dismiss(); pushProfile(navigation, profileId); };
   const viewedProfileId = route.params?.profileId;
   const [publicFriends, setPublicFriends] = useState<PublicProfileActivity[]>([]);
   const [friends, setFriends] = useState<FriendProfile[]>([]);
@@ -215,7 +218,7 @@ export function FriendsScreen({ navigation, route }: Props) {
                   loading={workingIds.has(person.profile_id)}
                   name={person.display_name}
                   onActionPress={() => void add(person)}
-                  onProfilePress={() => pushProfile(navigation, person.profile_id)}
+                  onProfilePress={() => openProfile(person.profile_id)}
                   verified={verifiedResults?.has(person.profile_id)}
                 />
               );
@@ -228,7 +231,7 @@ export function FriendsScreen({ navigation, route }: Props) {
             <Text style={styles.sectionLabel}>FRIEND REQUESTS</Text>
             {requests.map((request) => (
               <View key={request.friendship_id} style={styles.requestRow}>
-                <PersonIdentity profileId={request.profile_id} avatarUrl={request.avatar_url} handle={request.handle} name={request.display_name} onPress={() => pushProfile(navigation, request.profile_id)} verified={verifiedFriends?.has(request.profile_id)} />
+                <PersonIdentity profileId={request.profile_id} avatarUrl={request.avatar_url} handle={request.handle} name={request.display_name} onPress={() => openProfile(request.profile_id)} verified={verifiedFriends?.has(request.profile_id)} />
                 <IconButton accessibilityLabel={`Decline ${request.display_name}`} color={colors.muted} name="close" onPress={() => void answer(request, false)} size={17} style={styles.smallAction} />
                 <WigglePressable accessibilityLabel={`Accept ${request.display_name}`} onPress={() => void answer(request, true)} style={styles.acceptAction}>
                   {workingIds.has(request.profile_id) ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="checkmark" size={18} />}
@@ -239,14 +242,14 @@ export function FriendsScreen({ navigation, route }: Props) {
         </SmoothReveal> : null}
 
         <View style={styles.section}>
-          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <Entrance distance={8}>{viewedProfileId ? publicFriends.length ? publicFriends.map((friend) => <PersonRow key={friend.item_id ?? friend.profile_id} profileId={friend.profile_id} avatarUrl={friend.avatar_url} handle={friend.handle ?? ''} name={friend.title} onProfilePress={() => { if (friend.profile_id) pushProfile(navigation, friend.profile_id); }} verified={Boolean(friend.profile_id && verifiedFriends?.has(friend.profile_id))} />) : <Text style={styles.emptyText}>No friends to show.</Text> : friends.length ? friends.map((friend) => (
+          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <Entrance distance={8}>{viewedProfileId ? publicFriends.length ? publicFriends.map((friend) => <PersonRow key={friend.item_id ?? friend.profile_id} profileId={friend.profile_id} avatarUrl={friend.avatar_url} handle={friend.handle ?? ''} name={friend.title} onProfilePress={() => { if (friend.profile_id) openProfile(friend.profile_id); }} verified={Boolean(friend.profile_id && verifiedFriends?.has(friend.profile_id))} />) : <Text style={styles.emptyText}>No friends to show.</Text> : friends.length ? friends.map((friend) => (
             <PersonRow
               profileId={friend.profile_id}
               avatarUrl={friend.avatar_url}
               handle={friend.handle}
               key={friend.profile_id}
               name={friend.display_name}
-              onProfilePress={() => pushProfile(navigation, friend.profile_id)}
+              onProfilePress={() => openProfile(friend.profile_id)}
               verified={verifiedFriends?.has(friend.profile_id)}
             />
           )) : <Text style={styles.emptyText}>Add a friend and they will appear here.</Text>}</Entrance>}

@@ -6,7 +6,6 @@ const sources = {
   tap: require('../../assets/sounds/tap.wav'),
   transition: require('../../assets/sounds/transition.wav'),
   success: require('../../assets/sounds/order_delivered.wav'),
-  bird: require('../../assets/sounds/bird.wav'),
   bell: require('../../assets/sounds/bell.wav'),
 };
 type Sound = keyof typeof sources;
@@ -20,7 +19,7 @@ export function initializeSounds() {
 
 function soundEnabled(kind: Sound) {
   const preferences = getPreferences();
-  return kind === 'bell' || kind === 'bird' ? preferences.notification_sound : preferences.sound_effects;
+  return kind === 'bell' ? preferences.notification_sound : preferences.sound_effects;
 }
 
 export function playSound(kind: Sound = 'tap') {
@@ -45,20 +44,37 @@ export function playSound(kind: Sound = 'tap') {
   } catch { /* Sound playback is optional and never blocks a press. */ }
 }
 
-const heardMessages = new Set<string>();
-export function playMessageSound(id: unknown) {
-  if (typeof id !== 'string' || AppState.currentState !== 'active' || heardMessages.has(id)) return;
-  heardMessages.add(id);
-  if (heardMessages.size > 256) {
-    const oldest = heardMessages.values().next().value;
-    if (oldest) heardMessages.delete(oldest);
-  }
-  playSound('bird');
+// The price-drop ringtone: the same file the push plays when the app is closed, looped while the app shows the alert.
+const RING = require('../../assets/sounds/price_ring.wav');
+let ringPlayer: AudioPlayer | null = null;
+let ringTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Rings the price-drop ringtone (looping) for up to `forMs`. Follows the notification-sound setting. */
+export function startRing(forMs = 25_000) {
+  stopRing();
+  if (!getPreferences().notification_sound || AppState.currentState !== 'active') return false;
+  try {
+    ringPlayer ??= createAudioPlayer(RING);
+    const player = ringPlayer;
+    player.volume = 1;
+    player.loop = true;
+    try { player.pause(); } catch { /* Not playing yet. */ }
+    void player.seekTo(0).then(() => { if (ringPlayer === player && ringTimer) player.play(); }).catch(() => undefined);
+    ringTimer = setTimeout(stopRing, forMs);
+    return true;
+  } catch { return false; }
+}
+
+export function stopRing() {
+  if (ringTimer) { clearTimeout(ringTimer); ringTimer = null; }
+  if (!ringPlayer) return;
+  try { ringPlayer.loop = false; ringPlayer.pause(); } catch { /* Already disposed. */ }
 }
 
 export function releaseSounds() {
   generation += 1;
   for (const player of players.values()) { try { player.pause(); player.remove(); } catch { /* Already disposed. */ } }
   players.clear();
-  heardMessages.clear();
+  stopRing();
+  if (ringPlayer) { try { ringPlayer.remove(); } catch { /* Already disposed. */ } ringPlayer = null; }
 }

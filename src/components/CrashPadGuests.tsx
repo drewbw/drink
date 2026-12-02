@@ -38,9 +38,8 @@ export type AllocationSubject = { kind: 'household'; household: Household } | { 
 // ---------------------------------------------------------------------------------------------------
 // Host: Guests management
 
-export function GuestsPanel({ stay, people, onAllocate, onHousehold, onMove, onRooms, onInvite, onMessage, disabled }: {
+export function GuestsPanel({ stay, people, onAllocate, onHousehold, onMove, onRooms, onInvite, disabled }: {
   stay: CrashPadStay; people: StayPerson[]; disabled?: boolean;
-  onMessage: (person: StayPerson) => void;
   onAllocate: (subject: AllocationSubject) => void;
   onHousehold: (household: Household | null) => void;
   onMove: (person: StayPerson) => void;
@@ -95,7 +94,7 @@ export function GuestsPanel({ stay, people, onAllocate, onHousehold, onMove, onR
         {members.length ? <View style={g.members}>{members.map((person) => {
           const own = roomOf(stay, person.profileId);
           const differs = own !== house.room_id;
-          return <Pressable accessibilityHint="Message, allocate or move this guest" accessibilityLabel={person.name} key={person.profileId} onPress={() => personActions(person, () => onMessage(person), disabled ? null : () => onAllocate({ kind: 'guest', person }), disabled ? null : () => onMove(person))} style={({ pressed }) => [g.member, pressed && g.pressed]}>
+          return <Pressable accessibilityHint="Allocate or move this guest" accessibilityLabel={person.name} key={person.profileId} onPress={() => personActions(person, disabled ? null : () => onAllocate({ kind: 'guest', person }), disabled ? null : () => onMove(person))} style={({ pressed }) => [g.member, pressed && g.pressed]}>
             <ProfileAvatar name={person.name} size={26} uri={person.avatar} />
             <Text numberOfLines={1} style={g.memberName}>{firstName(person.name)}</Text>
             {differs ? <Text numberOfLines={1} style={[g.memberRoom, !own && { color: AMBER.ink }]}>{own ? roomName(own)?.name ?? 'Room' : 'No room'}</Text> : null}
@@ -116,7 +115,7 @@ export function GuestsPanel({ stay, people, onAllocate, onHousehold, onMove, onR
       {loners.map((person) => {
         const room = roomName(roomOf(stay, person.profileId));
         return <Reanimated.View entering={FadeIn.duration(200)} key={person.profileId} layout={LinearTransition.springify().damping(18)} style={[g.solo, !room && g.soloUnallocated]}>
-          <Pressable accessibilityHint="Message, allocate or move this guest" accessibilityLabel={person.name} onPress={() => personActions(person, () => onMessage(person), disabled ? null : () => onAllocate({ kind: 'guest', person }), disabled ? null : () => onMove(person))} style={({ pressed }) => [g.soloWho, pressed && g.pressed]}>
+          <Pressable accessibilityHint="Allocate or move this guest" accessibilityLabel={person.name} onPress={() => personActions(person, disabled ? null : () => onAllocate({ kind: 'guest', person }), disabled ? null : () => onMove(person))} style={({ pressed }) => [g.soloWho, pressed && g.pressed]}>
             <ProfileAvatar name={person.name} size={34} uri={person.avatar} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={g.soloName}>{person.name}</Text>
@@ -135,10 +134,11 @@ export function GuestsPanel({ stay, people, onAllocate, onHousehold, onMove, onR
   </View></Entrance>;
 }
 
-function personActions(person: StayPerson, message: () => void, allocate: (() => void) | null, move: (() => void) | null) {
+function personActions(person: StayPerson, allocate: (() => void) | null, move: (() => void) | null) {
+  // Nothing to do for this guest (the Stayover has ended): no empty menu.
+  if (!allocate && !move) return;
   void Haptics.selectionAsync();
   Alert.alert(person.name, undefined, [
-    { text: `Message ${firstName(person.name)}`, onPress: message },
     ...(allocate ? [{ text: 'Allocate a room', onPress: allocate }] : []),
     ...(move ? [{ text: 'Move household', onPress: move }] : []),
     { text: 'Cancel', style: 'cancel' as const },

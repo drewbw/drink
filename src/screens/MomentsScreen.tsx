@@ -34,6 +34,8 @@ import { MomentCaptionSheet } from '../components/MomentCaptionSheet';
 import { deleteMoment, downloadMoment, subscribeMomentChanges, getMomentSettings, getMomentSummary, getMoments, markMomentSeen, reactToMoment, reportMoment, setMomentRelation, updateMomentCaption, type Moment, type MomentFeedMode, type MomentSettings, type MomentSummary } from '../lib/moments';
 import { mergeRecentEmoji } from '../lib/momentDesign';
 import { getMomentPolls, voteMomentPoll, type MomentPoll } from '../lib/momentPolls';
+import { compactCount, getMomentCommentCounts } from '../lib/momentComments';
+import { MomentCommentsSheet } from '../components/MomentComments';
 import { FeedPollLayer, PollVotersSheet } from '../components/MomentPollSticker';
 import { FeedStickerLayer } from '../components/MomentStickers';
 import { getMomentStickers, type MomentSticker } from '../lib/momentStickers';
@@ -62,9 +64,27 @@ export function MomentsScreen({ navigation, route }: Props) {
   const pollsAsked = useRef(new Set<string>());
   const [votersPoll, setVotersPoll] = useState<MomentPoll | null>(null);
   const [stickers, setStickers] = useState<Record<string, MomentSticker[]>>({});
+  // Comment counts for the sidebar, by moment id, and the moment whose comments are open.
+  const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
+  const countsAt = useRef(new Map<string, number>());
+  const loadCommentCounts = useCallback((ids: string[], force = false) => {
+    const now = Date.now();
+    const wanted = ids.filter((id) => force || now - (countsAt.current.get(id) ?? 0) > 20_000);
+    if (!wanted.length) return;
+    wanted.forEach((id) => countsAt.current.set(id, now));
+    void getMomentCommentCounts(wanted).then((found) => setCommentCounts((current) => ({ ...current, ...found })))
+      .catch(() => { wanted.forEach((id) => countsAt.current.delete(id)); });
+  }, []);
+  const [commentsPost, setCommentsPost] = useState<Moment | null>(null);
+  const [commentFocus, setCommentFocus] = useState<string | null>(null);
+  const setCommentCount = useCallback((postId: string, count: number) => {
+    setCommentCounts((current) => current[postId] === count ? current : { ...current, [postId]: count });
+  }, []);
+  const openComments = useCallback((post: Moment) => { setCommentFocus(null); setCommentsPost(post); }, []);
   useEffect(() => {
     const missing = posts.map((post) => post.id).filter((id) => !pollsAsked.current.has(id));
     if (!missing.length) return;
+    loadCommentCounts(missing);
     missing.forEach((id) => pollsAsked.current.add(id));
     void Promise.all([getMomentPolls(missing), getMomentStickers(missing)]).then(([found, decor]) => {
       if (Object.keys(found).length) setPolls((current) => ({ ...current, ...found }));
@@ -129,6 +149,8 @@ export function MomentsScreen({ navigation, route }: Props) {
   const queuedReaction = useRef(new Map<string, string | null>());
   const [burst, setBurst] = useState<{ id: number; emoji: string; origin?: BurstOrigin; heroAt?: BurstOrigin } | null>(null);
   const burstSequence = useRef(0);
+  // Each post's newest burst: taps queued behind a write start their own, so a failed write cancels the newest one.
+  const postBursts = useRef(new Map<string, number>());
   const finishBurst = useCallback((id: number) => setBurst((currentBurst) => currentBurst?.id === id ? null : currentBurst), []);
   useEffect(() => { if (!focused || !active) setBurst(null); }, [focused, active]);
   const loadVersion = useRef(0);
@@ -145,7 +167,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     }
     previousStride.current = height ? pageStride : 0;
   }, [height, pageStride]);
-  const modalOpen = Boolean(activity || options || emojiPost || settingsOpen || captionPost);
+  const modalOpen = Boolean(activity || options || emojiPost || settingsOpen || captionPost || commentsPost);
   useFocusEffect(useCallback(() => {
     if (!archivePost || modalOpen) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => { setArchivePostId(null); return true; });
@@ -213,15 +235,21 @@ export function MomentsScreen({ navigation, route }: Props) {
   // Preloaded (mounted before it is focused): fetch the feed now, so the swipe in lands on a
   // ready page instead of a spinner followed by cards popping in.
   const prefetchedAt = useRef(0);
+  const firstNavigation = useRef(true);
   useEffect(() => {
+    const first = firstNavigation.current;
+    firstNavigation.current = false;
     if (navigation.isFocused()) return;
     prefetchedAt.current = Date.now();
+    // Parked again (Android: swiped back to Home, still mounted, see SwipePage): kept just as it was, and a swipe
+    // back within 30s lands on it without reloading.
+    if (!first) return;
     handledIntent.current = `${route.params?.postId ?? ''}:${route.params?.refreshKey ?? ''}`;
     initialPost.current = route.params?.postId;
     void refreshRef.current(); void loadMeta();
-    // Mount only.
+    // Mount, and each time it is parked (its navigation becomes the preloaded placeholder).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [navigation]);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       setActive(state === 'active');
@@ -258,10 +286,27 @@ export function MomentsScreen({ navigation, route }: Props) {
         else if (payload.kind === 'new') { setNewMoments(true); void syncMomentWidget().catch(() => undefined); }
         else if (payload.kind === 'activity') { const post = postsRef.current.find((item) => item.id === payload.postId); if (post) void renewRef.current(post, true); }
         else if (payload.kind === 'preferences') { void loadMeta(); void refreshRef.current(); }
+        // Someone commented on one of your moments: its count on the sidebar catches up.
+        else if (payload.kind === 'comments' && typeof payload.postId === 'string') loadCommentCounts([payload.postId], true);
       });
     }).catch(() => undefined);
     return () => { live = false; unsubscribe?.(); };
-  }, [focused, active, loadMeta]);
+  }, [focused, active, loadMeta, loadCommentCounts]);
+  // The moment on screen keeps its comment count fresh (others may be commenting on it right now).
+  useEffect(() => { if (current && focused && active) loadCommentCounts([current]); }, [current, focused, active, loadCommentCounts]);
+  // A comment notification opens that moment with its comments showing, once it has loaded.
+  const commentIntent = useRef('');
+  useEffect(() => {
+    const postId = route.params?.postId;
+    if (!route.params?.comments || !postId) return;
+    const intent = `${postId}:${route.params?.commentId ?? ''}:${route.params?.refreshKey ?? ''}`;
+    if (commentIntent.current === intent) return;
+    const post = posts.find((item) => item.id === postId);
+    if (!post) return;
+    commentIntent.current = intent;
+    setCommentFocus(route.params?.commentId ?? null);
+    setCommentsPost(post);
+  }, [posts, route.params?.comments, route.params?.postId, route.params?.commentId, route.params?.refreshKey]);
   const onViewableItemsChanged = useRef(({ viewableItems }: Parameters<NonNullable<FlatListProps<Moment>['onViewableItemsChanged']>>[0]) => {
     const visible = viewableItems.find((item) => item.isViewable);
     setCurrent(visible?.item.id ?? null);
@@ -269,6 +314,7 @@ export function MomentsScreen({ navigation, route }: Props) {
   const react = useCallback(async (post: Moment, value: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => {
     if (!post.can_react) return;
     const burstId = ++burstSequence.current;
+    postBursts.current.set(post.id, burstId);
     setBurst(value ? { id: burstId, emoji: value, origin, heroAt } : null);
     setPosts((items) => items.map((item) => item.id === post.id ? { ...item, my_reaction: value } : item));
     if (!value) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
@@ -299,8 +345,8 @@ export function MomentsScreen({ navigation, route }: Props) {
     } catch (error) {
       queuedReaction.current.delete(post.id);
       const restore = confirmed;
-      if (mounted.current) { finishBurst(burstId); setPosts((items) => items.map((item) => item.id === post.id ? { ...item, my_reaction: restore } : item)); Alert.alert('Couldn’t send reaction', errorText(error)); }
-    } finally { reacting.current.delete(post.id); }
+      if (mounted.current) { finishBurst(postBursts.current.get(post.id) ?? burstId); setPosts((items) => items.map((item) => item.id === post.id ? { ...item, my_reaction: restore } : item)); Alert.alert('Couldn’t send reaction', errorText(error)); }
+    } finally { reacting.current.delete(post.id); postBursts.current.delete(post.id); }
   }, [finishBurst]);
   const seen = useCallback((id: string) => {
     setPosts((items) => items.map((item) => item.id === id ? { ...item, seen_at: new Date().toISOString() } : item));
@@ -344,11 +390,6 @@ export function MomentsScreen({ navigation, route }: Props) {
   const selectMode = (next: MomentFeedMode) => { if (next === mode) { setArchivePostId(null); return; } initialPost.current = undefined; setArchivePostId(null); setBurst(null); setLoading(true); setPosts([]); setCurrent(null); setMode(next); };
   const openProfile = useCallback((post: Moment) => { preserveOnFocus.current = true; setBurst(null); navigation.navigate('Profile', post.is_mine ? undefined : { profileId: post.author_id }); }, [navigation]);
   const openEmoji = useCallback((post: Moment) => { setEmoji(''); setEmojiPost(post); }, []);
-  // Reply in chat, quoting the moment (like replying to a WhatsApp status).
-  const replyToMoment = useCallback((post: Moment) => {
-    preserveOnFocus.current = true; setBurst(null);
-    navigation.navigate('Chat', { peerId: post.author_id, replyMoment: { id: post.id, author_id: post.author_id, author_name: post.author_name, kind: post.kind, caption: post.caption ?? '', thumbnail_path: post.thumbnail_path, thumbnail_url: post.thumbnail_url } });
-  }, [navigation]);
   // Empty state "Upload": pick here so cancelling leaves the person on Moments, then hand the file to the
   // camera screen's existing shared-media path (same prepare/edit/publish flow as a captured photo).
   const [picking, setPicking] = useState(false);
@@ -370,7 +411,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     } finally { pickingRef.current = false; if (mounted.current) setPicking(false); }
   }, [navigation]);
   const recent = useMemo(() => [...new Set([...(settings?.recent_emoji ?? []), '😂', '🥹', '🔥'])].filter((value) => value !== '❤️').slice(0, 3), [settings?.recent_emoji]);
-  const renderCard = useCallback(({ item }: { item: Moment }) => <MomentCard post={item} height={height} bottomInset={dockClearance} active={focused && active && !modalOpen && current === item.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} onReply={replyToMoment} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} />, [height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, replyToMoment, polls, stickers, votePoll, openVoters]);
+  const renderCard = useCallback(({ item }: { item: Moment }) => <MomentCard post={item} height={height} bottomInset={dockClearance} active={focused && active && !modalOpen && current === item.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} commentCount={commentCounts[item.id]} onComments={openComments} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} />, [height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, polls, stickers, votePoll, openVoters, commentCounts, openComments]);
   const immersive = mode === 'feed' || Boolean(archivePost);
   const lastHeaderId = useRef<string | null>(null);
   if (current) lastHeaderId.current = current;
@@ -402,6 +443,9 @@ export function MomentsScreen({ navigation, route }: Props) {
     <ModalPresence>{activity ? <MomentActivitySheet post={activity} close={() => setActivity(null)} /> : null}</ModalPresence>
     <ModalPresence>{settingsOpen && settings ? <MomentSettingsSheet settings={settings} friends={friends} onSettings={(next) => { setSettings(next); void refresh(); }} close={() => setSettingsOpen(false)} /> : null}</ModalPresence>
     <PollVotersSheet onClose={() => setVotersPoll(null)} poll={votersPoll} />
+    <MomentCommentsSheet post={commentsPost} focusComment={commentFocus} onCount={setCommentCount}
+      onClose={() => { const closing = commentsPost; setCommentsPost(null); setCommentFocus(null); if (closing) loadCommentCounts([closing.id], true); }}
+      onProfile={(profileId) => { preserveOnFocus.current = true; navigation.navigate('Profile', { profileId }); }} />
     <ModalPresence>{captionPost ? <MomentCaptionSheet initial={captionPost.caption ?? ''} close={() => setCaptionPost(null)} onSave={(caption) => editCaption(captionPost, caption)} /> : null}</ModalPresence>
     <ModalPresence>{emojiPost ?<MomentEmojiPicker close={() => setEmojiPost(null)} onPick={(value) => { void react(emojiPost, value); setEmojiPost(null); }} /> : null}</ModalPresence>
     <ModalPresence>{options ? <MomentSheet title="Moment" close={() => setOptions(null)}>
@@ -420,10 +464,10 @@ export function MomentsScreen({ navigation, route }: Props) {
 function Option({ icon, title, disabled, onPress }: { icon: keyof typeof Ionicons.glyphMap; title: string; disabled: boolean; onPress: () => void }) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={s.option}><Ionicons name={icon} size={19} color={colors.muted} /><Text style={s.optionText}>{title}</Text></Pressable>;
 }
-type CardProps = { post: Moment; height: number; bottomInset: number; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; onReply: (post: Moment) => void; poll?: MomentPoll; stickers?: MomentSticker[]; onVote: (post: Moment, choice: number) => void; onVoters: (post: Moment) => void };
+type CardProps = { post: Moment; height: number; bottomInset: number; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; commentCount?: number; onComments: (post: Moment) => void; poll?: MomentPoll; stickers?: MomentSticker[]; onVote: (post: Moment, choice: number) => void; onVoters: (post: Moment) => void };
 /** Media aspect ratios already measured this session, keyed by media URL. */
 const MEDIA_ASPECTS = new Map<string, number>();
-const MomentCard = memo(function MomentCard({ post, height, bottomInset, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, onReply, poll, stickers, onVote, onVoters }: CardProps) {
+const MomentCard = memo(function MomentCard({ post, height, bottomInset, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, commentCount, onComments, poll, stickers, onVote, onVoters }: CardProps) {
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 48;
   const [loaded, setLoaded] = useState(false);
@@ -441,8 +485,9 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, active,
     }, 900);
     return () => clearTimeout(timer);
   }, [active, loaded, post.id, post.is_mine, post.seen_at, onSeen]);
+  // Two recent emoji beside the heart (your own pick on this moment always shows, taking the first spot).
   const quickReactions = post.my_reaction && post.my_reaction !== '❤️' && !recent.includes(post.my_reaction)
-    ? [post.my_reaction, ...recent].slice(0, 3) : recent.slice(0, 3);
+    ? [post.my_reaction, ...recent].slice(0, 2) : recent.slice(0, 2);
   // WhatsApp-style: media shaped like the phone screen (9:16 and taller) plays edge to edge,
   // with the header and caption over a soft fade. Everything else is shown whole on ink.
   // Remembered per media file, so a card that remounts (scrolling back, refresh) lays out at its
@@ -473,8 +518,10 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, active,
             {quickReactions.map((value) => <ReactionButton key={value} label={`React ${value}`} selected={post.my_reaction === value} onPress={(at) => onReaction(post, post.my_reaction === value ? null : value, at)}><Text allowFontScaling={false} style={[s.emoji, post.my_reaction === value && s.emojiChosen]}>{value}</Text></ReactionButton>)}
             <ReactionButton label="Choose any emoji reaction" selected={false} onPress={() => onEmoji(post)}><Ionicons name="add" size={34} color="#FFFFFF" style={s.iconShadow} /></ReactionButton>
           </> : null}
-          {!post.is_mine ? <ReactionButton label={`Reply to ${post.author_name} in chat`} selected={false} onPress={() => onReply(post)}><Ionicons name="chatbubble-outline" size={26} color="#FFFFFF" style={s.iconShadow} /></ReactionButton> : null}
-          <ReactionButton label="Moment options" selected={false} onPress={() => onOptions(post)}><Ionicons name="ellipsis-horizontal" size={26} color="#FFFFFF" style={s.iconShadow} /></ReactionButton>
+          {!post.is_mine ? <>
+            <CommentButton count={commentCount} onPress={() => onComments(post)} />
+            <ReactionButton label="Moment options" selected={false} onPress={() => onOptions(post)}><Ionicons name="ellipsis-horizontal" size={26} color="#FFFFFF" style={s.iconShadow} /></ReactionButton>
+          </> : null}
         </View>
       </View>
       {stickers?.length && (aspect !== null || loaded) ? <FeedStickerLayer frame={fullBleed ? { top: 0, bottom: 0 } : { top: headerHeight, bottom: footerHeight }} stickers={stickers} /> : null}
@@ -484,7 +531,19 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, active,
       /> : null}
       <View onLayout={(event) => { const next = Math.round(event.nativeEvent.layout.height); setFooterHeight((value) => value === next ? value : next); }} style={[s.footer, fullBleed && s.footerOver, { paddingBottom: bottomInset + 14 }]}>
         {post.caption ? <Text style={[s.caption, fullBleed && s.captionOver]}>{post.caption}</Text> : null}
-        {post.is_mine ? <Pressable accessibilityRole="button" accessibilityLabel="View private views and reactions" onPress={() => onActivity(post)} style={s.privateActivity}><Ionicons name="eye-outline" size={18} color="#FFFFFFCC" /><Text style={s.activityText}>{post.view_count ?? 0}</Text><Ionicons name="heart-outline" size={17} color="#FFFFFFCC" /><Text style={s.activityText}>{post.reaction_count ?? 0}</Text><Ionicons name="chevron-up" size={15} color="#FFFFFF88" /></Pressable> : null}
+        {/* Your own moment: views and reactions, comments and options together in one row of matching pills. */}
+        {post.is_mine ? <View style={s.ownActions}>
+          <Pressable accessibilityRole="button" accessibilityLabel="View private views and reactions" onPress={() => onActivity(post)} style={({ pressed }) => [s.footerPill, pressed && s.footerPillPressed]}><Ionicons name="eye-outline" size={18} color="#FFFFFFCC" /><Text style={s.activityText}>{post.view_count ?? 0}</Text><Ionicons name="heart-outline" size={17} color="#FFFFFFCC" /><Text style={s.activityText}>{post.reaction_count ?? 0}</Text><Ionicons name="chevron-up" size={15} color="#FFFFFF88" /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={commentCount ? `Comments, ${commentCount}` : 'Comments'} onPress={() => onComments(post)}
+            style={({ pressed }) => [s.footerPill, pressed && s.footerPillPressed]}>
+            <Ionicons name="chatbubble-ellipses-outline" size={17} color="#FFFFFFCC" />
+            {commentCount ? <Text style={s.activityText}>{compactCount(commentCount)}</Text> : null}
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Moment options" onPress={() => onOptions(post)}
+            style={({ pressed }) => [s.footerPill, s.footerRound, pressed && s.footerPillPressed]}>
+            <Ionicons name="ellipsis-horizontal" size={18} color="#FFFFFFDD" />
+          </Pressable>
+        </View> : null}
       </View>
     </View>
   </View>;
@@ -517,6 +576,25 @@ function MomentAuthor({ post, onPress }: { post: Moment; onPress: () => void }) 
       </View>
       <Text numberOfLines={1} style={s.authorTime}>{timeAgo(post.published_at)}</Text>
     </View>
+  </Pressable>;
+}
+
+/** Comments on the sidebar: the bubble squashes on touch, with the count under it. */
+function CommentButton({ count, onPress }: { count?: number; onPress: () => void }) {
+  const pop = useSharedValue(1);
+  const style = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
+  const total = count ?? 0;
+  return <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={total ? `Comments, ${total}` : 'Comments'}
+    hitSlop={4}
+    onPressIn={() => { pop.value = withTiming(.82, { duration: 90, easing: ReEasing.out(ReEasing.quad) }); }}
+    onPressOut={() => { pop.value = withSpring(1, { damping: 12, stiffness: 320 }); }}
+    onPress={onPress}
+    style={s.commentButton}
+  >
+    <Reanimated.View style={style}><Ionicons name="chatbubble-ellipses-outline" size={28} color="#FFFFFF" style={s.iconShadow} /></Reanimated.View>
+    {total ? <Text allowFontScaling={false} style={s.commentCount}>{compactCount(total)}</Text> : null}
   </Pressable>;
 }
 
@@ -564,7 +642,7 @@ const s = StyleSheet.create({
   footerOver: { backgroundColor: 'transparent' },
   captionOver: { textShadowColor: '#00000066', textShadowRadius: 8, textShadowOffset: { width: 0, height: 1 } },
   footer: { paddingHorizontal: 22, paddingTop: 12, alignItems: 'center', gap: 10, backgroundColor: INK },
-  caption: { color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, letterSpacing: -.2, textAlign: 'center' },
+  caption: { color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, letterSpacing: -.2, textAlign: 'center', transform: [{ translateY: -5 }] },
   iconShadow: { textShadowColor: '#00000099', textShadowRadius: 6, textShadowOffset: { width: 0, height: 1 } },
   emoji: { fontSize: 27, lineHeight: 34 },
   authorCopy: { flexShrink: 1, minWidth: 0 },
@@ -577,12 +655,17 @@ const s = StyleSheet.create({
   authorName: { flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, color: '#FFFFFF' },
   moreButton: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
   archiveBack: { position: 'absolute', left: 10, zIndex: 6, width: 44, height: 44, borderRadius: 22, backgroundColor: '#00000045', justifyContent: 'center', alignItems: 'center' },
-  reactions: { position: 'absolute', right: 8, bottom: 8, gap: 4, alignItems: 'center' },
+  reactions: { position: 'absolute', right: 8, bottom: 60, gap: 4, alignItems: 'center' },
   reaction: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
   reactionSelected: {},
+  commentButton: { width: 50, minHeight: 50, paddingVertical: 4, alignItems: 'center', justifyContent: 'center' },
+  commentCount: { marginTop: 1, color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 12, textShadowColor: '#00000099', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
   emojiChosen: { fontSize: 32, lineHeight: 38 },
   senderBand: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 64 },
-  privateActivity: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: '#FFFFFF14' },
+  ownActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  footerPill: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 40, minWidth: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: '#FFFFFF14', borderWidth: StyleSheet.hairlineWidth, borderColor: '#FFFFFF1F' },
+  footerRound: { width: 40, paddingHorizontal: 0 },
+  footerPillPressed: { opacity: .7, transform: [{ scale: .96 }] },
   activityText: { fontFamily: fonts.medium, fontSize: 13, color: '#FFFFFFDD' },
   retry: { position: 'absolute', alignSelf: 'center', padding: 8, backgroundColor: '#FFFFFF', borderRadius: 16, zIndex: 6 },
   retryText: { fontFamily: fonts.medium, fontSize: 13, color: colors.muted, textAlign: 'center' },

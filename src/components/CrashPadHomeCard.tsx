@@ -54,7 +54,6 @@ export function CrashPadHomeCards() {
   return <>{pads.map((pad, index) => <Entrance delay={240 + index * 30} distance={20} fade={false} key={pad.event.id} style={styles.wrap}>
     <CrashPadCard
       isHost={pad.event.owner_id === userId}
-      onMessage={() => navigation.navigate('Chat', { peerId: pad.event.owner_id })}
       onOpen={() => navigation.navigate('CrashPad', { eventId: pad.event.id })}
       news={news[pad.event.id] ?? null}
       pad={pad}
@@ -63,7 +62,7 @@ export function CrashPadHomeCards() {
   </Entrance>)}</>;
 }
 
-function CrashPadCard({ isHost, news, onMessage, onOpen, pad, room }: { isHost: boolean; news: LatestAnnouncement | null; onMessage: () => void; onOpen: () => void; pad: ActiveCrashPad; room: HostRoom | null }) {
+function CrashPadCard({ isHost, news, onOpen, pad, room }: { isHost: boolean; news: LatestAnnouncement | null; onOpen: () => void; pad: ActiveCrashPad; room: HostRoom | null }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 1600); return () => clearTimeout(timer); }, [copied]);
   const { details, host } = pad;
@@ -99,11 +98,7 @@ function CrashPadCard({ isHost, news, onMessage, onOpen, pad, room }: { isHost: 
         <Text numberOfLines={1} style={styles.meta}>{hostFirst} · {postTime(news.created_at)}</Text>
       </View>
     </View> : null}
-    {wifi || !isHost ? <View style={styles.actions}>
-      {!isHost ? <SpringPressable accessibilityHint="Opens a chat with your host" accessibilityLabel={`Message ${hostName}`} accessibilityRole="button" containerStyle={styles.actionWrap} onPress={onMessage} style={[styles.action, styles.actionDark]}>
-        <Ionicons color={colors.inverse} name="chatbubble" size={15} />
-        <Text numberOfLines={1} style={[styles.actionText, styles.actionTextDark]}>Message {hostFirst}</Text>
-      </SpringPressable> : null}
+    {wifi ? <View style={styles.actions}>
       {wifi ? <SpringPressable accessibilityLabel={details?.wifi_password ? 'Copy Wi-Fi password' : 'Copy Wi-Fi network name'} accessibilityRole="button" containerStyle={styles.actionWrap} onPress={() => { copyText(wifi); setCopied(true); void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined); }} style={styles.action}>
         <Ionicons color={colors.ink} name={copied ? 'checkmark' : 'wifi-outline'} size={16} />
         <Text numberOfLines={1} style={styles.actionText}>{copied ? 'Copied' : 'Copy Wi-Fi'}</Text>

@@ -1,12 +1,13 @@
 export type NotificationDestination =
   | { screen: 'PriceMarket'; productId: string }
-  | { screen: 'Chat'; peerId: string }
-  | { screen: 'Moments'; postId?: string; mode?: 'friends' | 'mine' }
+  | { screen: 'Moments'; postId?: string; mode?: 'friends' | 'mine'; comments?: boolean; commentId?: string }
   | { screen: 'Home' | 'Friends' }
   | { screen: 'EventDetails'; eventId: string; openTab?: 'orders' | 'stock'; notificationRequestId?: string }
   | { screen: 'EventWrapped'; eventId: string }
   | { screen: 'CrashPad'; eventId: string }
   | { screen: 'DrinkRequest'; eventId: string; eventTitle: string; roundId: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Resolve only app routes; notification data must never open an arbitrary URL. */
 export function getNotificationDestination(data: Record<string, unknown>): NotificationDestination | null {
@@ -14,14 +15,16 @@ export function getNotificationDestination(data: Record<string, unknown>): Notif
     if (typeof data.productId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.productId)) return null;
     return { screen: 'PriceMarket', productId: data.productId };
   }
-  if (data.screen === 'Chat' || data.notificationKind === 'direct-message') {
-    if (typeof data.peerId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.peerId)) return null;
-    return { screen: 'Chat', peerId: data.peerId };
-  }
-  if (data.screen === 'Moments' || data.notificationKind === 'moment-post' || data.notificationKind === 'moment-reaction') {
-    const mode = data.notificationKind === 'moment-reaction' ? 'mine' : 'friends';
+  // Direct messages were removed: a leftover message alert just opens the app.
+  if (data.screen === 'Chat' || data.notificationKind === 'direct-message') return null;
+  if (data.screen === 'Moments' || data.notificationKind === 'moment-post' || data.notificationKind === 'moment-reaction' || data.notificationKind === 'moment-comment') {
+    const mode = data.notificationKind === 'moment-reaction' || (data.notificationKind === 'moment-comment' && data.ownPost === true) ? 'mine' : 'friends';
     // Without a valid post id, still open Moments (on "mine" for reactions) instead of nothing.
-    if (typeof data.postId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.postId)) return { screen: 'Moments', mode };
+    if (typeof data.postId !== 'string' || !UUID.test(data.postId)) return { screen: 'Moments', mode };
+    // Comment alerts open the moment with its comments showing (and the comment itself, when it's still there).
+    if (data.comments === true || data.notificationKind === 'moment-comment') {
+      return { screen: 'Moments', postId: data.postId, mode, comments: true, ...(typeof data.commentId === 'string' && UUID.test(data.commentId) ? { commentId: data.commentId } : {}) };
+    }
     return { screen: 'Moments', postId: data.postId, mode };
   }
   if (String(data.notificationKind).startsWith('outing-')) return null;

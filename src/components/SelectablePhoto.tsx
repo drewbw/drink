@@ -51,7 +51,8 @@ export function SelectablePhoto({ photo, index, selecting, selected, disabled, l
     delayLongPress={450}
     onPressIn={() => { press.value = withTiming(1, { duration: 110 }); }}
     onPressOut={() => { press.value = withSpring(0, { damping: 14, stiffness: 300 }); }}
-    onLongPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); onLongPress(); }}
+    // Only a long press that starts selecting buzzes; while selecting, the gallery ignores it.
+    onLongPress={() => { if (!selecting) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); onLongPress(); }}
     onPress={() => { if (selecting) void Haptics.selectionAsync().catch(() => undefined); onPress(); }}
     style={style}
   >

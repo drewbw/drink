@@ -5,11 +5,14 @@ export type RootStackParamList = {
   SignIn: undefined;
   SignUp: undefined;
   Home: undefined;
-  Chats: { swipe?: boolean } | undefined;
-  Chat: { peerId: string; replyMoment?: import('../lib/chat').ReplyMoment };
+  MyBar: { swipe?: boolean } | undefined;
+  Cocktail: { key: string };
+  Recipes: { craving?: string; saved?: boolean; ready?: boolean; search?: boolean; query?: string; using?: string; category?: import('../lib/cocktails').DrinkCategory } | undefined;
+  BarShelf: undefined;
+  Shopping: undefined;
   PriceMarket: { productId?: string; editMonitor?: boolean; requestKey?: number } | undefined;
   PriceHistory: { productId: string };
-  Moments: { postId?: string; mode?: 'feed' | 'library' | 'friends' | 'everyone' | 'mine' | 'archive'; refreshKey?: number } | undefined;
+  Moments: { postId?: string; mode?: 'feed' | 'library' | 'friends' | 'everyone' | 'mine' | 'archive'; refreshKey?: number; comments?: boolean; commentId?: string } | undefined;
   MomentCamera: { pick?: boolean; shared?: { uri: string; kind: 'photo' | 'video'; mimeType?: string } } | undefined;
   Profile: { profileId?: string } | undefined;
   Settings: undefined;

@@ -2,6 +2,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import {
   ALCOHOL_CATALOG, getEventBar, ICE, MIXER_CATALOG, setBarItems, setBarQuantity, slugify, WATER_CATALOG, type BarItem, type BarKind,
 } from './bar';
+import { MY_BAR_SHELVES } from './myBar';
 import { withTimeout } from './network';
 import { supabase } from './supabase';
 
@@ -82,11 +83,18 @@ export async function prepareScanPhoto(uri: string, width?: number, height?: num
 
 export type ScanResult = { items: ScanDetection[]; remaining: number | null };
 
-/** Sends the photo to the AI. Throws a sentence fit to show the member. */
-export async function scanBarPhoto(eventId: string, base64: string): Promise<ScanResult> {
+/** A scan of your own bar looks for everything on the My bar shelves that comes in a bottle, can or carton. */
+function personalCatalog(): Array<{ key: string; name: string; kind: ScanKind }> {
+  return MY_BAR_SHELVES.filter((shelf) => shelf.title !== 'Fresh').flatMap((shelf) => shelf.items
+    .filter((item) => item.key !== 'eggs')
+    .map((item) => ({ key: item.key, name: item.name, kind: (/spirits|liqueurs|wine/i.test(shelf.title) ? 'alcohol' : 'mixer') as ScanKind })));
+}
+
+/** Sends the photo to the AI. Throws a sentence fit to show the member. No event: a scan of your own bar at home. */
+export async function scanBarPhoto(eventId: string | null, base64: string): Promise<ScanResult> {
   if (!supabase) throw new Error('Supabase is not configured.');
   const { data, error } = await withTimeout(
-    supabase.functions.invoke('scan-bar-stock', { body: { eventId, image: base64, catalog: CATALOG } }),
+    supabase.functions.invoke('scan-bar-stock', { body: { ...(eventId ? { eventId } : {}), image: base64, catalog: eventId ? CATALOG : personalCatalog() } }),
     130_000,
     'The AI took too long. Try again with a closer photo.',
   );

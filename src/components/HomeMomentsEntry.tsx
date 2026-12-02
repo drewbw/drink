@@ -7,7 +7,8 @@ import { getSessionUser } from '../lib/supabase';
 import { colors, fonts } from '../theme';
 import { SpringPressable } from './Motion';
 
-export function HomeMomentsEntry({ onPress }: { onPress: () => void }) {
+/** How many moments you haven't seen yet: live (realtime nudges), re-counted on focus, on foreground and every 30 s. */
+export function useUnseenMoments() {
   const [unseen, setUnseen] = useState(0);
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -28,6 +29,11 @@ export function HomeMomentsEntry({ onPress }: { onPress: () => void }) {
     void getSessionUser().then(({ data }) => { if (active && data.user) unsubscribe = subscribeMomentChanges(data.user.id, refresh); }).catch(() => undefined);
     return () => { active = false; clearInterval(timer); foreground.remove(); unsubscribe?.(); };
   }, []));
+  return unseen;
+}
+
+export function HomeMomentsEntry({ onPress }: { onPress: () => void }) {
+  const unseen = useUnseenMoments();
   return <SpringPressable accessibilityRole="button" accessibilityLabel={unseen ? `Open Moments, ${unseen} unseen` : 'Open Moments'} onPress={onPress} hitSlop={{ top: 0, bottom: 0, left: 10, right: 10 }} style={s.button}>
     <Ionicons name="aperture-outline" size={23} color={colors.ink} />
     {unseen > 0 ? <View style={s.badge}><Text style={s.count}>{unseen > 99 ? '99+' : unseen}</Text></View> : null}

@@ -6,7 +6,7 @@ import * as Device from 'expo-device';
 import { getSessionUser, supabase } from './supabase';
 import { getPreferences, notificationEnabled } from './preferences';
 import { withTimeout } from './network';
-import { playMessageSound, playSound } from './sounds';
+import { playSound } from './sounds';
 
 // Importing the SDK itself starts native push-token auto-registration. Checking only our own
 // listeners is too late in Expo Go, where that import raises the SDK-53 Android push error.
@@ -15,6 +15,9 @@ const Notifications: typeof import('expo-notifications') | null = isExpoGo() || 
 
 const BELL_CHANNEL = 'drink-bell-v1';
 const SILENT_CHANNEL = 'drink-silent-v1';
+const PRICE_RING_CHANNEL = 'drink-price-ring-v2';
+// iOS plays bundled sounds by name; Android proves it once the ring channel reports a custom sound.
+let priceRingReady = Platform.OS === 'ios';
 const TOKEN_KEY = 'drink2-push-registration';
 const recentNotifications = new Map<string, number>();
 let registration: Promise<{ registered: boolean; reason?: string }> | null = null;
@@ -39,10 +42,9 @@ function duplicateNotification(key: string) {
   return false;
 }
 
-/** Direct-message pushes carry `notificationKind: 'direct-message'` and `screen: 'Chat'` (direct_messages insert trigger). */
-const DIRECT_MESSAGE_KINDS = new Set(['direct-message']);
+/** Direct messages were removed from drink2: a message alert sent by an older version is never shown in the app. */
 function isDirectMessagePush(kind: unknown, screen: unknown) {
-  return (typeof kind === 'string' && DIRECT_MESSAGE_KINDS.has(kind)) || screen === 'Chat';
+  return kind === 'direct-message' || screen === 'Chat';
 }
 
 export function configureNotificationPresentation() {
@@ -56,14 +58,15 @@ export function configureNotificationPresentation() {
       const data = notification.request.content.data ?? {};
       const kind = data.notificationKind ?? 'new-order';
       const key = `${kind}:${(kind === 'new-order' || kind === 'drink-ready' ? data.requestId : data.notificationId) ?? notification.request.identifier}`;
-      // While drink2 is open, chats never banner or chime: the inbox, unread badges and an open thread
-      // already update live over realtime. Every other kind is unchanged.
-      if (isDirectMessagePush(kind, data.screen) && AppState.currentState !== 'background') {
+      if (isDirectMessagePush(kind, data.screen)) {
         return { shouldPlaySound: false, shouldSetBadge: false, shouldShowBanner: false, shouldShowList: false };
       }
       const show = notificationEnabled(kind) && !duplicateNotification(key);
-      if (kind === 'direct-message' && show) playMessageSound(data.messageId);
-      const audible = kind !== 'direct-message' && (kind !== 'price-drop' || data.alertMode === 'ringtone');
+      // A ringtone price alert rings inside the app instead (PriceRingHost): no banner or second sound on top of it.
+      if (show && kind === 'price-drop' && data.alertMode === 'ringtone' && AppState.currentState === 'active') {
+        return { shouldPlaySound: false, shouldSetBadge: false, shouldShowBanner: false, shouldShowList: true };
+      }
+      const audible = kind !== 'price-drop' || data.alertMode === 'ringtone';
       return { shouldPlaySound: show && audible && getPreferences().notification_sound, shouldSetBadge: false, shouldShowBanner: show, shouldShowList: show };
     },
   });
@@ -73,13 +76,38 @@ export async function configureNotificationChannels() {
   if (Platform.OS !== 'android' || !Notifications) return;
   await Promise.all([
     Notifications.setNotificationCategoryAsync?.('bartender-round', [{ identifier: 'order-drink', buttonTitle: 'Order drink', options: { opensAppToForeground: true } }]),
-    Notifications.setNotificationChannelAsync('drink-chat-bird-v1', { name: 'Chat messages', importance: Notifications.AndroidImportance.HIGH, sound: 'bird.wav' }),
+    // Direct messages were removed: take the old "Chat messages" channel out of the phone's notification settings.
+    Notifications.deleteNotificationChannelAsync?.('drink-chat-bird-v1').catch(() => undefined),
     Notifications.setNotificationChannelAsync(BELL_CHANNEL, { name: 'drink2 bell', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 80, 60, 100] }),
     Notifications.setNotificationChannelAsync('moment-reaction-v1', { name: 'Moment reactions', importance: Notifications.AndroidImportance.HIGH, sound: 'clink.wav', vibrationPattern: [0, 40, 50, 40] }),
     Notifications.setNotificationChannelAsync(SILENT_CHANNEL, { name: 'drink2 silent alerts', importance: Notifications.AndroidImportance.HIGH, sound: null, enableVibrate: false }),
-    Notifications.setNotificationChannelAsync('drink-price-ring-v1', { name: 'Price monitor ringtone', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 120, 80, 120] }),
     Notifications.setNotificationChannelAsync('drink-price-notification-v1', { name: 'Price monitor notifications', importance: Notifications.AndroidImportance.DEFAULT, sound: null, enableVibrate: false }),
+    // The bell the server falls back to for phones that can't ring (kept: a missing channel would lose the alert's sound).
+    Notifications.setNotificationChannelAsync('drink-price-ring-v1', { name: 'Price monitor bell', importance: Notifications.AndroidImportance.HIGH, sound: 'bell.wav', vibrationPattern: [0, 120, 80, 120] }),
+    configurePriceRingChannel(),
   ]);
+}
+
+/**
+ * Price monitors set to "Ringtone" ring like a call: the full 10-second ring-ring, a call-style buzz and a pop-up
+ * banner. Android fixes a channel's sound when it is first made, so the ring has its own channel (v1 only had the
+ * short bell). The server sends the ring only to phones that report this channel works; the rest keep the bell.
+ */
+async function configurePriceRingChannel() {
+  if (!Notifications) return;
+  // Never in the way of push registration: if the ring channel can't be made, the phone simply keeps the bell.
+  try { await createPriceRingChannel(Notifications); } catch { /* priceRingReady stays false. */ }
+}
+async function createPriceRingChannel(sdk: typeof import('expo-notifications')) {
+  const channel = await sdk.setNotificationChannelAsync(PRICE_RING_CHANNEL, {
+    name: 'Price drop ringtone', description: 'Rings when a bottle you set to Ringtone drops in price.',
+    importance: sdk.AndroidImportance.MAX, sound: 'price_ring.wav',
+    audioAttributes: { usage: sdk.AndroidAudioUsage.NOTIFICATION_RINGTONE, contentType: sdk.AndroidAudioContentType.SONIFICATION },
+    vibrationPattern: [0, 650, 260, 650, 1200, 650, 260, 650, 1200, 650, 260, 650],
+    lockscreenVisibility: sdk.AndroidNotificationVisibility.PUBLIC,
+  });
+  // 'custom' only when the build really bundles price_ring.wav (a missing file falls back to the default sound).
+  if (channel?.sound === 'custom') priceRingReady = true;
 }
 
 /**
@@ -119,7 +147,9 @@ async function register(requestPermission: boolean): Promise<{ registered: boole
     const token = (await withTimeout(Notifications.getExpoPushTokenAsync({ projectId }), 12_000)).data;
     // A permission dialog/token fetch can outlive logout or an account switch.
     if ((await getSessionUser()).data.user?.id !== userId) return { registered: false };
-    const { error } = await withTimeout(supabase.rpc('register_device_push_token', { token, device_platform: Platform.OS }));
+    let { error } = await withTimeout(supabase.rpc('register_device_push_token', { token, device_platform: Platform.OS, price_ringtone: priceRingReady }));
+    // A server without the ringtone flag yet (PGRST202: no function with these arguments) still registers the phone.
+    if (error?.code === 'PGRST202') ({ error } = await withTimeout(supabase.rpc('register_device_push_token', { token, device_platform: Platform.OS })));
     if (error) throw error;
     await AsyncStorage.setItem(TOKEN_KEY, JSON.stringify({ userId, token }));
     return { registered: true };

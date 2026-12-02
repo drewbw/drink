@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { chatClient, useLiveRows, type ChatPerson } from './chat';
+import { liveClient, useLiveRows, type PersonRow } from './liveRows';
 
 /** One person's emoji on an announcement (public.event_post_reactions). A null emoji = cleared. */
 export type PostReaction = { post_id: string; profile_id: string; emoji: string | null; updated_at?: string };
 /** When a member first saw an announcement (public.event_post_reads). */
-export type PostRead = { post_id: string; profile_id: string; read_at: string; profile: ChatPerson | null };
+export type PostRead = { post_id: string; profile_id: string; read_at: string; profile: PersonRow | null };
 
 export type PostSocial = {
   reactionsFor: (postId: string) => PostReaction[];
@@ -17,7 +17,7 @@ const PERSON = 'profile:profiles!event_post_reads_profile_id_fkey(id,display_nam
 
 async function fetchSocial(postIds: string[]) {
   if (!postIds.length) return { reactions: [] as PostReaction[], reads: [] as PostRead[] };
-  const client = chatClient();
+  const client = liveClient();
   const [reactions, reads] = await Promise.all([
     client.from('event_post_reactions').select('post_id,profile_id,emoji,updated_at').in('post_id', postIds).not('emoji', 'is', null),
     client.from('event_post_reads').select(`post_id,profile_id,read_at,${PERSON}`).in('post_id', postIds).order('read_at', { ascending: false }),
@@ -69,7 +69,7 @@ export function usePostSocial(eventId: string, posts: Array<{ id: string; author
     if (!unseen.length) return;
     unseen.forEach((post) => marked.current.add(post.id));
     void (async () => {
-      const { error } = await chatClient().from('event_post_reads')
+      const { error } = await liveClient().from('event_post_reads')
         .upsert(unseen.map((post) => ({ post_id: post.id, profile_id: viewerId })), { onConflict: 'post_id,profile_id', ignoreDuplicates: true });
       if (error) unseen.forEach((post) => marked.current.delete(post.id));
     })();
@@ -81,7 +81,7 @@ export function usePostSocial(eventId: string, posts: Array<{ id: string; author
     local.current.set(postId, emoji);
     setReactions((current) => [...current]);
     void (async () => {
-      const { error } = await chatClient().from('event_post_reactions')
+      const { error } = await liveClient().from('event_post_reactions')
         .upsert({ post_id: postId, profile_id: viewerId, emoji }, { onConflict: 'post_id,profile_id' });
       // Hold the optimistic value until fresh rows land, so the pill never flickers back.
       await refresh();

@@ -48,6 +48,8 @@ export function ModalMotionNative({ visible, showToken, reduced, distance, popup
   const flinging = useRef(false);
   // Set on the UI thread for the duration of a close, so the close can end the frame the surface is gone.
   const closing = useSharedValue(false);
+  // Which close the GONE_AT watch belongs to: a watch queued by a close that was reopened (or replaced) since is stale.
+  const closingEpoch = useSharedValue(0);
   const entering = useRef(false);
   const enteredRef = useRef<() => void>(() => undefined);
   const exitRef = useRef<() => void>(() => undefined);
@@ -82,6 +84,7 @@ export function ModalMotionNative({ visible, showToken, reduced, distance, popup
       // Still on its way off on the fling spring: let that spring finish (it calls exitRef) rather than restart it.
       if (flinging.current) { cancelAnimation(settle); settle.value = withTiming(0, { duration: 120 }); return () => { generation.current++; }; }
       cancelAnimation(progress);
+      closingEpoch.value = epoch;
       closing.value = true;
       // The modal is unmounted from this callback, or from the GONE_AT watch below, whichever comes first.
       const gone = (finished?: boolean) => { 'worklet'; if (finished) scheduleOnRN(finish); };
@@ -109,7 +112,7 @@ export function ModalMotionNative({ visible, showToken, reduced, distance, popup
       }
     }
     return () => { generation.current++; if (!flinging.current) cancelAnimation(progress); };
-  }, [visible, showToken, reduced, progress, closing, popScale, popLift, settle, distance, openDuration, closeDuration, popup, pose, springy, swells, onEntered, onExited]);
+  }, [visible, showToken, reduced, progress, closing, closingEpoch, popScale, popLift, settle, distance, openDuration, closeDuration, popup, pose, springy, swells, onEntered, onExited]);
 
   // Drag-to-dismiss (sheets). A UI-thread pan that claims only clearly downward moves past the native scroll slop;
   // a scroll view that starts scrolling first cancels it, so lists inside a sheet keep scrolling.
@@ -130,14 +133,14 @@ export function ModalMotionNative({ visible, showToken, reduced, distance, popup
       progress.value = withSpring(1, SHEET_SPRING);
       accepting.value = true;
     },
-    gone: () => { exitRef.current(); },
+    gone: (epoch: number) => { if (epoch === generation.current) exitRef.current(); },
     // Grabbed during the entrance and let go: the entrance callback was cancelled, so report it from here.
     settled: () => { if (entering.current) enteredRef.current(); },
   }).current;
   const { dismiss, flingEnded, settled, gone: goneNow } = handoff;
   useAnimatedReaction(() => closing.value && progress.value <= GONE_AT, (now, was) => {
-    if (now && !was) { closing.value = false; scheduleOnRN(goneNow); }
-  }, [closing, progress]);
+    if (now && !was) { closing.value = false; scheduleOnRN(goneNow, closingEpoch.value); }
+  });
   const pan = usePanGesture({
     enabled: dragToDismiss && !reduced && !popup && !screen && visible,
     activeOffsetY: [-100000, SHEET_DRAG_SLOP],

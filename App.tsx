@@ -3,15 +3,22 @@ import { captureInstallReferral, onReferralRedeemed, parseReferralLink, redeemPe
 import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
-import { pageTransitionIsQuiet } from './src/lib/homeSwipe';
+import { PAGER, isSidePage, pageOffset, pageTransitionIsQuiet } from './src/lib/homeSwipe';
+import { resumableRoutes, savePageResume, takePageResume, type ResumeRoute } from './src/lib/pageResume';
 import { createNavigationContainerRef, NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { Session } from '@supabase/supabase-js';
 import { StatusBar } from 'expo-status-bar';
 import type { NotificationResponse } from 'expo-notifications';
 import { MomentsScreen } from './src/screens/MomentsScreen';
+import { MyBarScreen } from './src/screens/MyBarScreen';
+import { CocktailScreen } from './src/screens/CocktailScreen';
+import { RecipesScreen } from './src/screens/RecipesScreen';
+import { BarShelfScreen } from './src/screens/BarShelfScreen';
+import { ShoppingScreen } from './src/screens/ShoppingScreen';
 import { MomentCameraScreen } from './src/screens/MomentCameraScreen';
 import { MomentWidgetSync } from './src/components/MomentWidgetSync';
+import { PriceRingHost } from './src/components/PriceRingHost';
 import { PresenceHeartbeat } from './src/lib/presence';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
@@ -24,8 +31,6 @@ import {
 } from '@expo-google-fonts/manrope';
 
 import { HomeScreen } from './src/screens/HomeScreen';
-import { ChatScreen } from './src/screens/ChatScreen';
-import { ChatsScreen } from './src/screens/ChatsInbox';
 import { PriceMarketScreen } from './src/screens/PriceMarketScreen';
 import { PriceHistoryScreen } from './src/screens/PriceHistoryScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
@@ -71,7 +76,7 @@ import { withTimeout } from './src/lib/network';
 import { LoadFailure } from './src/components/LoadFailure';
 import { BootScreen } from './src/components/BootScreen';
 import { loadPreferences, resetPreferences, getPreferences } from './src/lib/preferences';
-import { initializeSounds, playMessageSound, playSound, releaseSounds } from './src/lib/sounds';
+import { initializeSounds, playSound, releaseSounds } from './src/lib/sounds';
 import { AppErrorBoundary } from './src/components/AppErrorBoundary';
 import { openMomentQuickPost, parseMomentQuickPostLink, type MomentQuickPost } from './src/lib/momentQuickPost';
 import { AppDialogHost } from './src/components/AppDialogHost';
@@ -85,10 +90,13 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 const screenLayout = ({ children, navigation }: { children: React.ReactNode; navigation: { isFocused: () => boolean; addListener: (event: 'focus' | 'blur', callback: () => void) => () => void } }) => <ScreenMotionScope navigation={navigation}>{children}</ScreenMotionScope>;
 // Android gets the iOS-style push: the new page glides over while the old one drifts back, rather than a flat slide.
 const DEFAULT_PUSH = Platform.OS === 'android' ? 'ios_from_right' as const : 'slide_from_right' as const;
-// Android: Messages and Moments are pages beside Home that move themselves, finger-driven, on the UI thread
+// Android: Mix and Moments are pages beside Home that move themselves, finger-driven, on the UI thread
 // (components/SwipePage + lib/homeSwipe). Transparent so Home stays drawn underneath; no native animation, so
 // nothing ever takes over from the finger. Their options never depend on params, so nothing re-animates them.
 const SIDE_PAGE = { presentation: 'transparentModal' as const, animation: 'none' as const, gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } };
+// Android: one route each for Mix and Moments. A fast swipe back to a page still in the stack (under the other page,
+// not yet parked) brings that same route up again instead of opening a second copy; a preload or a link reuses it too.
+const sidePageId = Platform.OS === 'android' ? () => 'pager' : undefined;
 // Android: Join / Create event are sheets that slide themselves up and, on back, all the way down before the pop
 // (components/SwipePage SheetPage), with Home drawn underneath the whole time. iOS keeps the native sheet slide.
 const SHEET_OPTIONS = Platform.OS === 'android'
@@ -98,11 +106,11 @@ const sheetLayout = Platform.OS === 'android'
   ? ({ children, navigation }: { children: React.ReactNode; navigation: Parameters<typeof SheetPage>[0]['navigation'] }) =>
     <ScreenMotionScope navigation={navigation}><SheetPage navigation={navigation}>{children}</SheetPage></ScreenMotionScope>
   : undefined;
-// Android: a conversation is a JS-driven card (components/SwipePage CardPage) over the inbox: it springs in from
+// Android: a profile opened over Home is a JS-driven card (components/SwipePage CardPage): it springs in from
 // the right on its first frame, slides off before the pop on any back, and follows an edge swipe. Transparent so
-// the inbox stays drawn (and drifts back) underneath; no native animation, so nothing native waits on the JS
-// thread before the motion starts. iOS keeps the system push with its edge swipe.
-const CHAT_OPTIONS = Platform.OS === 'android'
+// Home stays drawn (and drifts back) underneath; no native animation, so nothing native waits on the JS thread
+// before the motion starts. iOS keeps the system push with its edge swipe.
+const CARD_OPTIONS = Platform.OS === 'android'
   ? { ...SIDE_PAGE, freezeOnBlur: true }
   : { animation: 'default' as const, gestureEnabled: true, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: '#FFFFFF' }, freezeOnBlur: true };
 const cardLayout = Platform.OS === 'android'
@@ -141,18 +149,17 @@ function DrinkApp() {
     Manrope_800ExtraBold,
   });
   const [session, setSession] = useState<Session | null>(null);
-  const chatAccount = session?.user.id;
   // Google Play purchases belong to a real account (never a guest), so the webhook knows whose Platinum it is.
   const purchaser = session && !session.user.is_anonymous ? session.user.id : null;
   useEffect(() => { void configurePurchases(purchaser); }, [purchaser]);
+  // Direct messages have been removed from drink2. Updating closes this account to messages, so people still on
+  // an older version can't message someone who can no longer read them (and no "New message" alerts arrive).
+  const messageAccount = session && !session.user.is_anonymous ? session.user.id : null;
   useEffect(() => {
-    if (!supabase || !chatAccount) return;
-    const client = supabase;
-    const channel = client.channel(`chat-alerts-${chatAccount}-${Math.random().toString(36).slice(2, 10)}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `recipient_id=eq.${chatAccount}` },
-        ({ new: row }) => playMessageSound(row.id)).subscribe();
-    return () => { void client.removeChannel(channel); };
-  }, [chatAccount]);
+    if (!supabase || !messageAccount) return;
+    void supabase.from('profiles').update({ message_access: 'off' }).eq('id', messageAccount).neq('message_access', 'off')
+      .then(() => undefined, () => undefined);
+  }, [messageAccount]);
   const sessionRef = useRef<Session | null>(null);
   const authEpoch = useRef(0);
   const authenticate = useCallback((next: Session) => {
@@ -166,7 +173,8 @@ function DrinkApp() {
   const resumeState = useRef<{ userId: string | null; ready: boolean }>({ userId: null, ready: false });
   // Cold start: the saved event is read before the first screen renders, so the app opens
   // straight into it instead of flashing Home and then jumping.
-  const [bootResume, setBootResume] = useState<{ checked: boolean; userId: string | null; params: Awaited<ReturnType<typeof readEventResume>> }>({ checked: false, userId: null, params: null });
+  // Otherwise the pages you were on (Mix, Moments, a recipe…) are rebuilt above Home, so closing the app never loses your place.
+  const [bootResume, setBootResume] = useState<{ checked: boolean; userId: string | null; params: Awaited<ReturnType<typeof readEventResume>>; pages: ResumeRoute[] }>({ checked: false, userId: null, params: null, pages: [] });
   const incomingIntent = useRef(0);
   // Background preloads change navigation state too; only an actual screen change plays the sound.
   const lastRouteKey = useRef<string | undefined>(undefined);
@@ -176,6 +184,8 @@ function DrinkApp() {
     const current = navigationRef.getCurrentRoute();
     setActiveRoute(current?.name);
     const userId = sessionRef.current?.user.id;
+    const root = navigationRef.isReady() ? navigationRef.getRootState() : undefined;
+    if (userId && root) void savePageResume(userId, resumableRoutes(root));
     if (userId && resumeState.current.userId === userId && resumeState.current.ready) {
       const params = current?.params && 'eventId' in current.params ? current.params : null;
       if (current?.name === 'Home') void saveEventResume(userId, null).catch(() => undefined);
@@ -377,8 +387,7 @@ function DrinkApp() {
 
   useEffect(() => {
     if (!navigationReady || !session || !pendingNotification) return;
-    if (pendingNotification.screen === 'Moments') navigationRef.navigate('Moments', { postId: pendingNotification.postId, mode: pendingNotification.mode, refreshKey: Date.now() });
-    else if (pendingNotification.screen === 'Chat') navigationRef.navigate('Chat', { peerId: pendingNotification.peerId });
+    if (pendingNotification.screen === 'Moments') navigationRef.navigate('Moments', { postId: pendingNotification.postId, mode: pendingNotification.mode, comments: pendingNotification.comments, commentId: pendingNotification.commentId, refreshKey: Date.now() });
     else if (pendingNotification.screen === 'PriceMarket') navigationRef.navigate('PriceMarket', { productId: pendingNotification.productId, requestKey: Date.now() });
     else if (pendingNotification.screen === 'EventWrapped') navigationRef.navigate('EventWrapped', { eventId: pendingNotification.eventId });
     else if (pendingNotification.screen === 'CrashPad') navigationRef.navigate('CrashPad', { eventId: pendingNotification.eventId });
@@ -428,12 +437,18 @@ function DrinkApp() {
   useEffect(() => {
     if (bootResume.checked || !isReady) return;
     const userId = session?.user.id ?? null;
-    if (!userId) { setBootResume({ checked: true, userId: null, params: null }); return; }
+    if (!userId) { setBootResume({ checked: true, userId: null, params: null, pages: [] }); return; }
     let active = true;
-    const timer = setTimeout(() => { if (active) { active = false; setBootResume({ checked: true, userId, params: null }); } }, 1_500);
-    void readEventResume(userId)
-      .then((params) => { if (active) setBootResume({ checked: true, userId, params }); })
-      .catch(() => { if (active) setBootResume({ checked: true, userId, params: null }); })
+    const timer = setTimeout(() => { if (active) { active = false; setBootResume({ checked: true, userId, params: null, pages: [] }); } }, 1_500);
+    void Promise.all([readEventResume(userId).catch(() => null), takePageResume(userId)])
+      .then(([params, pages]) => {
+        if (!active) return;
+        // An event wins; otherwise Mix / Moments come back already on screen (Android pager), not sliding in.
+        const reopen = params ? [] : pages;
+        if (PAGER) for (const page of reopen) if (isSidePage(page.name)) pageOffset[page.name].value = 0;
+        setBootResume({ checked: true, userId, params, pages: reopen });
+      })
+      .catch(() => { if (active) setBootResume({ checked: true, userId, params: null, pages: [] }); })
       .finally(() => { active = false; clearTimeout(timer); });
     return () => { active = false; clearTimeout(timer); };
   }, [bootResume.checked, isReady, session?.user.id]);
@@ -484,9 +499,13 @@ function DrinkApp() {
   return (
     <SafeAreaProvider>
       <AppDialogHost />
+      {session ? <PriceRingHost onView={(productId) => { if (navigationRef.isReady()) navigationRef.navigate('PriceMarket', { productId, requestKey: Date.now() }); }} /> : null}
       <MomentWidgetSync userId={session?.user.id ?? null} />
       <PresenceHeartbeat userId={session?.user.id ?? null} />
-      <NavigationContainer initialState={bootResume.params && session && bootResume.userId === session.user.id ? { index: 1, routes: [{ name: 'Home' }, { name: 'EventDetails', params: bootResume.params }] } : undefined} onReady={() => { lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRoute(); }} onStateChange={() => { const key = navigationRef.getCurrentRoute()?.key; if (key !== lastRouteKey.current) { lastRouteKey.current = key; if (!pageTransitionIsQuiet()) playSound('transition'); } captureRoute(); }} ref={navigationRef} theme={navigationTheme}>
+      <NavigationContainer initialState={session && bootResume.userId === session.user.id
+        ? bootResume.params ? { index: 1, routes: [{ name: 'Home' }, { name: 'EventDetails', params: bootResume.params }] }
+          : bootResume.pages.length ? { index: bootResume.pages.length, routes: [{ name: 'Home' as const }, ...bootResume.pages] } : undefined
+        : undefined} onReady={() => { lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRoute(); }} onStateChange={() => { const key = navigationRef.getCurrentRoute()?.key; if (key !== lastRouteKey.current) { lastRouteKey.current = key; if (!pageTransitionIsQuiet()) playSound('transition'); } captureRoute(); }} ref={navigationRef} theme={navigationTheme}>
         <StatusBar style="dark" />
         <Stack.Navigator key={session?.user.id ?? 'signed-out'} screenLayout={screenLayout} screenOptions={{ headerShown: false, animation: reducedMotion ? 'fade' : DEFAULT_PUSH, animationDuration: 300, freezeOnBlur: true, contentStyle: { backgroundColor: '#FFFFFF' } }}>
           {session ? (
@@ -494,16 +513,17 @@ function DrinkApp() {
               <Stack.Screen name="Home" component={HomeScreen} options={quiet({ animation: 'slide_from_right' as const, animationTypeForReplace: 'pop' as const, freezeOnBlur: false })} />
               <Stack.Screen name="PriceMarket" component={PriceMarketScreen} options={quiet({ animation: 'slide_from_left' as const })} />
               <Stack.Screen name="PriceHistory" component={PriceHistoryScreen} getId={({ params }) => params.productId} />
-              <Stack.Screen name="Moments" component={MomentsScreen} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'simple_push', animationDuration: reducedMotion ? 160 : 220 }} />
+              {/* iOS: short system slides, so swipes between Mix, Home and Moments can follow each other quickly. */}
+              <Stack.Screen name="Moments" component={MomentsScreen} getId={sidePageId} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'simple_push', animationDuration: reducedMotion ? 160 : 200 }} />
+              {/* Mix: the page to the left of Home (Android: finger-driven like Moments; iOS slides in from the left). */}
+              <Stack.Screen name="MyBar" component={MyBarScreen} getId={sidePageId} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'slide_from_left', animationDuration: reducedMotion ? 160 : 220 }} />
+              <Stack.Screen name="Cocktail" component={CocktailScreen} getId={({ params }) => params.key} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
+              <Stack.Screen name="Recipes" component={RecipesScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
+              <Stack.Screen name="BarShelf" component={BarShelfScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
+              <Stack.Screen name="Shopping" component={ShoppingScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
               <Stack.Screen name="MomentCamera" component={MomentCameraScreen} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
-              <Stack.Screen name="Chats" component={ChatsScreen} options={Platform.OS === 'android' ? { ...SIDE_PAGE, freezeOnBlur: false } : ({ route }) => ({ animation: reducedMotion ? 'fade' : route.params?.swipe ? 'simple_push' : 'slide_from_bottom', animationDuration: reducedMotion ? 160 : route.params?.swipe ? 220 : 320, freezeOnBlur: false })} />
-              {/* iOS: the system push (parallax, dim, edge swipe). Android: CardPage (see CHAT_OPTIONS), with the inbox
-                  drifting 30% behind and an edge-only swipe back so it never fights swipe-to-reply on the bubbles. */}
-              <Stack.Screen name="Chat" component={ChatScreen} getId={({ params }) => params.peerId} layout={cardLayout}
-                options={reducedMotion && Platform.OS !== 'android' ? { ...CHAT_OPTIONS, animation: 'fade' } : CHAT_OPTIONS} />
-              {/* Android: the same CardPage as a conversation (same spring both ways, edge swipe, Home drifting behind);
-                  iOS keeps the default system push. */}
-              <Stack.Screen name="Profile" component={ProfileScreen} layout={cardLayout} options={Platform.OS === 'android' ? CHAT_OPTIONS : undefined} />
+              {/* Android: CardPage (same spring both ways, edge swipe, Home drifting behind); iOS keeps the default system push. */}
+              <Stack.Screen name="Profile" component={ProfileScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
               <Stack.Screen name="Settings" component={SettingsScreen} />
               <Stack.Screen name="Guide" component={GuideScreen} />
               <Stack.Screen name="Platinum" component={PlatinumScreen} />

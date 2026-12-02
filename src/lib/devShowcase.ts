@@ -4,13 +4,12 @@ import { getDialog } from './dialogs';
 import { isAnyModalPresented } from './motionActivity';
 
 /**
- * Development only (never in a release build): on every reload, every one-time pop-up is shown once, one after
- * another, so they can all be reviewed without resetting storage. Each pop-up waits for its turn here, ignores
- * its usual "already seen" and eligibility rules while showcasing, and hands the turn on when it closes.
- *
- * Turn it off for a session with EXPO_PUBLIC_POPUP_SHOWCASE=0.
+ * Development only (never in a release build), and off unless asked for: start Expo with
+ * EXPO_PUBLIC_POPUP_SHOWCASE=1 and, on every reload, every one-time pop-up is shown once, one after another, so
+ * they can all be reviewed without resetting storage. Each pop-up waits for its turn here, ignores its usual
+ * "already seen" and eligibility rules while showcasing, and hands the turn on when it closes.
  */
-export const POPUP_SHOWCASE = __DEV__ && process.env.EXPO_PUBLIC_POPUP_SHOWCASE !== '0';
+export const POPUP_SHOWCASE = __DEV__ && process.env.EXPO_PUBLIC_POPUP_SHOWCASE === '1';
 
 const ORDER = ['welcome', 'premium', 'verified', 'elite', 'platinum', 'review', 'newyear', 'update'] as const;
 export type ShowcaseStep = typeof ORDER[number];

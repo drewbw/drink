@@ -67,6 +67,8 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
       'react-native': { ...native, PanResponder: { create: (h) => { handlers = h; return { panHandlers: {} }; } } },
       'react-native-qrcode-svg': 'QRCode', '../lib/supabase': { supabase: null }, '../lib/bar': {}, '../lib/drinks': {}, '../lib/events': {}, '../lib/invites': {}, '../lib/gallery': {},
       '../components/InvitePoster': {}, '../components/Bottle': {}, '../components/IceBag': {}, '../components/ManualOrderSheet': {},
+      // The voice order sheet reads the bar catalogues at module load; the meter does not use it.
+      '../components/VoiceOrder': { VoiceOrderButton: 'VoiceOrderButton', VoiceOrderSheet: 'VoiceOrderSheet' },
     });
     const props = { value: 4.75, onChange: (n) => changes.push(n), onSettle: (n) => commits.push(n) };
     let tree; await act(async () => { tree = create(React.createElement(BottleMeter, props)); });

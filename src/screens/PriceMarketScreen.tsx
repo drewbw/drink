@@ -20,7 +20,8 @@ import { PLATINUM_FALLBACK_PRICE, usePlatinum } from '../lib/platinum';
 import { PRICE_COUNTRIES, setPriceCountry, type PriceCountry } from '../lib/priceMarket';
 import { registerPushNotifications } from '../lib/notifications';
 import { getPreferences } from '../lib/preferences';
-import { playSound } from '../lib/sounds';
+import { stopRing } from '../lib/sounds';
+import { previewPriceRing } from '../lib/priceRing';
 import { AppAlert } from '../lib/dialogs';
 import { colors, fonts } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
@@ -430,6 +431,8 @@ function BottleTile({ product, width, monitored, now, onPress }: { product: Mark
 function MonitorEditor({ product, watch, busy, now, onBack, onClose, onSave, onRemove }: { product: MarketProduct; watch?: PriceWatch; busy: boolean; now: number; onBack: () => void; onClose: () => void; onSave: (target: number, mode: PriceAlertMode) => void; onRemove: () => void }) {
   const [target, setTarget] = useState(watch?.target_cents != null ? (watch.target_cents / 100).toFixed(2) : '');
   const [mode, setMode] = useState<PriceAlertMode>(watch?.alert_mode ?? 'notification');
+  // The ringtone preview stops when the editor closes.
+  useEffect(() => stopRing, []);
   const [validation, setValidation] = useState('');
   const offer = bestOffer(product, now), lastSeen = catalogueOffer(product, now).offer, listed = offer?.cents ?? lastSeen?.cents ?? null;
   const suggestions = listed ? [0.95, 0.9, 0.85].map((f) => Math.floor(listed * f / 100) * 100 - 1).filter((v, i, a) => v >= 100 && a.indexOf(v) === i) : [];
@@ -451,7 +454,7 @@ function MonitorEditor({ product, watch, busy, now, onBack, onClose, onSave, onR
     {suggestions.length ? <View style={s.quickRow}>{suggestions.map((cents) => <SpringPressable key={cents} accessibilityRole="button" accessibilityLabel={`Alert below ${money(cents)}`} disabled={busy} onPress={() => { setTarget((cents / 100).toFixed(2)); setValidation(''); }} style={[s.quick, target === (cents / 100).toFixed(2) && s.quickOn]}><Text style={[s.quickText, target === (cents / 100).toFixed(2) && s.quickTextOn]}>{money(cents)}</Text></SpringPressable>)}</View> : null}
     {validation ? <Text accessibilityRole="alert" style={s.validation}>{validation}</Text> : null}
     <Text style={[s.rule, { marginTop: 26, marginBottom: 12 }]}>Alert me with</Text>
-    <View accessibilityRole="radiogroup" style={s.modeRow}>{(['notification', 'ringtone'] as const).map((value) => <SpringPressable key={value} accessibilityRole="radio" accessibilityState={{ checked: mode === value, disabled: busy }} accessibilityLabel={value === 'ringtone' ? 'Ringtone' : 'Notification'} disabled={busy} containerStyle={{ flex: 1 }} style={[s.mode, mode === value && s.modeSelected]} onPress={() => { setMode(value); if (value === 'ringtone') playSound('bell'); }}><Ionicons name={value === 'ringtone' ? 'volume-high-outline' : 'notifications-outline'} size={20} color={mode === value ? colors.inverse : colors.muted} /><Text style={[s.modeText, mode === value && { color: colors.inverse }]}>{value === 'ringtone' ? 'Ringtone' : 'Notification'}</Text></SpringPressable>)}</View>
+    <View accessibilityRole="radiogroup" style={s.modeRow}>{(['notification', 'ringtone'] as const).map((value) => <SpringPressable key={value} accessibilityRole="radio" accessibilityState={{ checked: mode === value, disabled: busy }} accessibilityLabel={value === 'ringtone' ? 'Ringtone' : 'Notification'} disabled={busy} containerStyle={{ flex: 1 }} style={[s.mode, mode === value && s.modeSelected]} onPress={() => { setMode(value); if (value === 'ringtone') previewPriceRing(); else stopRing(); }}><Ionicons name={value === 'ringtone' ? 'volume-high-outline' : 'notifications-outline'} size={20} color={mode === value ? colors.inverse : colors.muted} /><Text style={[s.modeText, mode === value && { color: colors.inverse }]}>{value === 'ringtone' ? 'Ringtone' : 'Notification'}</Text></SpringPressable>)}</View>
     <SpringPressable accessibilityRole="button" onPress={save} disabled={busy} style={[s.primary, { marginTop: 28 }, busy && { opacity: .5 }]}>{busy ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryText}>{watch ? 'Save monitor' : 'Start monitoring'}</Text>}</SpringPressable>
     {watch ? <SpringPressable accessibilityRole="button" disabled={busy} onPress={onRemove} style={s.textButton}><Text style={s.removeText}>Remove monitor</Text></SpringPressable> : null}
     {product.offers.length ? <SpringPressable accessibilityRole="link" onPress={() => void openRetailer()} style={s.textButton}><Text style={s.link}>View at retailer</Text><Ionicons name="open-outline" size={14} color={colors.muted} /></SpringPressable> : null}

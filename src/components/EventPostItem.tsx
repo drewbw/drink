@@ -6,11 +6,11 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Reanimated, { FadeIn, FadeOut, LinearTransition, ZoomIn, ZoomOut, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
-import { ReactionMenu, type BubbleRect } from './ChatExtras';
+import { ReactionMenu, type BubbleRect } from './ReactionMenu';
 import { CrashPadSheet } from './CrashPadSheet';
 import { ProfileAvatar } from './ProfileAvatar';
 import { ProfileFlag } from './ProfileFlag';
-import type { ChatPerson } from '../lib/chat';
+import type { PersonRow } from '../lib/liveRows';
 import { copyText } from '../lib/crashPad';
 import { groupReactions, type PostReaction, type PostRead } from '../lib/eventPostSocial';
 import { useReducedMotion } from '../lib/motionPreferences';
@@ -18,7 +18,7 @@ import { useVerifiedMember } from '../lib/verifiedMembers';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
-export type FeedPost = { id: string; body: string; created_at: string; author: ChatPerson | null };
+export type FeedPost = { id: string; body: string; created_at: string; author: PersonRow | null };
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const DAY = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });

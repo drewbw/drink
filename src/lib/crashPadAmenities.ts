@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Ionicons } from '@expo/vector-icons';
 
-import { useLiveRows } from './chat';
+import { useLiveRows } from './liveRows';
 import { withTimeout } from './network';
 import { supabase } from './supabase';
 

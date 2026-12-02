@@ -58,7 +58,7 @@ export const BottleArtwork = memo(function BottleArtwork({ itemKey, tint, height
   </Svg>;
 });
 
-export type GlassShape = 'rocks' | 'highball' | 'coupe' | 'wine' | 'mug' | 'beer';
+export type GlassShape = 'rocks' | 'highball' | 'coupe' | 'wine' | 'mug' | 'beer' | 'cup';
 export function glassForDrink(name: string): GlassShape {
   if (/martini|cosmopolitan|daiquiri|margarita|manhattan|french 75/i.test(name)) return 'coupe';
   if (/wine|rosé|spritz|prosecco|champagne/i.test(name)) return 'wine';
@@ -72,6 +72,18 @@ type GlassProps = { name?: string; tint: string; height?: number; ice?: boolean;
 export const CocktailArtwork = memo(function CocktailArtwork({ name = '', tint, height = 110, ice = true, shape: forced }: GlassProps) {
   const id = useId().replace(/:/g, '');
   const shape = forced ?? glassForDrink(name);
+  if (shape === 'cup') {
+    // A cup on its saucer, the drink seen from above.
+    return <Svg width={height * .9} height={height} viewBox="0 0 120 140" accessible={false}>
+      <Ellipse cx="60" cy="126" rx="48" ry="9" fill="#29241D" opacity=".07" />
+      <Ellipse cx="60" cy="118" rx="48" ry="11" fill="#E9E6DF" stroke="#D6D2C9" strokeWidth="1" />
+      <Path d="M90 72C112 70 110 100 88 98" fill="none" stroke="#E4E1D9" strokeWidth="7" />
+      <Path d="M24 66H96L91 100Q88 114 74 114H46Q32 114 29 100Z" fill="#FAF8F4" stroke="#D6D2C9" strokeWidth="1.2" />
+      <Ellipse cx="60" cy="66" rx="36" ry="9" fill={tint} stroke="#FFFFFF" strokeWidth="2.5" />
+      <Ellipse cx="60" cy="67" rx="12" ry="3.4" fill="#FFF8EC" opacity=".85" />
+      <Path d="M34 74L38 104" stroke="#FFFFFF" strokeWidth="3.5" strokeLinecap="round" opacity=".8" />
+    </Svg>;
+  }
   const stem = shape === 'coupe' || shape === 'wine';
   const path = shape === 'coupe' ? 'M19 34H101C99 57 79 74 60 74S21 57 19 34Z'
     : shape === 'wine' ? 'M34 17H86L94 53C98 75 83 90 60 90S22 75 26 53Z'

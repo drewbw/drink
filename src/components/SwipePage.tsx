@@ -1,13 +1,15 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Dimensions, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Reanimated, { Easing, cancelAnimation, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
 import { LinearGradient } from 'expo-linear-gradient';
-import { CARD_EDGE, CARD_LANDED_AT, CARD_PARALLAX, CARD_SPRING, PAGER, PAGE_SIDE, PAGE_SPRING, SWIPE, chatCardOffset, pageClosers, pageCommits, pageOffset, pagePhase, quietPageTransition, type SidePage } from '../lib/homeSwipe';
+import { StackActions, useRoute, type ParamListBase, type StackNavigationState } from '@react-navigation/native';
+import { CARD_EDGE, CARD_LANDED_AT, CARD_SPRING, PAGER, PAGE_SIDE, PAGE_SPRING, SWIPE, cardOffset, isSidePage, pageClosers, pageCommits, pageLeaving, pageOffset, pagePhase, pagerHeld, quietPageTransition, swipeCommitsOnRelease, usePagerPan, type SidePage } from '../lib/homeSwipe';
 import { SHEET_CONTENT_TRAIL, SHEET_EXIT, SHEET_FLING, SHEET_FLING_MAX_VELOCITY, SHEET_PAGE_SKIRT, SHEET_PAGE_SPRING, SHEET_SNAP_BACK } from '../lib/modalTransition';
 import { useReducedMotion } from '../lib/motionPreferences';
+import { pointNavSlider } from './NavSlider';
 import { colors } from '../theme';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -18,131 +20,259 @@ type PageNavigation = {
   goBack: () => void;
   dispatch: (action: any) => void;
 };
+/** A page in the Mix · Home · Moments pager: it also reads the stack and opens the page beside it. */
+export type SidePageNavigation = PageNavigation & {
+  getState: () => StackNavigationState<ParamListBase>;
+  navigate: (name: any, params?: any) => void;
+};
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+/** Whether everything above Home in the stack is a side page (Mix / Moments), so they move as one pager with it. */
+export function stackIsPager(routes: readonly { name: string }[]) {
+  const home = routes.findIndex((route) => route.name === 'Home');
+  return home >= 0 && routes.slice(home + 1).every((route) => isSidePage(route.name));
+}
+
 /**
- * Messages / Moments as a page beside Home (see lib/homeSwipe). Android only; elsewhere it renders its children
- * as they are. The page's position is `pageOffset[name]`, written by the finger (Home's swipe in, or this page's
- * own swipe out) and by springs that start from the finger's velocity, so motion is continuous from touch to rest:
+ * Puts a side page's route on top for a swipe that has started revealing it (JS, called by the pager): from preloaded
+ * (or parked) it is already built, so this is only a route change. On Android the route has a fixed id, so if it is
+ * still in the stack under the other page it is brought back up rather than opened twice. Nothing to do if it is
+ * already the top route (the swipe began on it).
+ */
+export function openSidePage(navigation: SidePageNavigation, name: SidePage) {
+  const state = navigation.getState();
+  if (state.routes[state.index]?.name === name) return;
+  pagePhase[name] = 'driving';
+  if (name === 'MyBar') navigation.navigate('MyBar', { swipe: true }); else navigation.navigate('Moments');
+}
+
+/**
+ * A side page resting fully off screen and not on its way out through a held removal. `finished` is the page whose
+ * held removal has just ended: its `pageLeaving` was cleared this same tick, and a JS write only reaches the UI thread
+ * on the next microtask, so reading it back here would still say "leaving" (and the page would never come out).
+ */
+function offScreen(route: { name: string; key?: string }, finished?: string) {
+  return isSidePage(route.name) && pageOffset[route.name].value > .999 && (route.key === finished || !pageLeaving[route.name].value);
+}
+
+/**
+ * Android: takes the side pages that have settled off screen out of the stack, in one state change, without
+ * unmounting them. A parked page's route goes back to being preloaded (where Home's preload put it in the first
+ * place), so the screen, its feed and its scroll position stay built and the next swipe to it is only a route change:
+ * no remount, no rebuilt feed, nothing heavy on the JS thread as Home comes back or the next swipe starts.
+ * Only the side pages sitting directly on Home are touched, and only from the top down: a page still under the
+ * other page waits until that one goes too, so no screen ever changes place in the native stack (which would
+ * re-attach the page on screen). If something else was opened over the pages meanwhile, off-screen ones are simply
+ * taken out from under it.
+ *  - 'held': a finger is on the pager; its release settles the pages and asks again.
+ *  - 'unlinked': the page `key` isn't sitting directly on Home (opened over another screen), so nothing was done.
+ */
+function parkSettledPages(navigation: SidePageNavigation, key: string, finished?: string): 'done' | 'held' | 'unlinked' {
+  if (pagerHeld.value) return 'held';
+  const state = navigation.getState();
+  const home = state.routes.findIndex((route) => route.name === 'Home');
+  let end = home + 1;
+  while (home >= 0 && end < state.routes.length && isSidePage(state.routes[end].name)) end += 1;
+  const beside = home >= 0 ? state.routes.slice(home + 1, end) : [];
+  if (!beside.some((route) => route.key === key)) return 'unlinked';
+  if (end < state.routes.length) {
+    for (const route of beside.filter((route) => offScreen(route, finished))) {
+      if (isSidePage(route.name)) pagePhase[route.name] = 'idle';
+      navigation.dispatch({ ...StackActions.pop(), source: route.key, target: state.key });
+    }
+    return 'done';
+  }
+  let from = end;
+  while (from > home + 1 && offScreen(state.routes[from - 1], finished)) from -= 1;
+  const gone = state.routes.slice(from, end);
+  if (!gone.length) return 'done';
+  const top = state.routes[end - 1];
+  // A page a swipe opened and let go before it ever landed goes without a sound.
+  if (isSidePage(top.name) && pagePhase[top.name] !== 'idle') quietPageTransition();
+  for (const route of gone) if (isSidePage(route.name)) pagePhase[route.name] = 'idle';
+  // Popped (one action, the top run only). Moving a screen that has been on the native stack back to "preloaded"
+  // isn't allowed by react-native-screens ("activityState cannot be decreased"), so Home preloads it again instead.
+  navigation.dispatch({ ...StackActions.pop(gone.length), target: state.key });
+  return 'done';
+}
+
+/**
+ * Mix / Moments as a page beside Home (see lib/homeSwipe).
+ *
+ * Android: the page's position is `pageOffset[name]`, written by the finger (any pan of the pager: Home's, this
+ * page's or the other page's) and by springs that start from the finger's velocity, so motion is continuous from
+ * touch to rest:
  *  - focus with nothing driving it (a button, a link): springs in from its side;
- *  - removal of any kind (back arrow, system back, popTo): held until the page has sprung off, then let through;
- *  - its own swipe toward its side: follows the finger 1:1, then commits or settles back with the release speed.
- * Everything runs on the UI thread; JS only hears about it when the page has fully arrived or fully left.
+ *  - its own swipe: grabs the pager wherever it is (mid-spring included) and follows the finger 1:1, toward Home and
+ *    on through to the other page if it keeps going; the release settles every page from the finger's speed;
+ *  - settled off screen with no finger on the pager: its route is parked (still mounted, see parkSettledPages);
+ *  - removal of any other kind (back arrow, system back, a tap on Home): held until the page has slid off, then let
+ *    through (parked too when it is going straight back to Home).
+ * Only the page's own content takes touches: wherever it has slid away from, touches reach Home underneath at once,
+ * so the next swipe never waits for this one to finish.
+ *
+ * iOS: the system push and pop stay. On Mix a swipe left commits early (SWIPE.commit, or a flick) and goes back to
+ * Home with the native slide, like Home's own swipe out to it; Moments keeps the system back swipe.
  */
 export function SwipePage({ name, navigation, enabled = true, onClose, children }: {
-  name: SidePage; navigation: PageNavigation; enabled?: boolean;
-  /** How the page's own swipe leaves (default: goBack). Runs once the page is fully off screen. */
+  name: SidePage; navigation: SidePageNavigation; enabled?: boolean;
+  /** How the page leaves when it isn't sitting directly on Home (default: goBack). Runs once it is fully off screen. */
   onClose?: () => void;
   children: ReactNode;
 }) {
+  const routeKey = useRoute().key;
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
   const reducedRef = useRef(reduced); reducedRef.current = reduced;
   const offset = pageOffset[name];
+  const leaving = pageLeaving[name];
   const side = PAGE_SIDE[name];
-  const leaving = useSharedValue(false);
-  const start = useSharedValue(0);
-  // On its way out or parked off screen, its content stops taking touches at once (the route itself only pops when the move ends).
-  const [passThrough, setPassThrough] = useState(false);
-  useAnimatedReaction(() => leaving.value || offset.value > .999, (now, was) => { if (now !== was) scheduleOnRN(setPassThrough, now); }, [leaving, offset]);
+  // Sliding out ahead of a held removal: nothing on it takes touches any more (the route only goes when it is off).
+  const [blocked, setBlocked] = useState(false);
   const closeRef = useRef(onClose); closeRef.current = onClose;
-  // Once per page instance: a second pop from a page that is already leaving could take Home with it.
+  // Once per opening: a second pop from a page that is already leaving could take Home with it.
   const closed = useRef(false);
-  const closeSelf = () => {
-    if (closed.current) return;
-    closed.current = true;
-    pagePhase[name] = 'idle';
-    if (closeRef.current) closeRef.current();
-    else if (navigation.canGoBack()) navigation.goBack();
-  };
 
   useEffect(() => {
     if (!PAGER) return;
     let released = false;
-    // Home's drag was let go short: the page (already off screen) leaves without a sound.
+    const inStack = () => navigation.getState().routes.some((route) => route.key === routeKey);
+    // The pager settled this page off screen. Out of the stack, unless a finger has it again by now.
+    // Settled off screen but still under the other page: it waits for that one to go (they are parked together). If
+    // it ever came back on top first, it leaves rather than springing in.
+    const waitIfStill = () => { if (inStack()) pagePhase[name] = 'cancelled'; };
     const close = () => {
-      // Only if it is still meant to go (a new drag may have picked it up again in the meantime).
-      if (pagePhase[name] !== 'cancelled' || closed.current) return;
+      if (closed.current || leaving.value || offset.value < .999 || pagerHeld.value || !inStack()) return;
+      const parked = parkSettledPages(navigation, routeKey);
+      if (parked === 'done') waitIfStill();
+      if (parked !== 'unlinked') return;
+      // Opened over some other screen rather than beside Home: it leaves the way this page always has (or, if
+      // something has been opened over it since, only this page goes).
       closed.current = true;
-      pagePhase[name] = 'idle'; quietPageTransition();
-      if (navigation.canGoBack()) navigation.goBack();
+      if (pagePhase[name] !== 'idle') quietPageTransition();
+      pagePhase[name] = 'idle';
+      const state = navigation.getState();
+      if (state.routes[state.routes.length - 1]?.key !== routeKey) navigation.dispatch({ ...StackActions.pop(), source: routeKey, target: state.key });
+      else if (closeRef.current) closeRef.current();
+      else if (navigation.canGoBack()) navigation.goBack();
     };
     const enter = () => {
+      closed.current = false;
+      released = false;
       pageClosers[name] = close;
-      // Home's drag was let go before this page had even mounted: leave again, unseen.
+      // A swipe opened it and let go before it had even mounted: leave again, unseen.
       if (pagePhase[name] === 'cancelled') { close(); return; }
-      if (pagePhase[name] === 'driving' || leaving.value) return;
-      // Already on screen (coming back from a conversation or the camera): nothing moves.
+      if (pagePhase[name] === 'driving' || leaving.value || pagerHeld.value) return;
+      // Already on screen (a swipe put it there, or back from a card or the camera): nothing moves.
       if (offset.value < .999) return;
+      // Opened by a button or a link: springs in from its side.
       offset.value = reducedRef.current ? withTiming(0, { duration: 160 }) : withSpring(0, PAGE_SPRING);
     };
     const offFocus = navigation.addListener('focus', enter);
-    const offBlur = navigation.addListener('blur', () => { if (pageClosers[name] === close) delete pageClosers[name]; });
     const offRemove = navigation.addListener('beforeRemove', (event) => {
-      if (released) return;
-      // Already off screen (Home's cancelled drag, or our own swipe finished): go straight away.
+      // Let through only while it is off screen: if a swipe brought it back meanwhile, it slides out again first.
+      if (released) { if (offset.value > .999) return; released = false; }
+      // Already off screen (parked by the pager, or let go by a swipe): straight through.
       if (offset.value > .999 && !leaving.value) { released = true; return; }
       event.preventDefault();
       if (leaving.value) return;
       leaving.value = true;
-      const finish = () => { released = true; navigation.dispatch(event.data.action); };
+      setBlocked(true);
+      const action = event.data.action;
+      const finish = () => {
+        leaving.value = false;
+        setBlocked(false);
+        const state = navigation.getState();
+        const index = state.routes.findIndex((route) => route.key === routeKey);
+        if (index < 0) return;
+        const top = index === state.routes.length - 1;
+        const home = state.routes.findIndex((route) => route.name === 'Home');
+        // Back toward Home with only off-screen pages in between: parked (with them) rather than unmounted. Or the
+        // other page was swiped in over it while it left: it waits under that one ('held': the pager's release
+        // takes care of it).
+        const toHome = BACK_ACTIONS.has(action?.type) && home >= 0 && home < index && state.routes.slice(home + 1, index).every((route) => offScreen(route));
+        if (!top || toHome) {
+          // The pop this sends comes back through this listener in the same tick (leaving still reads true there):
+          // it is the one this removal was waiting for, so it goes straight through.
+          released = true;
+          const parked = parkSettledPages(navigation, routeKey, routeKey);
+          if (parked === 'done') waitIfStill();
+          if (parked !== 'unlinked') return;
+          if (!top) { navigation.dispatch({ ...StackActions.pop(), source: routeKey, target: state.key }); return; }
+        }
+        released = true;
+        navigation.dispatch(action);
+      };
       cancelAnimation(offset);
       offset.value = reducedRef.current
         ? withTiming(1, { duration: 160 }, () => scheduleOnRN(finish))
         : withSpring(1, PAGE_SPRING, () => scheduleOnRN(finish));
     });
+    // In the stack (not preloaded or parked): the pager may take it out once it settles off screen, focused or not.
+    if (inStack()) pageClosers[name] = close;
     if (navigation.isFocused()) enter();
     return () => {
-      offFocus(); offBlur(); offRemove();
+      offFocus(); offRemove();
       if (pageClosers[name] === close) delete pageClosers[name];
-      // Gone for good (popped or reset): park the page off screen for next time, unless a drag is opening it.
-      if (pagePhase[name] !== 'driving') { cancelAnimation(offset); offset.value = 1; pagePhase[name] = 'idle'; }
-      leaving.value = false;
     };
-  }, [navigation, name, offset, leaving]);
+  }, [navigation, name, offset, leaving, routeKey]);
+  // Gone for good (popped or reset away; parking keeps it mounted): back off screen for next time, unless a swipe has it.
+  useEffect(() => () => {
+    if (!PAGER) return;
+    if (pagePhase[name] === 'idle' && !pagerHeld.value) { cancelAnimation(offset); offset.value = 1; }
+    leaving.value = false;
+  }, [name, offset, leaving]);
 
-  // At rest fully open, only a swipe toward the page's own side is claimed (Messages: left, Moments: right), so
-  // the page's content keeps the other direction. While it is anywhere else (springing in, springing out after a
-  // let-go swipe), a touch in either direction grabs it right where it is.
+  // At rest fully open, only a swipe toward the page's own side is claimed (Mix: left, Moments: right), so the page's
+  // content keeps the other direction. While it is anywhere else, a touch in either direction grabs it.
   const [inFlight, setInFlight] = useState(false);
-  useAnimatedReaction(() => offset.value > .001, (now, was) => { if (now !== was) scheduleOnRN(setInFlight, now); }, [offset]);
-  const pan = usePanGesture({
-    enabled: PAGER && enabled,
-    activeOffsetX: inFlight ? [-SWIPE.activate, SWIPE.activate] : side < 0 ? [-SWIPE.activate, 100000] : [-100000, SWIPE.activate],
-    failOffsetY: [-SWIPE.fail, SWIPE.fail], maxPointers: 1, cancelsJSResponder: true,
-    onActivate: () => {
-      if (leaving.value) return;
-      cancelAnimation(offset);
-      start.value = offset.value;
-    },
+  useAnimatedReaction(() => offset.value > .001, (now, was) => { if (PAGER && now !== was) scheduleOnRN(setInFlight, now); });
+  const open = useCallback((page: SidePage) => openSidePage(navigation, page), [navigation]);
+  const towardOwnSide: [number, number] = side < 0 ? [-SWIPE.activate, 100000] : [-100000, SWIPE.activate];
+  const pager = usePagerPan({ owner: name, enabled: PAGER && enabled, activeOffsetX: inFlight ? [-SWIPE.activate, SWIPE.activate] : towardOwnSide, open });
+
+  // iOS, Mix only: a swipe left (back toward Home) commits early, then the native pop slides it away. Nothing is
+  // dragged first (the strip it would uncover isn't the page's colour), so it leaves as soon as the swipe is clearly
+  // a swipe. Moments keeps the system back swipe (full width on iOS 26+), which already goes its way.
+  const committed = useSharedValue(false);
+  const leave = useCallback(() => {
+    pointNavSlider(0);
+    if (closeRef.current) closeRef.current();
+    else if (navigation.canGoBack()) navigation.goBack();
+    // Still here (nothing to go back to, or the pop was refused): take swipes again.
+    setTimeout(() => { if (navigation.isFocused()) { committed.value = false; pointNavSlider(PAGE_SIDE[name]); } }, 700);
+  }, [navigation, committed, name]);
+  useEffect(() => {
+    if (PAGER) return;
+    return navigation.addListener('focus', () => { committed.value = false; });
+  }, [navigation, committed]);
+  const swipeBack = usePanGesture({
+    enabled: !PAGER && enabled && side < 0,
+    activeOffsetX: towardOwnSide, failOffsetY: [-SWIPE.fail, SWIPE.fail], maxPointers: 1, cancelsJSResponder: true,
+    onActivate: () => { committed.value = false; },
     onUpdate: (event) => {
-      if (leaving.value) return;
-      offset.value = Math.min(1, Math.max(0, start.value + (event.translationX * side) / width));
+      if (committed.value || event.translationX * side < SWIPE.commit) return;
+      committed.value = true;
+      scheduleOnRN(leave);
     },
     onDeactivate: (event) => {
-      if (leaving.value) return;
-      // A system-cancelled touch settles by how far it got.
-      const velocity = event.canceled ? 0 : event.velocityX * side;
-      const go = pageCommits(offset.value, velocity);
-      offset.value = withSpring(go ? 1 : 0, { ...PAGE_SPRING, velocity: velocity / width }, (finished) => {
-        if (go && finished) scheduleOnRN(closeSelf);
-      });
+      if (committed.value || event.canceled || !swipeCommitsOnRelease(event.translationX * side, event.velocityX * side)) return;
+      committed.value = true;
+      scheduleOnRN(leave);
     },
   });
 
-  // Messages also drifts back behind a conversation card as the card covers it (iOS push parallax).
-  const drift = name === 'Chats';
-  const slide = useAnimatedStyle(() => ({ transform: [{ translateX: side * width * offset.value - (drift ? CARD_PARALLAX * width * (1 - chatCardOffset.value) : 0) }] }));
-  if (!PAGER) return <>{children}</>;
-  return <GestureHandlerRootView pointerEvents={passThrough ? 'none' : 'auto'} style={styles.fill}>
-    <GestureDetector gesture={pan}>
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateX: PAGER ? side * width * offset.value : 0 }] }));
+  if (!PAGER && side > 0) return <>{children}</>;
+  return <GestureHandlerRootView pointerEvents={blocked ? 'none' : 'box-none'} style={styles.fill}>
+    <GestureDetector gesture={PAGER ? pager : swipeBack}>
       <Reanimated.View collapsable={false} style={[styles.fill, slide]}>
         {children}
         {/* A soft shadow on the edge that faces Home; off screen once the page is fully in. */}
-        <View pointerEvents="none" style={[styles.edge, side < 0 ? styles.edgeRight : styles.edgeLeft]}>
+        {PAGER ? <View pointerEvents="none" style={[styles.edge, side < 0 ? styles.edgeRight : styles.edgeLeft]}>
           <LinearGradient colors={side < 0 ? ['rgba(17,17,15,0.12)', 'rgba(17,17,15,0)'] : ['rgba(17,17,15,0)', 'rgba(17,17,15,0.12)']}
             start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
-        </View>
+        </View> : null}
       </Reanimated.View>
     </GestureDetector>
   </GestureHandlerRootView>;
@@ -216,10 +346,10 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
   const start = useSharedValue(0);
   // On its way out, its content stops taking touches at once (the route itself only pops when the move ends).
   const [passThrough, setPassThrough] = useState(false);
-  useAnimatedReaction(() => leaving.value, (now, was) => { if (now !== was) scheduleOnRN(setPassThrough, now); }, [leaving]);
+  useAnimatedReaction(() => leaving.value, (now, was) => { if (now !== was) scheduleOnRN(setPassThrough, now); });
   // A follower that chases the page on a softer spring: the content's few-px lag is the gap between the two.
   const trail = useSharedValue(PAGER ? 1 : 0);
-  useAnimatedReaction(() => offset.value, (value) => { trail.value = withSpring(value, SHEET_CONTENT_TRAIL.spring); }, [offset, trail]);
+  useAnimatedReaction(() => offset.value, (value) => { trail.value = withSpring(value, SHEET_CONTENT_TRAIL.spring); });
   // Set once the sheet's own drag has taken it off screen: the pop that follows goes straight through.
   const released = useRef(false);
   const closeSelf = () => {
@@ -345,7 +475,7 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
   const start = useSharedValue(0);
   // On its way out, its content stops taking touches at once (the route itself only pops when the move ends).
   const [passThrough, setPassThrough] = useState(false);
-  useAnimatedReaction(() => leaving.value, (now, was) => { if (now !== was) scheduleOnRN(setPassThrough, now); }, [leaving]);
+  useAnimatedReaction(() => leaving.value, (now, was) => { if (now !== was) scheduleOnRN(setPassThrough, now); });
   const onTop = useSharedValue(true);
   const released = useRef(false);
   const owner = useRef({}).current;
@@ -364,23 +494,23 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
   };
   // The screen beneath follows whichever card is on top.
   // (Reduced motion: the card only fades, so nothing drifts.)
-  useAnimatedReaction(() => offset.value, (value) => { if (onTop.value) chatCardOffset.value = reduced ? 1 : value; }, [offset, onTop, reduced]);
+  useAnimatedReaction(() => offset.value, (value) => { if (onTop.value) cardOffset.value = reduced ? 1 : value; });
   // The screen inside hears "landed" a couple of frames before the spring ends (its heavier setup then lands on the
   // card's last ~1.5%, and whatever it reveals on landing is not held back by the spring's tail).
   const landSent = useSharedValue(false);
   useAnimatedReaction(() => offset.value <= CARD_LANDED_AT && !leaving.value, (near) => {
     if (near && !landSent.value) { landSent.value = true; scheduleOnRN(land); }
-  }, [offset, leaving, landSent]);
+  });
 
   useLayoutEffect(() => {
     if (!PAGER) { land(); return; }
     cardOwner = owner;
-    chatCardOffset.value = 1;
+    cardOffset.value = 1;
     // Started before the first paint, so the tap's very next frame is already moving.
     offset.value = reducedRef.current
       ? withTiming(0, { duration: 160 }, (finished) => { if (finished) scheduleOnRN(land); })
       : withSpring(0, CARD_SPRING, (finished) => { if (finished) scheduleOnRN(land); });
-    const offFocus = navigation.addListener('focus', () => { cardOwner = owner; onTop.value = true; chatCardOffset.value = reducedRef.current ? 1 : offset.value; });
+    const offFocus = navigation.addListener('focus', () => { cardOwner = owner; onTop.value = true; cardOffset.value = reducedRef.current ? 1 : offset.value; });
     const offBlur = navigation.addListener('blur', () => { onTop.value = false; });
     const offRemove = navigation.addListener('beforeRemove', (event) => {
       if (released.current) return;
@@ -395,7 +525,7 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
     });
     return () => {
       offFocus(); offBlur(); offRemove();
-      if (cardOwner === owner) { cardOwner = null; cancelAnimation(chatCardOffset); chatCardOffset.value = 1; }
+      if (cardOwner === owner) { cardOwner = null; cancelAnimation(cardOffset); cardOffset.value = 1; }
     };
   }, [navigation]); // eslint-disable-line react-hooks/exhaustive-deps
 

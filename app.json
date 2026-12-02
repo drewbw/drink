@@ -97,7 +97,8 @@
             "./assets/sounds/order_delivered.wav",
             "./assets/sounds/bell.wav",
             "./assets/sounds/bird.wav",
-            "./assets/sounds/clink.wav"
+            "./assets/sounds/clink.wav",
+            "./assets/sounds/price_ring.wav"
           ],
           "icon": "./assets/notification-icon.png",
           "color": "#11110F"

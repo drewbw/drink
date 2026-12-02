@@ -140,7 +140,8 @@ Deno.serve(async (req) => {
   const eventId = typeof body.eventId === 'string' ? body.eventId : '';
   const image = typeof body.image === 'string' ? body.image.replace(/^data:image\/\w+;base64,/, '') : '';
   const catalog = parseCatalog(body.catalog);
-  if (!/^[0-9a-f-]{36}$/i.test(eventId) || !image || !catalog.length) return json(400, { error: 'bad_request' });
+  // No event: a scan of the member's own bar at home (Mix), with the same Platinum check and daily allowance.
+  if ((eventId && !/^[0-9a-f-]{36}$/i.test(eventId)) || !image || !catalog.length) return json(400, { error: 'bad_request' });
   if (image.length > MAX_IMAGE_CHARS) return json(413, { error: 'too_large', message: 'That photo is too large. Try again.' });
 
   // Platinum, bar team and the daily cap are checked (and the scan recorded) as the member, before any model cost.
@@ -148,7 +149,9 @@ Deno.serve(async (req) => {
     global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data: remaining, error: claimError } = await supabase.rpc('claim_ai_bar_scan', { target_event_id: eventId });
+  const { data: remaining, error: claimError } = eventId
+    ? await supabase.rpc('claim_ai_bar_scan', { target_event_id: eventId })
+    : await supabase.rpc('claim_personal_bar_scan');
   if (claimError) {
     const hint = (claimError as { hint?: string }).hint;
     const status = hint === 'platinum_required' ? 402 : hint === 'rate_limited' ? 429 : claimError.code === '42501' ? 403 : 401;

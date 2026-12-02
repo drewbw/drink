@@ -6,7 +6,7 @@ import { randomUUID } from 'expo-crypto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, { Easing as ReEasing, interpolate, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
-import { chatClient, useLiveRows, type ChatPerson } from '../lib/chat';
+import { liveClient, useLiveRows, type PersonRow } from '../lib/liveRows';
 import { usePostSocial } from '../lib/eventPostSocial';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { colors, fonts } from '../theme';
@@ -15,13 +15,13 @@ import { SheetGrip, SmoothModal } from './SmoothModal';
 import { SuccessTick } from './SuccessTick';
 import { useKeyboardInset } from './useKeyboardInset';
 
-export type Post = { id: string; body: string; created_at: string; author: ChatPerson | null };
+export type Post = { id: string; body: string; created_at: string; author: PersonRow | null };
 export const pageSize = 12;
 const LIMIT = 1000;
 export const SENT_HOLD_MS = 1450;
 
 export async function fetchPosts(eventId: string, before?: Post) {
-  let query = chatClient().from('event_posts')
+  let query = liveClient().from('event_posts')
     // Name the author link explicitly: reactions and read receipts also join posts to profiles,
     // which makes a bare `profiles(...)` embed ambiguous and fails the whole query.
     .select('id,body,created_at,author:profiles!event_posts_author_id_fkey(id,display_name,handle,avatar_url)')
@@ -83,7 +83,7 @@ export function EventPosts({ eventId, viewerId, composing, onClose }: { eventId:
     const id = pending.current ?? randomUUID();
     pending.current = id;
     try {
-      const { error } = await chatClient().from('event_posts').upsert({
+      const { error } = await liveClient().from('event_posts').upsert({
         id, event_id: eventId, author_id: viewerId, body: draft.trim(),
       }, { onConflict: 'id', ignoreDuplicates: true });
       if (error) throw error;
@@ -115,7 +115,7 @@ export function EventPosts({ eventId, viewerId, composing, onClose }: { eventId:
     Alert.alert('Delete this announcement?', 'It disappears for everyone in the event.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => void (async () => {
-        const { error } = await chatClient().from('event_posts').delete().eq('id', post.id);
+        const { error } = await liveClient().from('event_posts').delete().eq('id', post.id);
         if (error) { Alert.alert('Couldn’t delete', 'Try again in a moment.'); return; }
         setOlder((current) => current.filter((row) => row.id !== post.id));
         setPosts((current) => current.filter((row) => row.id !== post.id));

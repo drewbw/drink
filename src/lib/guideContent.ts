@@ -36,7 +36,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     summary: 'What drink2 is, signing in and finding your way around.',
     icon: 'sparkles-outline',
     blocks: [
-      { type: 'p', text: 'drink2 runs the drinks at parties and events. **Guests** request drinks from their phone, **bartenders** make them from a live queue, and **hosts** run the night. It also does Stayovers for overnight guests, Moments for photos, and messages with friends.' },
+      { type: 'p', text: 'drink2 runs the drinks at parties and events. **Guests** request drinks from their phone, **bartenders** make them from a live queue, and **hosts** run the night. It also does Stayovers for overnight guests, and Moments for photos with friends.' },
       { type: 'sub', text: 'Signing in' },
       { type: 'bullets', items: [
         '**Google:** tap Continue with Google on the sign in or sign up page.',
@@ -48,7 +48,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       { type: 'bullets', items: [
         '**Home** has Join an event and Create an event, your live event, any Stayover, friend requests, bar invitations and recent activity.',
         'Tap your **profile** picture at the top of Home to see your profile.',
-        '**Swipe right** on Home for Messages, or **swipe left** for Moments.',
+        '**Swipe right** on Home for **Mix**, or **swipe left** for Moments.',
+        '**Mix:** tick what’s on your shelf at home, tell it what you’re craving, and see every cocktail you can make, with flavour, difficulty, ingredients, method and ratings from other drink2 members.',
       ] },
     ],
   },
@@ -278,10 +279,10 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         '**Everyone on drink2:** visible to everyone for 7 days.',
         '**Friends:** all your friends, a saved **circle**, or the friends you pick.',
       ] },
-      { type: 'sub', text: 'Reacting and replying' },
+      { type: 'sub', text: 'Reacting and commenting' },
       { type: 'bullets', items: [
         'Send a heart, or pick any emoji.',
-        'Reply to a moment and it opens a chat with the moment attached.',
+        'Tap the **speech bubble** to comment. Everyone who can see the moment sees its comments. Reply to a comment, tap the heart to like it, or long-press for any reaction, copy, delete or report.',
         'On your own moments, see **views and reactions**, edit the caption, save it or delete it.',
         'On other people’s, you can mute notifications, hide their moments or report one.',
       ] },
@@ -294,29 +295,15 @@ export const GUIDE_SECTIONS: GuideSection[] = [
   },
   {
     id: 'friends',
-    title: 'Friends and messages',
+    title: 'Friends',
     chip: 'Friends',
-    summary: 'Adding friends, chat, reactions and read ticks.',
-    icon: 'chatbubbles-outline',
+    summary: 'Adding friends and friend requests.',
+    icon: 'people-outline',
     blocks: [
       { type: 'sub', text: 'Adding friends' },
       { type: 'p', text: 'Open **Friends** from your profile and search names or @handles, or tap **Request friend** on someone’s profile. Requests show on Home and in Friends.' },
-      { type: 'sub', text: 'Messages' },
-      { type: 'bullets', items: [
-        'Swipe right on Home, or tap the chat bubble, to open your messages.',
-        'Send text, photos and videos (under 20 MB).',
-        '**Long-press** a message to react.',
-        '**Swipe** a message to reply to it.',
-        'You’ll see when someone is **typing**.',
-      ] },
-      { type: 'sub', text: 'Read ticks' },
-      { type: 'pairs', rows: [
-        ['One tick', 'Sending'],
-        ['Two grey ticks', 'Delivered'],
-        ['Two blue ticks', 'Read'],
-      ] },
-      { type: 'sub', text: 'Message privacy' },
-      { type: 'p', text: 'In Settings, **Anyone can message me** can be On, Only friends or Off. You can also turn off friend requests.' },
+      { type: 'sub', text: 'Friend requests' },
+      { type: 'p', text: 'In Settings you can turn off friend requests.' },
     ],
   },
   {
@@ -336,7 +323,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         ['Important updates', 'Stock, limited drinks, event changes and access decisions.'],
         ['Price drops', 'Opt-in alerts for drinks on your watchlist.'],
       ] },
-      { type: 'p', text: 'Messages, Moments and Stayover announcements notify you too. Moments has its own switches for new moments and reactions.' },
+      { type: 'p', text: 'Moments and Stayover announcements notify you too. Moments has its own switches for new moments, and for reactions and comments.' },
       { type: 'sub', text: 'Other settings' },
       { type: 'bullets', items: [
         '**Runner mode by default** and **Confirm orders** (review before sending a drink).',

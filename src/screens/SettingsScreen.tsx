@@ -9,7 +9,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Entrance, IconButton, SpringPressable } from '../components/Motion';
 import { LoadFailure } from '../components/LoadFailure';
 import { getMyProfile, updateProfileSettings } from '../lib/profile';
-import type { MessageAccess } from '../lib/profile';
 import { DEFAULT_PREFERENCES, loadPreferences, savePreferences, type NotificationPreferences } from '../lib/preferences';
 import { getNotificationAccess, previewNotificationBell, registerPushNotifications } from '../lib/notifications';
 import { playSound } from '../lib/sounds';
@@ -37,7 +36,6 @@ const CATEGORIES: Array<{ key: keyof NotificationPreferences; label: string; det
 export function SettingsScreen({ navigation }: Props) {
   const volumeUnit = useVolumeUnit();
   const [preferences, setPreferences] = useState<NotificationPreferences>(DEFAULT_PREFERENCES);
-  const [messageAccess, setMessageAccess] = useState<MessageAccess>('on');
   const [allowRequests, setAllowRequests] = useState(true);
   const [showPresence, setShowPresenceValue] = useState(true);
   // Platinum members choose whether the blue diamond shows beside their name.
@@ -122,7 +120,6 @@ export function SettingsScreen({ navigation }: Props) {
       if (!active) return;
       if (error || !profile) throw error ?? new Error('Profile unavailable');
       setAllowRequests(profile.allow_friend_requests);
-      setMessageAccess(profile.message_access ?? 'on');
       setShowPresenceValue((profile as { show_presence?: boolean }).show_presence !== false);
       setPreferences(next);
     }).catch(() => { if (active) setLoadError(true); }).finally(() => { if (active) setLoading(false); });
@@ -145,7 +142,7 @@ export function SettingsScreen({ navigation }: Props) {
     savingRef.current = true;
     setSaving(true);
     try {
-      await withTimeout(updateProfileSettings({ profile_visibility: 'everyone', allow_friend_requests: allowRequests, message_access: messageAccess, friend_request_alerts: preferences.friend_requests }));
+      await withTimeout(updateProfileSettings({ profile_visibility: 'everyone', allow_friend_requests: allowRequests, friend_request_alerts: preferences.friend_requests }));
       await withTimeout(setShowPresence(showPresence));
       if (platinum?.active && showDiamond !== null && showDiamond !== platinum.showBadge) await setPlatinumBadge(showDiamond);
       await savePreferences(preferences);
@@ -211,18 +208,6 @@ export function SettingsScreen({ navigation }: Props) {
       {canShareMusic() ? <View style={[styles.group, { marginTop: 20 }]}>
         <SettingSwitch label="Share my music at events" detail="Show the event what’s playing on your phone, and let everyone there skip songs." value={musicOn} onChange={(value) => { void changeMusic(value); }} />
       </View> : null}
-      <View style={[styles.group, { marginTop: 20, paddingVertical: 14, gap: 8 }]}>
-        <Text style={styles.smallText}>Anyone can message me</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {(['on', 'friends', 'off'] as const).map((option) => <SpringPressable key={option} accessibilityRole="radio"
-            accessibilityState={{ checked: messageAccess === option }} disabled={saving} onPress={() => setMessageAccess(option)}
-            style={{ paddingHorizontal: 11, paddingVertical: 9, borderRadius: 16, backgroundColor: messageAccess === option ? colors.ink : colors.canvas }}>
-            <Text style={{ color: messageAccess === option ? colors.inverse : colors.ink, fontFamily: fonts.semibold, fontSize: 12 }}>
-              {{ on: 'On', friends: 'Only friends', off: 'Off' }[option]}
-            </Text>
-          </SpringPressable>)}
-        </View>
-      </View>
       <Text style={styles.section}>NOTIFICATIONS</Text>
       <View style={styles.group}>
         <SettingSwitch label="Push notifications" detail="Alerts on this phone, even when drink2 is closed." value={preferences.push_enabled} onChange={(value) => change('push_enabled', value)} disabled={saving} />

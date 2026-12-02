@@ -27,14 +27,11 @@ const TICK_MS = 125;
 /** Fallback in case the sheet's entry callback never arrives: the rows must still appear. */
 const ENTERED_FALLBACK_MS = 900;
 
-/** Development only: the sheet shows once per Metro session (every reload) even when it has been seen. */
-let devShownThisSession = false;
-
 type Pointer = { icon: keyof typeof Ionicons.glyphMap; title: string; detail: string };
 
 // Every line here is true to the app (see lib/guideContent, lib/homeSwipe and lib/rank). Keep it that way.
 const POINTERS: Pointer[] = [
-  { icon: 'swap-horizontal-outline', title: 'Swipe for Messages and Moments', detail: 'On Home, swipe right for Messages and left for Moments.' },
+  { icon: 'swap-horizontal-outline', title: 'Swipe for Mix and Moments', detail: 'On Home, swipe right for Mix and left for Moments.' },
   { icon: 'calendar-outline', title: 'Create or join an event', detail: 'Host a party or a Stayover, or join with a code, QR or link.' },
   { icon: 'wine-outline', title: 'Order from the bar', detail: 'Request a drink from your phone. The bar makes it from a live queue.' },
   { icon: 'trophy-outline', title: 'Rank up as you pour', detail: 'Every drink you serve counts, from Rookie all the way to Elite.' },
@@ -44,7 +41,6 @@ const POINTERS: Pointer[] = [
 /** Forget that this account has seen the welcome sheet on this device, so it shows on the next Home visit. */
 export async function resetWelcome(userId?: string) {
   const id = userId ?? (await getSessionUser()).data.user?.id;
-  devShownThisSession = false;
   if (id) await AsyncStorage.removeItem(SEEN_KEY + id);
 }
 
@@ -72,7 +68,6 @@ export function WelcomeSheet() {
       clearFor = clear ? clearFor + TICK_MS : 0;
       if (clearFor >= SETTLE_MS) {
         decided.current = true;
-        if (__DEV__) devShownThisSession = true;
         claimShowcase('welcome');
         setVisible(true);
         return;
@@ -83,7 +78,7 @@ export function WelcomeSheet() {
       const id = (await getSessionUser().catch(() => null))?.data.user?.id;
       if (cancelled || !id) return;
       // A storage failure counts as seen: never risk showing it on every launch.
-      const seen = __DEV__ && !devShownThisSession ? null : await AsyncStorage.getItem(SEEN_KEY + id).catch(() => 'error');
+      const seen = POPUP_SHOWCASE ? null : await AsyncStorage.getItem(SEEN_KEY + id).catch(() => 'error');
       if (cancelled) return;
       if (seen) { decided.current = true; return; }
       userId.current = id;

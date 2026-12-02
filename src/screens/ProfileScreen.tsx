@@ -28,6 +28,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -184,6 +185,8 @@ export function ProfileScreen({ navigation, route }: Props) {
   // it from Settings or Friends only refreshes the data quietly, so nothing replays or blinks.
   const focusedOnce = useRef(false);
   useFocusEffect(useCallback(() => {
+    // Opened from a search or a comment box: the keyboard that screen left open goes away with it.
+    Keyboard.dismiss();
     let reveal: ReturnType<typeof setTimeout> | undefined;
     if (!focusedOnce.current) {
       focusedOnce.current = true;
@@ -433,7 +436,6 @@ export function ProfileScreen({ navigation, route }: Props) {
                 <WiggleIcon color={colors.ink} name={editing ? 'close' : 'create-outline'} size={20} />
               </Pressable>
             </View> : <View style={[styles.headerActions, styles.headerActionsOther]}>
-              <IconButton accessibilityLabel={`Message ${displayName}`} color={colors.ink} name="chatbubble-outline" onPress={() => navigation.navigate('Chat', { peerId: profile.id })} size={19} style={styles.headerLeadingButton} />
               <IconButton accessibilityLabel="Go home" color={colors.ink} name="home-outline" onPress={() => goHomeSafely(navigation)} size={20} style={styles.headerLeadingButton} />
             </View>}
           </View>

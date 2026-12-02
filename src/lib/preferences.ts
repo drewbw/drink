@@ -58,12 +58,12 @@ export async function savePreferences(preferences: NotificationPreferences) {
 export function notificationEnabled(kind: unknown) {
   if (!current.push_enabled) return false;
   switch (kind) {
-    case 'direct-message': return true;
     case 'app-update': return true;
     case 'referral': return true;
     case 'price-drop': return current.price_drops;
     case 'moment-post': return current.moment_posts;
     case 'moment-reaction': return current.moment_reactions;
+    case 'moment-comment': return current.moment_reactions;
     case 'new-order': return current.new_orders;
     case 'drink-ready': return current.drink_ready;
     case 'nudge': return current.order_nudges;
