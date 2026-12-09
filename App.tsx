@@ -12,13 +12,6 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { Session } from '@supabase/supabase-js';
 import { StatusBar } from 'expo-status-bar';
 import type { NotificationResponse } from 'expo-notifications';
-import { MomentsScreen } from './src/screens/MomentsScreen';
-import { MyBarScreen } from './src/screens/MyBarScreen';
-import { CocktailScreen } from './src/screens/CocktailScreen';
-import { RecipesScreen } from './src/screens/RecipesScreen';
-import { BarShelfScreen } from './src/screens/BarShelfScreen';
-import { ShoppingScreen } from './src/screens/ShoppingScreen';
-import { MomentCameraScreen } from './src/screens/MomentCameraScreen';
 import { MomentWidgetSync } from './src/components/MomentWidgetSync';
 import { PriceRingHost } from './src/components/PriceRingHost';
 import { isMarketEnabled } from './src/lib/marketSwitch';
@@ -34,29 +27,10 @@ import {
 } from '@expo-google-fonts/manrope';
 
 import { HomeScreen } from './src/screens/HomeScreen';
-import { PriceMarketScreen } from './src/screens/PriceMarketScreen';
-import { PriceHistoryScreen } from './src/screens/PriceHistoryScreen';
-import { ProfileScreen } from './src/screens/ProfileScreen';
-import { SettingsScreen } from './src/screens/SettingsScreen';
-import { GuideScreen } from './src/screens/GuideScreen';
-import { LeaderboardScreen } from './src/screens/LeaderboardScreen';
-import { PlatinumScreen } from './src/screens/PlatinumScreen';
-import { BarScanScreen } from './src/screens/BarScanScreen';
+import { lazyScreens, warmScreens } from './src/navigation/lazyScreens';
 import { configurePurchases } from './src/lib/platinum';
-import { FriendsScreen } from './src/screens/FriendsScreen';
-import { EventHistoryScreen } from './src/screens/EventHistoryScreen';
 import { SignInScreen, SignUpScreen } from './src/screens/AuthScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
-import { CreateEventScreen } from './src/screens/CreateEventScreen';
-import { EventDetailsScreen } from './src/screens/EventDetailsScreen';
-import { JoinEventScreen } from './src/screens/JoinEventScreen';
-import { JoinRoleScreen } from './src/screens/JoinRoleScreen';
-import { EventWrappedScreen } from './src/screens/EventWrappedScreen';
-import { EventCameraScreen } from './src/screens/EventCameraScreen';
-import { DrinkRequestScreen } from './src/screens/DrinkRequestScreen';
-import { BarStockScreen } from './src/screens/BarStockScreen';
-import { PartyGamesScreen } from './src/screens/PartyGamesScreen';
-import { CrashPadScreen } from './src/screens/CrashPadScreen';
 import { GuestWelcome } from './src/components/GuestWelcome';
 import { AccountPrompt } from './src/components/AccountPrompt';
 import { EventAccessPrompts } from './src/components/EventAccessPrompts';
@@ -107,6 +81,7 @@ function StripRedirect({ navigation, route }: NativeStackScreenProps<RootStackPa
   }, [navigation, route.key, route.name, route.params]);
   return null;
 }
+const stripRedirect = () => StripRedirect;
 // Android: Join / Create event are sheets that slide themselves up and, on back, all the way down before the pop
 // (components/SwipePage SheetPage), with Home drawn underneath the whole time. iOS keeps the native sheet slide.
 const SHEET_OPTIONS = Platform.OS === 'android'
@@ -176,37 +151,37 @@ const RootNavigator = memo(function RootNavigator({ userId, reducedMotion, initi
           {userId ? (
             <>
               <Stack.Screen name="Home" component={HomeScreen} options={quiet({ animation: 'slide_from_right' as const, animationTypeForReplace: 'pop' as const, freezeOnBlur: false })} />
-              <Stack.Screen name="PriceMarket" component={PriceMarketScreen} options={quiet({ animation: 'slide_from_left' as const })} />
-              <Stack.Screen name="PriceHistory" component={PriceHistoryScreen} getId={({ params }) => params.productId} />
+              <Stack.Screen name="PriceMarket" getComponent={lazyScreens.PriceMarket} options={quiet({ animation: 'slide_from_left' as const })} />
+              <Stack.Screen name="PriceHistory" getComponent={lazyScreens.PriceHistory} getId={({ params }) => params.productId} />
               {/* iOS: short system slides, so swipes between Mix, Home and Moments can follow each other quickly. */}
-              <Stack.Screen name="Moments" component={Platform.OS === 'android' ? StripRedirect : MomentsScreen} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'simple_push', animationDuration: reducedMotion ? 160 : 200 }} />
+              <Stack.Screen name="Moments" getComponent={Platform.OS === 'android' ? stripRedirect : lazyScreens.Moments} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'simple_push', animationDuration: reducedMotion ? 160 : 200 }} />
               {/* Mix: the page to the left of Home (Android: finger-driven like Moments; iOS slides in from the left). */}
-              <Stack.Screen name="MyBar" component={Platform.OS === 'android' ? StripRedirect : MyBarScreen} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'slide_from_left', animationDuration: reducedMotion ? 160 : 220 }} />
-              <Stack.Screen name="Cocktail" component={CocktailScreen} getId={({ params }) => params.key} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
-              <Stack.Screen name="Recipes" component={RecipesScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
-              <Stack.Screen name="BarShelf" component={BarShelfScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
-              <Stack.Screen name="Shopping" component={ShoppingScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
-              <Stack.Screen name="MomentCamera" component={MomentCameraScreen} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
+              <Stack.Screen name="MyBar" getComponent={Platform.OS === 'android' ? stripRedirect : lazyScreens.MyBar} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'slide_from_left', animationDuration: reducedMotion ? 160 : 220 }} />
+              <Stack.Screen name="Cocktail" getComponent={lazyScreens.Cocktail} getId={({ params }) => params.key} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
+              <Stack.Screen name="Recipes" getComponent={lazyScreens.Recipes} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
+              <Stack.Screen name="BarShelf" getComponent={lazyScreens.BarShelf} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
+              <Stack.Screen name="Shopping" getComponent={lazyScreens.Shopping} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
+              <Stack.Screen name="MomentCamera" getComponent={lazyScreens.MomentCamera} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
               {/* Android: CardPage (same spring both ways, edge swipe, Home drifting behind); iOS keeps the default system push. */}
-              <Stack.Screen name="Profile" component={ProfileScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
+              <Stack.Screen name="Profile" getComponent={lazyScreens.Profile} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
               {/* A card like Profile, so it slides in over it (a native push over a JS card shows instantly on Android). */}
-              <Stack.Screen name="Settings" component={SettingsScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
-              <Stack.Screen name="Guide" component={GuideScreen} />
-              <Stack.Screen name="Platinum" component={PlatinumScreen} />
-              <Stack.Screen name="Leaderboard" component={LeaderboardScreen} />
-              <Stack.Screen name="Friends" component={FriendsScreen} />
-              <Stack.Screen name="EventHistory" component={EventHistoryScreen} />
-              <Stack.Screen name="CreateEvent" component={CreateEventScreen} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
-              <Stack.Screen name="JoinEvent" component={JoinEventScreen} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
-              <Stack.Screen name="JoinRole" component={JoinRoleScreen} />
-              <Stack.Screen name="EventDetails" component={EventDetailsScreen} options={quiet({ presentation: 'transparentModal' as const, contentStyle: { backgroundColor: 'transparent' }, animation: 'slide_from_bottom' as const, animationDuration: 320, gestureEnabled: false })} />
-              <Stack.Screen name="DrinkRequest" component={DrinkRequestScreen} />
-              <Stack.Screen name="BarStock" component={BarStockScreen} />
-              <Stack.Screen name="BarScan" component={BarScanScreen} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
-              <Stack.Screen name="PartyGames" component={PartyGamesScreen} options={{ gestureEnabled: false }} />
-              <Stack.Screen name="EventWrapped" component={EventWrappedScreen} options={quiet({ animation: 'fade' as const, animationDuration: 280 })} />
-              <Stack.Screen name="CrashPad" component={CrashPadScreen} getId={({ params }) => params.eventId} options={quiet({ animation: 'slide_from_bottom' as const, animationDuration: 320 })} />
-              <Stack.Screen name="EventCamera" component={EventCameraScreen} options={quiet({ animation: 'fade' as const, animationDuration: 220 })} />
+              <Stack.Screen name="Settings" getComponent={lazyScreens.Settings} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
+              <Stack.Screen name="Guide" getComponent={lazyScreens.Guide} />
+              <Stack.Screen name="Platinum" getComponent={lazyScreens.Platinum} />
+              <Stack.Screen name="Leaderboard" getComponent={lazyScreens.Leaderboard} />
+              <Stack.Screen name="Friends" getComponent={lazyScreens.Friends} />
+              <Stack.Screen name="EventHistory" getComponent={lazyScreens.EventHistory} />
+              <Stack.Screen name="CreateEvent" getComponent={lazyScreens.CreateEvent} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
+              <Stack.Screen name="JoinEvent" getComponent={lazyScreens.JoinEvent} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
+              <Stack.Screen name="JoinRole" getComponent={lazyScreens.JoinRole} />
+              <Stack.Screen name="EventDetails" getComponent={lazyScreens.EventDetails} options={quiet({ presentation: 'transparentModal' as const, contentStyle: { backgroundColor: 'transparent' }, animation: 'slide_from_bottom' as const, animationDuration: 320, gestureEnabled: false })} />
+              <Stack.Screen name="DrinkRequest" getComponent={lazyScreens.DrinkRequest} />
+              <Stack.Screen name="BarStock" getComponent={lazyScreens.BarStock} />
+              <Stack.Screen name="BarScan" getComponent={lazyScreens.BarScan} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
+              <Stack.Screen name="PartyGames" getComponent={lazyScreens.PartyGames} options={{ gestureEnabled: false }} />
+              <Stack.Screen name="EventWrapped" getComponent={lazyScreens.EventWrapped} options={quiet({ animation: 'fade' as const, animationDuration: 280 })} />
+              <Stack.Screen name="CrashPad" getComponent={lazyScreens.CrashPad} getId={({ params }) => params.eventId} options={quiet({ animation: 'slide_from_bottom' as const, animationDuration: 320 })} />
+              <Stack.Screen name="EventCamera" getComponent={lazyScreens.EventCamera} options={quiet({ animation: 'fade' as const, animationDuration: 220 })} />
             </>
           ) : (
             <>
@@ -282,7 +257,7 @@ function DrinkApp() {
   // Android: which strip panel is showing is part of where you are (Home's route doesn't change with it).
   const captureRouteRef = useRef(captureRoute); captureRouteRef.current = captureRoute;
   useEffect(() => PAGER ? subscribeStrip(() => { if (navigationRef.isReady()) captureRouteRef.current(); }) : undefined, []);
-  const onNavigationReady = useCallback(() => { lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRouteRef.current(); }, []);
+  const onNavigationReady = useCallback(() => { lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRouteRef.current(); warmScreens(); }, []);
   const onNavigationStateChange = useCallback(() => {
     const key = navigationRef.getCurrentRoute()?.key;
     if (key !== lastRouteKey.current) { lastRouteKey.current = key; if (!pageTransitionIsQuiet()) playSound('transition'); }
@@ -465,7 +440,7 @@ function DrinkApp() {
           if (active && restored && restored.user.id === sessionRef.current?.user.id && restored.access_token !== sessionRef.current?.access_token) authenticate(restored);
         }).catch(() => undefined);
         void loadPreferences().catch(() => undefined);
-        if (getPreferences().push_enabled) void registerPushNotifications();
+        if (getPreferences().push_enabled) void registerPushNotifications(false, { ifStale: true });
       }
     });
     const tokenListener = subscribePushTokenChanges(() => { void registerPushNotifications(); });

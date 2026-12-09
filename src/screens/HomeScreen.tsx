@@ -4,7 +4,7 @@ import { SantaSleigh } from '../components/SantaSleigh';
 import { HomeUpdateBanner } from '../components/HomeUpdateBanner';
 import { NavSlider, pointNavSlider } from '../components/NavSlider';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MemoExoticComponent } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -16,9 +16,8 @@ import Reanimated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedSt
 import { scheduleOnRN } from 'react-native-worklets';
 import { CARD_PARALLAX, PAGER, SWIPE, SWIPE_RETURN_SPRING, cardOffset, homeUnderCard, momentsOffset, myBarOffset, swipeCommitsOnRelease, swipeTick, usePagerPan, type SidePage } from '../lib/homeSwipe';
 import { PagerPanel } from '../components/PagerPanel';
+import { lazyScreens } from '../navigation/lazyScreens';
 import { getActivePanel, panelSwipeEnabled, showPanel, subscribeStrip } from '../lib/pagerStrip';
-import { MyBarScreen } from './MyBarScreen';
-import { MomentsScreen } from './MomentsScreen';
 import { useReducedMotion } from '../lib/motionPreferences';
 
 import { Entrance, SpringPressable, WiggleIcon } from '../components/Motion';
@@ -246,8 +245,12 @@ function HomeContent({ navigation }: Props) {
 // A swipe changes which panel is showing, which re-renders the strip and every PagerPanel. Memoised, a panel's own
 // screen only re-renders when its route does (the panel being left and the one arrived at), not all three each time.
 const HomePanel = memo(HomeContent);
-const MixPanel = memo(MyBarScreen);
-const MomentsPanel = memo(MomentsScreen);
+// Mix and Moments are loaded when their panel is first built (shortly after Home appears), not before Home's first
+// frame: Mix brings the whole recipe library with it.
+let MixPanel: MemoExoticComponent<typeof import('./MyBarScreen').MyBarScreen> | undefined;
+let MomentsPanel: MemoExoticComponent<typeof import('./MomentsScreen').MomentsScreen> | undefined;
+const mixPanel = () => MixPanel ??= memo(lazyScreens.MyBar());
+const momentsPanel = () => MomentsPanel ??= memo(lazyScreens.Moments());
 
 /** Android: Mix · Home · Moments, built once, side by side, moved as one strip by a single swipe. */
 function HomeStrip({ navigation, route }: Props) {
@@ -308,10 +311,10 @@ function HomeStrip({ navigation, route }: Props) {
           <PagerPanel panel="Home">{(panelNavigation) => <HomePanel navigation={panelNavigation as never} route={route} />}</PagerPanel>
         </Reanimated.View>
         <Reanimated.View style={[StyleSheet.absoluteFill, styles.panel, barStyle]}>
-          {built.MyBar ? <PagerPanel panel="MyBar">{(panelNavigation, panelRoute) => <MixPanel navigation={panelNavigation as never} route={panelRoute as never} />}</PagerPanel> : null}
+          {built.MyBar ? <PagerPanel panel="MyBar">{(panelNavigation, panelRoute) => { const Mix = mixPanel(); return <Mix navigation={panelNavigation as never} route={panelRoute as never} />; }}</PagerPanel> : null}
         </Reanimated.View>
         <Reanimated.View style={[StyleSheet.absoluteFill, styles.panel, momentsStyle]}>
-          {built.Moments ? <PagerPanel panel="Moments">{(panelNavigation, panelRoute) => <MomentsPanel navigation={panelNavigation as never} route={panelRoute as never} />}</PagerPanel> : null}
+          {built.Moments ? <PagerPanel panel="Moments">{(panelNavigation, panelRoute) => { const Moments = momentsPanel(); return <Moments navigation={panelNavigation as never} route={panelRoute as never} />; }}</PagerPanel> : null}
         </Reanimated.View>
       </Reanimated.View>
     </GestureDetector>

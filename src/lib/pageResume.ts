@@ -84,11 +84,10 @@ export async function takePageResume(userId: string): Promise<ResumeRoute[]> {
   try {
     const raw = await AsyncStorage.getItem(storageKey(userId));
     if (!raw) return [];
-    await AsyncStorage.removeItem(storageKey(userId)).catch(() => undefined);
+    const [, market] = await Promise.all([AsyncStorage.removeItem(storageKey(userId)).catch(() => undefined), cachedMarketEnabled()]);
     lastSaved.delete(userId);
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    const market = await cachedMarketEnabled();
     const routes = parsed.flatMap((route) => {
       if (!route || typeof route !== 'object' || typeof (route as { name?: unknown }).name !== 'string') return [];
       const page = clean(route as { name: string; params?: object });

@@ -123,9 +123,20 @@ export async function getNotificationAccess(): Promise<'on' | 'off' | 'blocked' 
   } catch { return 'unsupported'; }
 }
 
-export function registerPushNotifications(requestPermission = false) {
+// Who this phone was last registered for, and when. Returning to the app used to fetch the push token and write it
+// to the server every single time.
+let registeredFor: string | null = null;
+let registeredAt = 0;
+const REGISTRATION_FRESH_MS = 6 * 60 * 60 * 1000;
+
+/** `ifStale`: skip when this account was registered on this phone in the last few hours (the foreground check). */
+export function registerPushNotifications(requestPermission = false, options?: { ifStale?: boolean }) {
   if (registration) return registration;
-  registration = register(requestPermission).finally(() => { registration = null; });
+  registration = (async () => {
+    if (options?.ifStale && registeredFor && Date.now() - registeredAt < REGISTRATION_FRESH_MS
+      && (await getSessionUser()).data.user?.id === registeredFor) return { registered: true };
+    return register(requestPermission);
+  })().finally(() => { registration = null; });
   return registration;
 }
 
@@ -152,6 +163,7 @@ async function register(requestPermission: boolean): Promise<{ registered: boole
     if (error?.code === 'PGRST202') ({ error } = await withTimeout(supabase.rpc('register_device_push_token', { token, device_platform: Platform.OS })));
     if (error) throw error;
     await AsyncStorage.setItem(TOKEN_KEY, JSON.stringify({ userId, token }));
+    registeredFor = userId; registeredAt = Date.now();
     return { registered: true };
   } catch (error) {
     const detail = typeof error === 'object' && error && 'message' in error && typeof error.message === 'string'
@@ -161,6 +173,7 @@ async function register(requestPermission: boolean): Promise<{ registered: boole
 }
 
 export async function unregisterPushNotifications() {
+  registeredFor = null;
   if (!supabase) return false;
   try {
     const cached = await AsyncStorage.getItem(TOKEN_KEY);
