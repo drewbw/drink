@@ -149,7 +149,8 @@ async function register(requestPermission: boolean): Promise<{ registered: boole
     const { data } = await getSessionUser();
     const userId = data.user?.id;
     if (!userId) return { registered: false, reason: 'Please sign in again.' };
-    await withTimeout(configureNotificationChannels(), 5_000);
+    // Channels shape how an alert sounds and looks; a phone that is slow or refuses to make one must still register.
+    await withTimeout(configureNotificationChannels(), 5_000).catch(() => undefined);
     const current = await Notifications.getPermissionsAsync();
     const permission = current.granted || !requestPermission ? current : await Notifications.requestPermissionsAsync();
     if (!permission.granted) return { registered: false, reason: 'Allow notifications in your phone settings.' };
