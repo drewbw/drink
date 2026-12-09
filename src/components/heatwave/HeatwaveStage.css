@@ -1,0 +1,29 @@
+html, body, #root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0A0A09;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+.heatwave-stage {
+  position: fixed;
+  inset: 0;
+}
+
+.heatwave-stage-layer {
+  position: absolute;
+  inset: 0;
+  animation: heatwave-stage-in 700ms ease both;
+}
+
+@keyframes heatwave-stage-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

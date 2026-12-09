@@ -26,6 +26,8 @@ import { HomePriorityAlerts } from '../components/HomePriorityAlerts';
 import { MotionSurface } from '../components/MotionSurface';
 import { CrashPadHomeCards } from '../components/CrashPadHomeCard';
 import { LiveEventCard } from '../components/LiveEventCard';
+import { RecapHomeCard } from '../components/RecapHomeCard';
+import { recapYear } from '../lib/recap';
 import { HomeMarketChip } from '../components/HomeMarketChip';
 import { getActiveEvents, type DrinkEvent } from '../lib/events';
 import { getPendingBartenderRequests, respondToBartenderRequest, type BartenderRequest } from '../lib/invites';
@@ -151,6 +153,9 @@ function HomeContent({ navigation }: Props) {
   const respondingRef = useRef(new Set<string>());
   const requestVersion = useRef(0);
   const [loadError, setLoadError] = useState(false);
+  // drink2 recap: on Home from 16 December until it expires (checked again each time Home comes back).
+  const [recap, setRecap] = useState(() => recapYear());
+  const openRecap = useCallback(() => navigation.navigate('Recap'), [navigation]);
   const [salutation] = useMemo(() => greeting(new Date().getHours()), []);
   const festive = useMemo(() => isChristmasSeason(), []);
   const titleSize = Math.min(48, Math.max(28, 48 * (width - 48) / 342));
@@ -179,7 +184,7 @@ function HomeContent({ navigation }: Props) {
   const loadActive = useCallback(async () => {
     try { setActiveEvent((await withTimeout(cachedRead('home:active-events', getActiveEvents, HOME_FRESH_MS)))[0] ?? null); } catch { setLoadError(true); }
   }, []);
-  useFocusEffect(useCallback(() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }, [load, loadActive, loadRequest]));
+  useFocusEffect(useCallback(() => { setLoadError(false); setRecap(recapYear()); void load(); void loadRequest(); void loadActive(); }, [load, loadActive, loadRequest]));
 
   useEffect(() => {
     if (!supabase) return;
@@ -221,6 +226,7 @@ function HomeContent({ navigation }: Props) {
       <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80} style={styles.dateRow}><Text style={styles.date}>{today.toUpperCase()}</Text><HomeMarketChip member={platinumMember} onPress={() => navigation.navigate('PriceMarket')} /></Entrance><View><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} />{festive && nameReady ? <Entrance delay={1_250} distance={10} style={{ position: 'absolute', left: -titleSize * .14, top: -titleSize * .2 }}><SantaHat rotate={-12} size={Math.round(titleSize * .7)} style={{ position: 'relative' }} /></Entrance> : null}</View></MotionSurface>
       <HomePriorityAlerts availableHeight={Infinity} invitations={requests} responding={responding} onInvite={answer} onProfile={(profileId) => navigation.navigate('Profile', { profileId })} onOpen={(destination) => { if (destination.screen === 'EventDetails') navigation.navigate('EventDetails', { eventId: destination.eventId, openTab: destination.openTab, notificationRequestId: destination.notificationRequestId }); else if (destination.screen === 'EventWrapped') navigation.navigate('EventWrapped', { eventId: destination.eventId }); else if (destination.screen === 'CrashPad') navigation.navigate('CrashPad', { eventId: destination.eventId }); else if (destination.screen === 'DrinkRequest') navigation.navigate('DrinkRequest', { eventId: destination.eventId, eventTitle: destination.eventTitle, roundId: destination.roundId }); else if (destination.screen === 'Friends') navigation.navigate('Friends'); }} />
     </View>
+    {recap ? <Entrance delay={200} distance={20} style={styles.liveWrap}><RecapHomeCard year={recap} navigation={navigation} onPress={openRecap} /></Entrance> : null}
     {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
       <LiveEventCard event={activeEvent} onPress={() => navigation.navigate('EventDetails', { eventId: activeEvent.id })} />
     </Entrance> : null}

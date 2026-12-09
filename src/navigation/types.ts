@@ -29,6 +29,7 @@ export type RootStackParamList = {
   BarStock: { eventId: string; eventTitle: string };
   BarScan: { eventId: string; autoQuantity: boolean };
   EventWrapped: { eventId: string };
+  Recap: { year?: number } | undefined;
   CrashPad: { eventId: string; edit?: boolean };
   EventCamera: { eventId: string };
   PartyGames: { eventId: string; eventTitle: string };

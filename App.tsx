@@ -182,6 +182,7 @@ const RootNavigator = memo(function RootNavigator({ userId, reducedMotion, initi
               <Stack.Screen name="BarScan" getComponent={lazyScreens.BarScan} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
               <Stack.Screen name="PartyGames" getComponent={lazyScreens.PartyGames} options={{ gestureEnabled: false }} />
               <Stack.Screen name="EventWrapped" getComponent={lazyScreens.EventWrapped} options={quiet({ animation: 'fade' as const, animationDuration: 280 })} />
+              <Stack.Screen name="Recap" getComponent={lazyScreens.Recap} options={quiet({ animation: 'fade' as const, animationDuration: 320, gestureEnabled: false, contentStyle: { backgroundColor: '#0A0A09' } })} />
               <Stack.Screen name="CrashPad" getComponent={lazyScreens.CrashPad} getId={({ params }) => params.eventId} options={quiet({ animation: 'slide_from_bottom' as const, animationDuration: 320 })} />
               <Stack.Screen name="EventCamera" getComponent={lazyScreens.EventCamera} options={quiet({ animation: 'fade' as const, animationDuration: 220 })} />
             </>

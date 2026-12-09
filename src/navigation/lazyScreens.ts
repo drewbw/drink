@@ -31,13 +31,14 @@ export const lazyScreens = {
   BarScan: () => (require('../screens/BarScanScreen') as typeof import('../screens/BarScanScreen')).BarScanScreen,
   PartyGames: () => (require('../screens/PartyGamesScreen') as typeof import('../screens/PartyGamesScreen')).PartyGamesScreen,
   EventWrapped: () => (require('../screens/EventWrappedScreen') as typeof import('../screens/EventWrappedScreen')).EventWrappedScreen,
+  Recap: () => (require('../screens/RecapScreen') as typeof import('../screens/RecapScreen')).RecapScreen,
   CrashPad: () => (require('../screens/CrashPadScreen') as typeof import('../screens/CrashPadScreen')).CrashPadScreen,
   EventCamera: () => (require('../screens/EventCameraScreen') as typeof import('../screens/EventCameraScreen')).EventCameraScreen,
 };
 export type LazyScreen = keyof typeof lazyScreens;
 
 // Most-opened first.
-const WARM_ORDER: LazyScreen[] = ['EventDetails', 'Profile', 'DrinkRequest', 'CreateEvent', 'JoinEvent', 'JoinRole', 'Moments', 'MyBar', 'Cocktail', 'Recipes', 'Friends', 'Settings', 'MomentCamera', 'EventCamera', 'BarStock', 'BarShelf', 'Shopping', 'Leaderboard', 'EventHistory', 'Platinum', 'Guide', 'PartyGames', 'EventWrapped', 'CrashPad', 'BarScan', 'PriceMarket', 'PriceHistory'];
+const WARM_ORDER: LazyScreen[] = ['EventDetails', 'Profile', 'DrinkRequest', 'CreateEvent', 'JoinEvent', 'JoinRole', 'Moments', 'MyBar', 'Cocktail', 'Recipes', 'Friends', 'Settings', 'MomentCamera', 'EventCamera', 'BarStock', 'BarShelf', 'Shopping', 'Leaderboard', 'EventHistory', 'Platinum', 'Guide', 'PartyGames', 'EventWrapped', 'CrashPad', 'BarScan', 'PriceMarket', 'PriceHistory', 'Recap'];
 const WARM_START_MS = 2500;
 const WARM_GAP_MS = 150;
 let warming = false;
