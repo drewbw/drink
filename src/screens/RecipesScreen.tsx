@@ -13,6 +13,14 @@ import { colors, fonts } from '../theme';
 type Props = NativeStackScreenProps<RootStackParamList, 'Recipes'>;
 
 /** Every cocktail (or just your saved ones, or what you can make now, or what fits a craving), as cards. */
+// What a search looks through for each drink, built the first time it is needed.
+const SEARCH_TEXT = new WeakMap<Cocktail, string>();
+function searchText(cocktail: Cocktail) {
+  let text = SEARCH_TEXT.get(cocktail);
+  if (text === undefined) { text = `${cocktail.name} ${cocktail.taste} ${cocktail.ingredients.map((item) => item.name).join(' ')}`.toLocaleLowerCase(); SEARCH_TEXT.set(cocktail, text); }
+  return text;
+}
+
 export function RecipesScreen({ navigation, route }: Props) {
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
@@ -30,15 +38,17 @@ export function RecipesScreen({ navigation, route }: Props) {
   const open = useCallback((key: string) => navigation.navigate('Cocktail', { key }), [navigation]);
 
   const read = useMemo(() => craving ? readCraving(craving, bar) : null, [craving, bar]);
+  // Sorting a thousand drinks by name is the slow part, and it only depends on the bar: done once, not per keystroke.
+  const all = useMemo(() => read ? [] : suggestCocktails(bar), [read, bar]);
   const list = useMemo(() => {
     if (read) return read.matches;
     const test = COCKTAIL_FILTERS.find((item) => item.key === filter)!.test as (cocktail: Cocktail) => boolean;
     const term = query.trim().toLocaleLowerCase();
-    return suggestCocktails(bar).filter(({ cocktail, missing }) => (!onlySaved || saved.has(cocktail.key)) && (!onlyReady || !missing.length) && test(cocktail)
+    return all.filter(({ cocktail, missing }) => (!onlySaved || saved.has(cocktail.key)) && (!onlyReady || !missing.length) && test(cocktail)
       && (category === 'all' || categoryOf(cocktail) === category)
       && (!using || cocktail.ingredients.some((item) => item.key === using || item.alt?.includes(using)))
-      && (!term || `${cocktail.name} ${cocktail.taste} ${cocktail.ingredients.map((item) => item.name).join(' ')}`.toLocaleLowerCase().includes(term)));
-  }, [read, filter, query, bar, saved, onlySaved, onlyReady, using, category]);
+      && (!term || searchText(cocktail).includes(term)));
+  }, [read, all, filter, query, saved, onlySaved, onlyReady, using, category]);
   const subtitles = useMemo(() => read ? Object.fromEntries(read.matches.filter((match) => match.reasons.length).map((match) => [match.cocktail.key, match.reasons.join(' · ')])) : undefined, [read]);
 
   const title = craving ? 'For you' : using ? `With ${MY_BAR_ITEMS.get(using)?.name ?? 'this'}` : onlySaved ? 'Saved' : onlyReady ? 'Ready to make' : 'Recipes';

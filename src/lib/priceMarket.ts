@@ -99,9 +99,14 @@ export async function savePriceWatch(productId: string, watch: { target_cents: n
   if (error) throw new Error((error as { hint?: string }).hint === 'platinum_required' ? 'Price monitors are a drink2 Platinum feature.' : 'Could not save your watchlist. Please try again.');
 }
 
+// One formatter per currency: building an Intl formatter is slow, and this runs for every price on screen.
+const moneyFormats = new Map<string, Intl.NumberFormat>();
 export function money(cents: number | null, currency = activeCurrency) {
+  if (cents == null) return '—';
+  let format = moneyFormats.get(currency);
   // Each market in its own locale, so both read "$49.00" rather than "A$49.00".
-  return cents == null ? '—' : new Intl.NumberFormat(currency === 'AUD' ? 'en-AU' : 'en-NZ', { style: 'currency', currency, minimumFractionDigits: 2 }).format(cents / 100);
+  if (!format) { format = new Intl.NumberFormat(currency === 'AUD' ? 'en-AU' : 'en-NZ', { style: 'currency', currency, minimumFractionDigits: 2 }); moneyFormats.set(currency, format); }
+  return format.format(cents / 100);
 }
 export function priceProductImageUrl(uri: string, size: number) {
   try {

@@ -14,8 +14,10 @@ import type { RootStackParamList } from '../navigation/types';
 type Props = NativeStackScreenProps<RootStackParamList, 'PriceHistory'>;
 const periods: { value: PriceHistoryPeriod; label: string }[] = [{ value: 'all', label: 'All' }, { value: '1d', label: '1D' }, { value: '1w', label: '1W' }, { value: '1m', label: '1M' }, { value: '3m', label: '3M' }, { value: '1y', label: '1Y' }];
 const colors = ['#087F5B', '#3478F6', '#8B68B0', '#B27D38', '#697B86'];
-const observedDate = (value: string) => new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value));
-const observedTime = (value: string) => new Intl.DateTimeFormat('en-NZ', { hour: 'numeric', minute: '2-digit' }).format(new Date(value));
+const dateFormat = new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' });
+const timeFormat = new Intl.DateTimeFormat('en-NZ', { hour: 'numeric', minute: '2-digit' });
+const observedDate = (value: string) => dateFormat.format(new Date(value));
+const observedTime = (value: string) => timeFormat.format(new Date(value));
 
 export function PriceHistoryScreen({ navigation, route }: Props) {
   const [period, setPeriod] = useState<PriceHistoryPeriod>('all');

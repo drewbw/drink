@@ -16,6 +16,9 @@ import { LoadFailure } from '../components/LoadFailure';
 type Props = NativeStackScreenProps<RootStackParamList, 'EventHistory'>;
 type Filter = 'upcoming' | 'past';
 
+const dayFormat = new Intl.DateTimeFormat('en-NZ', { day: '2-digit' });
+const monthFormat = new Intl.DateTimeFormat('en-NZ', { month: 'short' });
+
 export function EventHistoryScreen({ navigation }: Props) {
   const [events, setEvents] = useState<DrinkEvent[]>([]);
   const [userId, setUserId] = useState<string | null>(null);
@@ -80,7 +83,7 @@ export function EventHistoryScreen({ navigation }: Props) {
     <View style={styles.titleWrap}><Text accessibilityRole="header" style={styles.title}>Your events.</Text><LiquidFilter filter={filter} onChange={setFilter} /></View>
     {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : <Entrance distance={8} style={styles.body}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>{visible.length ? visible.map((event) => <View key={event.id} style={styles.row}>
       <WigglePressable onPress={() => { if (isCrashPad(event)) navigation.navigate('CrashPad', { eventId: event.id }); else navigation.navigate('EventDetails', { eventId: event.id }); }} style={styles.rowMain}>
-        <View style={styles.date}><Text style={styles.day}>{new Intl.DateTimeFormat('en-NZ', { day: '2-digit' }).format(new Date(event.starts_at))}</Text><Text style={styles.month}>{new Intl.DateTimeFormat('en-NZ', { month: 'short' }).format(new Date(event.starts_at)).toUpperCase()}</Text></View>
+        <View style={styles.date}><Text style={styles.day}>{dayFormat.format(new Date(event.starts_at))}</Text><Text style={styles.month}>{monthFormat.format(new Date(event.starts_at)).toUpperCase()}</Text></View>
         <View style={styles.copy}><Text style={styles.eventTitle}>{event.title}</Text><Text style={styles.meta}>{event.status.toUpperCase()}</Text></View>
       </WigglePressable>
       {event.owner_id === userId && event.event_type !== 'crash_pad' ? <IconButton accessibilityLabel={`Make ${event.title} ${event.visibility === 'private' ? 'public' : 'private'}`} color={colors.muted} hitSlop={8} name={event.visibility === 'private' ? 'lock-closed-outline' : 'globe-outline'} onPress={() => toggleVisibility(event)} size={17} style={styles.remove} /> : null}

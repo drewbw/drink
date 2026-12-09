@@ -17,7 +17,7 @@ import { InlineEventGallery } from '../components/InlineEventGallery';
 import { EventCode } from '../components/EventCode';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goHomeSafely } from '../navigation/actions';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -818,7 +818,8 @@ function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, can
   const needsStock = dashboard.can_manage && !hasStockedAlcohol;
   const leader = bartenders.filter((person) => !person.pending && person.serves > 0).sort((a, b) => b.serves - a.serves)[0];
   const peek = photos.slice(0, 3);
-  const groups = ROLES.map((role) => ({ role, members: people.filter((person) => person.role === role).sort((a, b) => a.name.localeCompare(b.name)) })).filter((group) => group.members.length);
+  // Sorted when the guest list changes, not on every render of the page.
+  const groups = useMemo(() => ROLES.map((role) => ({ role, members: people.filter((person) => person.role === role).sort((a, b) => a.name.localeCompare(b.name)) })).filter((group) => group.members.length), [people]);
   return <>
     {live && delivered ? <Entrance key={delivered.id} distance={14} duration={420}>
       <View style={styles.landed}>
@@ -968,6 +969,29 @@ function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRe
     if (!showOrders || !open.length) return [];
     return grid ? [open.slice(0, gridLimit)] : open.map((request) => [request]);
   }, [grid, gridLimit, open, showOrders]);
+  // The cards call through to whatever the latest handlers are, but are handed one unchanging set of actions, so a
+  // ticket only re-renders when the ticket itself changes (not each time anything on the event page does).
+  const latest = useRef({ onCancel, onComplete, onServeStart, onServeEnd, onPickup, onUndo });
+  latest.current = { onCancel, onComplete, onServeStart, onServeEnd, onPickup, onUndo };
+  const actions = useMemo<OrderActions>(() => ({
+    cancel: (id) => latest.current.onCancel(id),
+    complete: (id) => latest.current.onComplete(id),
+    serveStart: (id) => { held.current.add(id); setDelivering(true); latest.current.onServeStart(id); },
+    collapseStart: (id) => setCollapsingTickets((current) => new Set(current).add(id)),
+    serveEnd: (id) => {
+      held.current.delete(id);
+      setDelivering(held.current.size > 0);
+      setCollapsingTickets((current) => {
+        if (!current.has(id)) return current;
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+      latest.current.onServeEnd(id);
+    },
+    pickup: (id) => latest.current.onPickup(id),
+    undo: (id) => latest.current.onUndo(id),
+  }), []);
   const header = <>
     <View style={styles.ordersIntro}>
       {/* Siblings, not a Text inside a Text: a nested Text drops width, height and radius. */}
@@ -1001,24 +1025,9 @@ function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRe
     showsVerticalScrollIndicator={false}
     refreshControl={<RefreshControl onRefresh={onRefresh} refreshing={refreshing} tintColor={colors.ink} />}
     ListHeaderComponent={<View>{eventHeader}<View style={[styles.content, !showOrders && styles.overviewContent]}>{showOrders ? <Animated.View style={entryMotion}>{header}</Animated.View> : children}</View></View>}
-    renderItem={({ item: row, index: rowIndex }) => <Animated.View style={[grid ? styles.orderGridWrap : styles.orderRow, !grid && guest && styles.guestRowGap, entryMotion]}>{row.map((request, column) => <View key={request.request_id} style={grid ? [styles.orderGridCell, guest && styles.guestGridGap] : styles.orderCell}><OrderCard
-      canComplete={!guest && canComplete() && event.status !== 'completed' && event.status !== 'cancelled'}
-      compact={grid} guest={guest} index={grid ? column : rowIndex}
-      onCancel={() => onCancel(request.request_id)} onComplete={() => onComplete(request.request_id)}
-      onServeStart={() => { held.current.add(request.request_id); setDelivering(true); onServeStart(request.request_id); }}
-      onCollapseStart={() => setCollapsingTickets((current) => new Set(current).add(request.request_id))}
-      onServeEnd={() => {
-        held.current.delete(request.request_id);
-        setDelivering(held.current.size > 0);
-        setCollapsingTickets((current) => {
-          if (!current.has(request.request_id)) return current;
-          const next = new Set(current);
-          next.delete(request.request_id);
-          return next;
-        });
-        onServeEnd(request.request_id);
-      }}
-      onPickup={() => onPickup(request.request_id)} onUndo={() => onUndo(request.request_id)} request={request}
+    renderItem={({ item: row, index: rowIndex }) => <Animated.View style={[grid ? styles.orderGridWrap : styles.orderRow, !grid && guest && styles.guestRowGap, entryMotion]}>{row.map((request, column) => <View key={request.request_id} style={grid ? [styles.orderGridCell, guest && styles.guestGridGap] : styles.orderCell}><OrderSlot
+      actions={actions} canComplete={!guest && canComplete() && event.status !== 'completed' && event.status !== 'cancelled'}
+      compact={grid} guest={guest} index={grid ? column : rowIndex} request={request}
     /></View>)}</Animated.View>}
     ListFooterComponent={showOrders ? <>
       <AnimatedDisclosure open={showAllClear} timing={ORDER_EMPTY_TIMING}>
@@ -1046,6 +1055,20 @@ type OrderCardProps = {
   onPickup: () => Promise<void>;
   request: DrinkRequest;
 };
+
+type OrderActions = {
+  cancel: (id: string) => void; complete: (id: string) => Promise<boolean>; serveStart: (id: string) => void; collapseStart: (id: string) => void;
+  serveEnd: (id: string) => void; pickup: (id: string) => Promise<void>; undo: (id: string) => Promise<boolean>;
+};
+/** One ticket in the queue: binds the shared actions to its request, so the card's own props never change needlessly. */
+const OrderSlot = memo(function OrderSlot({ actions, request, ...card }: Pick<OrderCardProps, 'canComplete' | 'compact' | 'guest' | 'index' | 'request'> & { actions: OrderActions }) {
+  const id = request.request_id;
+  const bound = useMemo(() => ({
+    onCancel: () => actions.cancel(id), onComplete: () => actions.complete(id), onServeStart: () => actions.serveStart(id),
+    onCollapseStart: () => actions.collapseStart(id), onServeEnd: () => actions.serveEnd(id), onPickup: () => actions.pickup(id), onUndo: () => actions.undo(id),
+  }), [actions, id]);
+  return <OrderCard {...card} {...bound} request={request} />;
+});
 
 function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, onCollapseStart, onServeEnd, onServeStart, onUndo, onPickup, request }: OrderCardProps) {
   const [phase, setPhase] = useState<'idle' | 'serving' | 'held' | 'undoing'>('idle');

@@ -43,10 +43,14 @@ function LiveMusicPlayer({ eventId, people, viewerId, canManage }: Props) {
   useEffect(() => { void shareMusicIntoEvent(eventId); }, [eventId]);
 
   // A clock for the progress bar, and for noticing a player that has gone quiet.
+  // Only while there is a player to keep in time: an event with no music has nothing to tick for.
+  const hasMusic = Boolean(music);
   useEffect(() => {
+    if (!hasMusic) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [hasMusic]);
   useEffect(() => { setOptimistic(null); }, [music?.is_playing, music?.title]);
 
   // Volume: the slider shows the dragged level straight away (and for a moment after, while the phone catches

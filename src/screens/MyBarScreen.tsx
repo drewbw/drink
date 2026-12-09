@@ -66,17 +66,24 @@ export function MyBarScreen({ navigation }: Props) {
     setActive(today ? (today.item as FeedItem).id : null);
   }).current;
 
-  const fresh = useCallback((suggestion: Suggestion): Suggestion => ({ cocktail: suggestion.cocktail, missing: missingFor(suggestion.cocktail, bar) }), [bar]);
+  // What each row hands its cards is worked out once per bar and feed, then reused. Built anew on every render (as it
+  // was), every card and glass in the feed re-rendered whenever anything on the screen changed, memoised or not.
+  const derived = useMemo(() => new Map<string, unknown>(), [bar, feed, category]);
+  const once = useCallback(<T,>(key: string, make: () => T): T => {
+    if (!derived.has(key)) derived.set(key, make());
+    return derived.get(key) as T;
+  }, [derived]);
+  const fresh = useCallback((suggestion: Suggestion): Suggestion => once(`drink:${suggestion.cocktail.key}`, () => ({ cocktail: suggestion.cocktail, missing: missingFor(suggestion.cocktail, bar) })), [bar, once]);
   // Focus and Today's visibility only reach Today's card (LiveItem), so Mix arriving or leaving never re-renders the feed.
   const liveId = focused ? active : null;
   const extraData = useMemo(() => ({ bar, saved }), [bar, saved]);
   const renderItem = useCallback(({ item }: { item: FeedItem }) => {
     switch (item.type) {
       case 'today': return <LiveToday id={item.id} suggestion={fresh(item.suggestion)} saved={saved.has(item.suggestion.cocktail.key)} onOpen={open} />;
-      case 'grid': return <FeedList title={item.title} items={item.items.map((entry) => ({ suggestion: fresh(entry.suggestion) }))} onOpen={open} />;
-      case 'rail': return <FeedRailView rail={{ ...item.rail, items: item.rail.items.map(fresh) }} onOpen={open}
-        onMore={item.rail.more ? () => nav.current.navigate('Recipes', item.rail.more) : undefined} />;
-      case 'unlock': return <UnlockCard item={item.item} drinks={item.drinks} onSeeAll={() => nav.current.navigate('Recipes', { using: item.item.key })} />;
+      case 'grid': return <FeedList title={item.title} items={once(`grid:${item.id}`, () => item.items.map((entry) => ({ suggestion: fresh(entry.suggestion) })))} onOpen={open} />;
+      case 'rail': return <FeedRailView rail={once(`rail:${item.id}`, () => ({ ...item.rail, items: item.rail.items.map(fresh) }))} onOpen={open}
+        onMore={item.rail.more ? once(`more:${item.id}`, () => () => nav.current.navigate('Recipes', item.rail.more)) : undefined} />;
+      case 'unlock': return <UnlockCard item={item.item} drinks={item.drinks} onSeeAll={once(`all:${item.id}`, () => () => nav.current.navigate('Recipes', { using: item.item.key }))} />;
       case 'stock': return <View style={s.stock}>
         <Text accessibilityRole="header" style={s.stockTitle}>{item.kitchen ? 'Stock your kitchen' : 'Stock your bar'}</Text>
         <Text style={s.stockBody}>{item.kitchen ? 'Add the milk, fruit and pantry things you have and see what you can make now.' : 'Add what’s on your shelf and the feed fills with drinks you can make tonight.'}</Text>
@@ -85,7 +92,7 @@ export function MyBarScreen({ navigation }: Props) {
           <Text style={s.primaryText}>Add the basics</Text>
         </SpringPressable>
       </View>;
-      case 'end': return <FeedEnd total={item.total} onBrowse={() => nav.current.navigate('Recipes', category !== 'all' ? { category } : undefined)} />;
+      case 'end': return <FeedEnd total={item.total} onBrowse={once(`browse:${item.id}`, () => () => nav.current.navigate('Recipes', category !== 'all' ? { category } : undefined))} />;
     }
   }, [category, fresh, open, saved]);
 
