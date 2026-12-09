@@ -8,7 +8,9 @@ import HeatwaveStage from './heatwave/HeatwaveStage';
 import { SpringPressable } from './Motion';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { getActivePanel, subscribeStrip } from '../lib/pagerStrip';
-import { RECAP_INK, RECAP_LAST_DAY, RECAP_LOOKS, getYearRecap } from '../lib/recap';
+import { RECAP_INK, RECAP_LAST_DAY, RECAP_LOOKS, getYearRecap, heatwaveLook } from '../lib/recap';
+
+const LOOK = heatwaveLook(RECAP_LOOKS.card);
 import { fonts } from '../theme';
 
 const STAGE = { style: { flex: 1, backgroundColor: RECAP_INK }, scrollEnabled: false, bounces: false, overScrollMode: 'never' as const };
@@ -34,7 +36,7 @@ export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onP
   useEffect(() => { void getYearRecap(year).catch(() => undefined); }, [year]);
 
   return <SpringPressable accessibilityRole="button" accessibilityLabel={`Your ${year} drink2 recap. Your year in drinks is here until ${RECAP_LAST_DAY}.`} onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); onPress(); }} style={styles.card}>
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>{lit ? <HeatwaveStage look={RECAP_LOOKS.card} lookKey="card" backgroundColor={RECAP_INK} paused={reduced || !focused || !onHome} dom={STAGE} /> : null}</View>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>{lit ? <HeatwaveStage look={LOOK} lookKey="card" filmGrain={.15} backgroundColor={RECAP_INK} paused={reduced || !focused || !onHome} dom={STAGE} /> : null}</View>
     <LinearGradient pointerEvents="none" colors={[`${RECAP_INK}E6`, `${RECAP_INK}80`, `${RECAP_INK}00`]} locations={[0, .55, 1]} start={{ x: 0, y: .5 }} end={{ x: 1, y: .5 }} style={styles.veil} />
     <View style={styles.copy}>
       <Text style={styles.kicker}>{year} RECAP</Text>

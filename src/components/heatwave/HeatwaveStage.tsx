@@ -9,16 +9,30 @@ import './HeatwaveStage.css';
 /**
  * The React Bits Heatwave component, running as it was written: a web page inside the app (an Expo DOM component),
  * with Heatwave.jsx untouched. This file only stages it:
- *  - each new look mounts a fresh Heatwave over the last one, so its own intro grows the arcs out of the source;
+ *  - each new look mounts a fresh Heatwave over the last one (fading in over it, background and all), so its own
+ *    intro grows the arcs out of the source;
  *  - a finger is the component's cursor (it heats and bends the arcs, a tap sends its click wave), and the same
  *    touches are reported to the app as tap / hold / pull-down;
- *  - `pulse` fires the component's click wave from the app, `shot` asks for the frame on screen as a picture.
+ *  - `pulse` fires the component's click wave from the app, `shot` asks for the frame on screen as a picture;
+ *  - `filmGrain` lays moving film grain over the page, past what the component's own grain (capped at 1) can do.
+ *    With a low `dpr` in the look, the component draws at a coarse resolution that is scaled up with hard pixel
+ *    edges (see HeatwaveStage.css), so its own grain comes out chunky too.
  */
-export type HeatwaveLook = Pick<HeatwaveProps, 'colors' | 'source' | 'tilt' | 'spacing' | 'spread' | 'stretch' | 'sharpness' | 'heat' | 'fill' | 'haze' | 'shimmer' | 'speed' | 'grain' | 'fade'>;
+/**
+ * A look: the props the recap sets (everything else is Heatwave's own default), plus where on the page Heatwave's
+ * box sits. Heatwave sizes its arcs to its box, so a box smaller than the page zooms the heat out: the whole fan of
+ * arcs shows, and the component's own `fade` dissolves the box's edges. The page behind is `backgroundColor`;
+ * Heatwave itself draws on transparent, so its grain sits on the waves only.
+ */
+export type HeatwaveLook = Pick<HeatwaveProps, 'backgroundColor' | 'colors' | 'source' | 'spacing' | 'spread' | 'grain' | 'fade' | 'heat' | 'dpr'> & {
+  /** Heatwave's box, as fractions of the page (it may run off the edges). The whole page when left out. */
+  frame?: { left: number; top: number; width: number; height: number };
+};
 type Props = {
   look: HeatwaveLook;
   /** Changes when the look does. */
   lookKey: string;
+  /** Behind everything; a look's own background wins. */
   backgroundColor: string;
   paused?: boolean;
   /** Bump to send a wave out from the source. */
@@ -30,12 +44,34 @@ type Props = {
   onTap?: (x: number) => Promise<void>;
   onPull?: () => Promise<void>;
   onShot?: (image: string | null) => Promise<void>;
+  /** Strength of the film grain over the page, 0 (none) to 1. */
+  filmGrain?: number;
   dom?: DOMProps;
 };
 
 const SWAP_MS = 900;
 
-export default function HeatwaveStage({ look, lookKey, backgroundColor, paused = false, pulse = 0, shot = 0, onHold, onTap, onPull, onShot }: Props) {
+export default function HeatwaveStage({ look, lookKey, backgroundColor, paused = false, pulse = 0, shot = 0, filmGrain = 0, onHold, onTap, onPull, onShot }: Props) {
+  // A tile of noise, made once: each pixel black or white at a random strength.
+  const [noise, setNoise] = useState<string | null>(null);
+  useEffect(() => {
+    if (!filmGrain) return;
+    const tile = document.createElement('canvas');
+    tile.width = 160;
+    tile.height = 160;
+    const context = tile.getContext('2d');
+    if (!context) return;
+    const image = context.createImageData(160, 160);
+    for (let at = 0; at < image.data.length; at += 4) {
+      const value = Math.random();
+      const shade = value > .5 ? 255 : 0;
+      image.data[at] = shade; image.data[at + 1] = shade; image.data[at + 2] = shade;
+      image.data[at + 3] = Math.round(Math.abs(value - .5) * 2 * 255);
+    }
+    context.putImageData(image, 0, 0);
+    setNoise(tile.toDataURL('image/png'));
+  }, [filmGrain]);
+
   // The newest look on top; the one before it stays underneath until the new one has faded in.
   const [layers, setLayers] = useState(() => [{ id: 0, key: lookKey, look }]);
   const serial = useRef(0);
@@ -106,9 +142,16 @@ export default function HeatwaveStage({ look, lookKey, backgroundColor, paused =
     return () => cancelAnimationFrame(frame);
   }, [shot]);
 
-  return <div className="heatwave-stage" style={{ background: backgroundColor }}>
-    {layers.map((layer) => <div key={layer.id} className="heatwave-stage-layer">
-      <Heatwave {...layer.look} backgroundColor={backgroundColor} paused={paused} intro mouseInteraction clickWave />
-    </div>)}
+  return <div className="heatwave-stage" style={{ background: layers[0].look.backgroundColor ?? backgroundColor }}>
+    {layers.map((layer) => {
+      const { frame, backgroundColor: page, ...props } = layer.look;
+      const box = frame ?? { left: 0, top: 0, width: 1, height: 1 };
+      return <div key={layer.id} className="heatwave-stage-layer" style={{ background: page ?? backgroundColor }}>
+        <div className="heatwave-stage-frame" style={{ left: `${box.left * 100}%`, top: `${box.top * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }}>
+          <Heatwave {...props} backgroundColor="transparent" paused={paused} intro mouseInteraction clickWave />
+        </div>
+      </div>;
+    })}
+    {noise ? <div className="heatwave-stage-grain" style={{ backgroundImage: `url(${noise})`, opacity: filmGrain }} /> : null}
   </div>;
 }

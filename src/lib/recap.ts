@@ -155,25 +155,52 @@ export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /**
- * The Heatwave look: exactly the React Bits usage example (its colours, spacing, spread, heat and speed, and the
- * component's defaults for everything else). Chapters only move the source the waves start from.
+ * The recap's colour, Wrapped-style: chapters alternate between ink with the heat burning in colour and bold flat
+ * colours with the heat running through them, the words in ink or white on top. All of it is drawn from drink2's
+ * own palette (ink, bone, the mint and amber already in the app) pushed up to full volume with lime, violet, coral
+ * and pink.
+ *
+ * Heatwave runs stock: every chapter sets only its colours, background, where the waves start, how far apart they
+ * are, the grain and the edge fade. Everything else (sharpness, heat, speed, fill, haze…) is the component's own
+ * default. It is zoomed out throughout: its box is about half the screen, anchored where the waves start, so the
+ * whole fan of arcs shows and melts into the colour around it.
  */
-export const RECAP_INK = '#0A0A09';
-const HEATWAVE = { colors: ['#4a3a9c', '#8eb2ea', '#6e8c3c', '#d6f2ef', '#f2d48c'], spacing: 1, spread: 1, heat: 1, speed: 1 } as const;
+export const RECAP_COLORS = {
+  ink: '#11110F', bone: '#F5F2EA', lime: '#C8F55A', violet: '#5B3BF0', coral: '#FF5A3C',
+  amber: '#F2B66D', mint: '#B4DFBE', pink: '#FF4FA3',
+} as const;
+const C = RECAP_COLORS;
+export const RECAP_INK = C.ink;
+// Heatwave's box for each place the waves start from (fractions of the screen; it runs past the sides).
+const FRAMES = {
+  bottom: { left: -.2, top: .36, width: 1.4, height: .64 },
+  top: { left: -.2, top: 0, width: 1.4, height: .64 },
+  center: { left: -.35, top: .12, width: 1.7, height: .76 },
+  right: { left: .02, top: .12, width: 1.08, height: .76 },
+  left: { left: -.1, top: .12, width: 1.08, height: .76 },
+} as const;
+const zoomed = <S extends keyof typeof FRAMES>(source: S) => ({ source, frame: FRAMES[source], fade: .8 });
+// Grain at the component's maximum (on a transparent canvas it lives on the waves only), and the heat pushed up so every fan burns through to its hottest colour. A light film grain
+// sits over the top (HeatwaveStage's filmGrain).
+const WAVES = { spacing: 1.4, grain: 1, heat: 1.3 } as const;
+type Theme = HeatwaveLook & { backgroundColor: string; /** The words: ink on light colours, white on dark ones. */ fg: string };
+const dark = { backgroundColor: C.ink, fg: '#FFFFFF' } as const;
 export const RECAP_LOOKS = {
-  intro: { ...HEATWAVE, source: 'bottom' },
-  drinks: { ...HEATWAVE, source: 'top' },
-  topDrink: { ...HEATWAVE, source: 'right' },
-  topFive: { ...HEATWAVE, source: 'top' },
-  spirit: { ...HEATWAVE, source: 'left' },
-  rhythm: { ...HEATWAVE, source: 'top' },
-  nights: { ...HEATWAVE, source: 'bottom' },
-  bar: { ...HEATWAVE, source: 'right' },
-  people: { ...HEATWAVE, source: 'bottom' },
-  moments: { ...HEATWAVE, source: 'left' },
-  standing: { ...HEATWAVE, source: 'center' },
-  persona: { ...HEATWAVE, source: 'center' },
-  summary: { ...HEATWAVE, source: 'top' },
-  card: { ...HEATWAVE, source: 'left' },
-} satisfies Record<string, HeatwaveLook>;
+  intro: { ...WAVES, ...dark, ...zoomed('bottom'), colors: ['#1A1450', C.violet, C.coral, C.amber, '#FFF3DC'] },
+  drinks: { ...WAVES, backgroundColor: C.lime, fg: C.ink, ...zoomed('center'), spread: 6, colors: ['#9ED12E', C.violet, '#2A1E6E', C.ink, C.ink] },
+  topDrink: { ...WAVES, ...dark, ...zoomed('right'), colors: ['#3A0E06', C.coral, '#FF8A5C', C.amber, '#FFF1E6'] },
+  topFive: { ...WAVES, backgroundColor: C.violet, fg: '#FFFFFF', ...zoomed('top'), colors: ['#4A2BD8', C.pink, C.coral, C.lime, '#F7FFE0'] },
+  spirit: { ...WAVES, ...dark, ...zoomed('left'), colors: ['#3A2306', '#C27A1E', C.amber, '#FFE2B0', '#FFFFFF'] },
+  rhythm: { ...WAVES, ...dark, ...zoomed('top'), colors: ['#0E2A1A', '#2E8A5C', C.mint, C.lime, '#F7FFE0'] },
+  nights: { ...WAVES, ...dark, ...zoomed('top'), colors: ['#3B0E2E', '#C41A7A', C.pink, '#FFB0D4', '#FFFFFF'] },
+  bar: { ...WAVES, backgroundColor: C.pink, fg: C.ink, ...zoomed('center'), spread: 6, colors: ['#FF7CBB', C.violet, '#2A1E6E', C.ink, C.ink] },
+  people: { ...WAVES, ...dark, ...zoomed('bottom'), colors: ['#151040', C.violet, '#8FA8FF', C.mint, '#FFFFFF'] },
+  moments: { ...WAVES, ...dark, ...zoomed('right'), colors: ['#1E3A12', '#5E9E1E', C.lime, '#EFFFC0', '#FFFFFF'] },
+  standing: { ...WAVES, backgroundColor: C.lime, fg: C.ink, ...zoomed('center'), spread: 6, colors: ['#9ED12E', C.pink, C.violet, '#2A1E6E', C.ink] },
+  persona: { ...WAVES, ...dark, ...zoomed('center'), spread: 6, colors: [C.violet, C.pink, C.coral, C.amber, '#FFF3DC'] },
+  summary: { ...WAVES, ...dark, ...zoomed('top'), colors: ['#1A1450', C.violet, C.pink, C.amber, '#FFF3DC'] },
+  card: { ...WAVES, ...dark, source: 'left', spacing: 1.6, colors: ['#1A1450', C.violet, C.coral, C.amber, '#FFF3DC'] },
+} satisfies Record<string, Theme>;
 export type RecapLook = keyof typeof RECAP_LOOKS;
+/** The look as Heatwave takes it (the words' colour is the recap's, not the component's). */
+export const heatwaveLook = ({ fg: _fg, ...look }: Theme): HeatwaveLook => look;

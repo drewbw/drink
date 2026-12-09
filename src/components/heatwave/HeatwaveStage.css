@@ -23,6 +23,39 @@ html, body, #root {
   animation: heatwave-stage-in 700ms ease both;
 }
 
+/* Heatwave's box: placed by the look, and allowed past the page's edges. */
+.heatwave-stage-frame {
+  position: absolute;
+}
+
+/* A coarse canvas (low dpr) scaled up with hard edges, so the grain stays sharp and chunky. */
+.heatwave-stage .heatwave-canvas {
+  image-rendering: pixelated;
+}
+
+/* Film grain: a noise tile jumped about ten times a second, blended so it bites into colour and leaves black alone. */
+.heatwave-stage-grain {
+  position: absolute;
+  inset: -160px;
+  pointer-events: none;
+  background-repeat: repeat;
+  background-size: 160px 160px;
+  mix-blend-mode: overlay;
+  animation: heatwave-stage-grain 0.8s steps(8) infinite;
+}
+
+@keyframes heatwave-stage-grain {
+  0% { transform: translate(0, 0); }
+  12% { transform: translate(-63px, 41px); }
+  25% { transform: translate(37px, -91px); }
+  37% { transform: translate(-112px, -27px); }
+  50% { transform: translate(84px, 73px); }
+  62% { transform: translate(-29px, 118px); }
+  75% { transform: translate(126px, -58px); }
+  87% { transform: translate(-97px, 96px); }
+  100% { transform: translate(0, 0); }
+}
+
 @keyframes heatwave-stage-in {
   from { opacity: 0; }
   to { opacity: 1; }
