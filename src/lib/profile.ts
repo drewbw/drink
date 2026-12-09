@@ -1,5 +1,6 @@
 import { getSessionUser, supabase } from './supabase';
 import { withTimeout } from './network';
+import { AVATAR_EDGE, shrinkPhoto } from './photoShrink';
 
 export type Profile = {
   id: string;
@@ -162,7 +163,7 @@ export async function uploadProfilePhoto(uri: string) {
   const { data: userData, error: userError } = await getSessionUser();
   if (userError || !userData.user) throw userError ?? new Error('Authentication required.');
 
-  const body = await (await fetch(uri)).arrayBuffer();
+  const body = await (await fetch(await shrinkPhoto(uri, AVATAR_EDGE))).arrayBuffer();
   const path = `${userData.user.id}/avatar.jpg`;
   const { error: uploadError } = await supabase.storage.from('avatars').upload(path, body, {
     contentType: 'image/jpeg',

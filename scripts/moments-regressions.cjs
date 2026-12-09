@@ -231,7 +231,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
   await test('Moment downloads use the supported legacy media methods and remove their temporary file', async () => {
     const saved = []; const paths = [], urls = []; let removed = false;
     const deps = { './supabase': { supabase: { storage: { from: () => ({ createSignedUrl: async (path) => { paths.push(path); return { data: { signedUrl: 'https://media/baked-film.jpg' } }; } }) } } },
-      './network': { withTimeout: (work) => work }, '@react-native-async-storage/async-storage': {},
+      './network': { withTimeout: (work) => work, uploadDeadline: () => 45000 }, '@react-native-async-storage/async-storage': {},
       'react-native': native, 'expo-file-system': { Paths: { cache: 'cache' }, File: class { uri = 'file://moment.jpg'; exists = true; static async downloadFileAsync(url) { urls.push(url); } delete() { removed = true; } } },
       'expo-media-library/legacy': { saveToLibraryAsync: async (uri) => saved.push(uri) },
     };
@@ -250,7 +250,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
       return { data: { id: args.payload.id }, error: null };
     }, storage: { from: () => ({ upload: async () => { uploads++; return { error: null }; } }) } };
     let uploads = 0;
-    const { publishMoment } = load('src/lib/moments.ts', { './supabase': { supabase: client, getSessionUser: async () => ({ data: { user: { id: 'author' } } }) }, './network': { withTimeout: (work) => work }, '@react-native-async-storage/async-storage': {}, 'expo-file-system': { File: class { size = 1; async arrayBuffer() { return new ArrayBuffer(1); } } }, 'expo-media-library/legacy': {}, 'react-native': native });
+    const { publishMoment } = load('src/lib/moments.ts', { './supabase': { supabase: client, getSessionUser: async () => ({ data: { user: { id: 'author' } } }) }, './network': { withTimeout: (work) => work, uploadDeadline: () => 45000 }, '@react-native-async-storage/async-storage': {}, 'expo-file-system': { File: class { size = 1; async arrayBuffer() { return new ArrayBuffer(1); } } }, 'expo-media-library/legacy': {}, 'react-native': native });
     const draft = { id: 'stable', recipients: ['friend'], bytes: 1, duration: 0, uri: 'photo', thumbnail: 'thumb', kind: 'photo', mime: 'image/jpeg', caption: 'hey', preset: 'custom' };
     assert.equal((await publishMoment(draft, () => {})).id, 'stable', 'lost response recovers automatically');
     assert.equal(uploads, 2, 'published retry did not upload bytes again');
@@ -259,13 +259,13 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
   await test('partial storage failure retries the same post and keeps visible progress monotonic', async () => {
     const operations=[],progress=[],uploads=[];let fail=true;
     const client={rpc:async(_name,args)=>{operations.push(args);return {data:args.operation==='prepare'?{media_path:'media',thumbnail_path:'thumb',published_at:null}:{id:args.payload.id},error:null};},storage:{from:()=>({upload:async(path)=>{uploads.push(path);if(path==='thumb'&&fail){fail=false;return {error:{message:'Network request failed',statusCode:503}};}return {error:null};}})}};
-    const {publishMoment}=load('src/lib/moments.ts',{'./supabase':{supabase:client,getSessionUser:async()=>({data:{user:{id:'author'}}})},'./network':{withTimeout:work=>work},'expo-file-system':{File:class{size=1;async arrayBuffer(){return new ArrayBuffer(1);}}},'expo-media-library/legacy':{},'react-native':native,'@react-native-async-storage/async-storage':{}});
+    const {publishMoment}=load('src/lib/moments.ts',{'./supabase':{supabase:client,getSessionUser:async()=>({data:{user:{id:'author'}}})},'./network':{withTimeout:work=>work,uploadDeadline:()=>45000},'expo-file-system':{File:class{size=1;async arrayBuffer(){return new ArrayBuffer(1);}}},'expo-media-library/legacy':{},'react-native':native,'@react-native-async-storage/async-storage':{}});
     assert.equal((await publishMoment({id:'one-post',ownerId:'author',audience:'everyone',recipients:[],bytes:1,kind:'photo',uri:'photo',thumbnail:'thumb',mime:'image/jpeg'},v=>progress.push(v))).id,'one-post');
     assert.equal(uploads.join(','),'media,thumb,media,thumb');assert.equal(operations.filter(o=>o.operation==='publish').length,1);assert.ok(operations.every(o=>o.payload.id==='one-post'));assert.ok(progress.every((v,i)=>i===0||v>=progress[i-1]));assert.equal(progress.at(-1),1);
   });
   await test('oversized and overlong videos are rejected before any network request', async () => {
     let calls = 0;
-    const { publishMoment } = load('src/lib/moments.ts', { './supabase': { supabase: { rpc() { calls++; } }, getSessionUser: async () => ({ data: { user: { id: 'author' } } }) }, './network': { withTimeout: (work) => work }, '@react-native-async-storage/async-storage': {}, 'expo-file-system': {}, 'expo-media-library/legacy': {}, 'react-native': native });
+    const { publishMoment } = load('src/lib/moments.ts', { './supabase': { supabase: { rpc() { calls++; } }, getSessionUser: async () => ({ data: { user: { id: 'author' } } }) }, './network': { withTimeout: (work) => work, uploadDeadline: () => 45000 }, '@react-native-async-storage/async-storage': {}, 'expo-file-system': {}, 'expo-media-library/legacy': {}, 'react-native': native });
     const draft = { recipients: ['friend'], kind: 'video', bytes: 25 * 1024 * 1024 + 1, duration: 1 };
     await assert.rejects(publishMoment(draft, () => {}), /25 MB/);
     await assert.rejects(publishMoment({ ...draft, bytes: 1, duration: 31 }, () => {}), /30 seconds/);
@@ -274,7 +274,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
   await test('photo file-size mismatch is rejected before allocating bytes or uploading', async () => {
     let reads=0,uploads=0;
     const client={rpc:async()=>({data:{media_path:'main',thumbnail_path:'thumb'},error:null}),storage:{from:()=>({upload:async()=>{uploads++;}})}};
-    const {publishMoment}=load('src/lib/moments.ts',{'./supabase':{supabase:client,getSessionUser:async()=>({data:{user:{id:'author'}}})},'./network':{withTimeout:work=>work},'@react-native-async-storage/async-storage':{},'expo-media-library/legacy':{},'react-native':native,'expo-file-system':{File:class{size=40*1024*1024;async arrayBuffer(){reads++;return new ArrayBuffer(1);}}}});
+    const {publishMoment}=load('src/lib/moments.ts',{'./supabase':{supabase:client,getSessionUser:async()=>({data:{user:{id:'author'}}})},'./network':{withTimeout:work=>work,uploadDeadline:()=>45000},'@react-native-async-storage/async-storage':{},'expo-media-library/legacy':{},'react-native':native,'expo-file-system':{File:class{size=40*1024*1024;async arrayBuffer(){reads++;return new ArrayBuffer(1);}}}});
     const draft={id:'same-post',recipients:['friend'],bytes:100,kind:'photo',duration:0,uri:'large',thumbnail:'thumb',mime:'image/jpeg'};
     await assert.rejects(publishMoment(draft,()=>{}),/prepared again/);assert.equal(reads,0);assert.equal(uploads,0);
   });
@@ -288,7 +288,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
   await test('Everyone publishing accepts zero friends and preserves its audience through retry', async () => {
     const writes = [];
     const client = { rpc: async (_name, args) => { writes.push(args); return { data: args.operation === 'prepare' ? { published_at: 'already-published', audience: 'everyone' } : { id: args.payload.id } }; } };
-    const { publishMoment } = load('src/lib/moments.ts', { './supabase': { supabase: client, getSessionUser: async () => ({ data: { user: { id: 'author' } } }) }, './network': { withTimeout: (work) => work }, '@react-native-async-storage/async-storage': {}, 'expo-file-system': {}, 'expo-media-library/legacy': {}, 'react-native': native });
+    const { publishMoment } = load('src/lib/moments.ts', { './supabase': { supabase: client, getSessionUser: async () => ({ data: { user: { id: 'author' } } }) }, './network': { withTimeout: (work) => work, uploadDeadline: () => 45000 }, '@react-native-async-storage/async-storage': {}, 'expo-file-system': {}, 'expo-media-library/legacy': {}, 'react-native': native });
     const draft = { id: 'public-retry', audience: 'everyone', recipients: [], bytes: 100, kind: 'photo', caption: 'Hello ✨', preset: 'here' };
     await publishMoment(draft, () => {});
     assert.equal(writes.at(-1).payload.audience, 'everyone');
@@ -319,7 +319,7 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
       'expo-file-system': { Paths: { document: 'files' }, File: class { size = 1000; uri = 'file://clip.mp4'; copy() {} delete() { throw Error('A valid video must be retained'); } } },
       'expo-video': { createVideoPlayer: () => player },
       'expo-image-manipulator': { SaveFormat: { JPEG: 'jpeg' }, ImageManipulator: { manipulate: () => ({ renderAsync: async () => ({ saveAsync: async () => ({ uri: 'thumb' }), release() {} }), release() {} }) } },
-      './network': { withTimeout: (work) => work },
+      './network': { withTimeout: (work) => work, uploadDeadline: () => 45000 },
     });
     const result = await prepareMomentVideo('content://picked');
     assert.equal(result.duration, 3); assert.equal(result.thumbnail, 'thumb'); assert.equal(released, true); assert.ok(removed >= 2);
@@ -574,17 +574,25 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     assert.ok(tree.root.findAllByType('Pressable').some(node => node.props.accessibilityLabel === "Open Sam's profile"), 'the top header retains the last sender between pages');
     await act(async () => tree.unmount());
   });
-  await test('upcoming media warms two memory-only stills, deduplicates requests and safely retries failed warming', async () => {
-    const calls = []; let fail = true;
-    const { prefetchUpcomingMoments } = load('src/lib/momentImagePreload.ts', { 'expo-image': { Image: { prefetch: async (url, options) => { calls.push({ url, policy: options.cachePolicy }); if (url === 'next-photo' && fail) { fail = false; throw new Error('offline'); } return true; } } } });
-    const posts = [post, { ...post, id: 'photo-2', media_url: 'next-photo' }, { ...post, id: 'video-3', kind: 'video', media_url: 'full-video', thumbnail_url: 'video-still' }, { ...post, id: 'photo-4', media_url: 'too-far' }];
-    const warmed = new Set();
-    await prefetchUpcomingMoments(posts, null, warmed); assert.equal(calls.length, 0);
-    await prefetchUpcomingMoments(posts, post.id, warmed);
-    await prefetchUpcomingMoments(posts, post.id, warmed);
-    assert.deepEqual(calls.map((call) => call.url), ['next-photo', 'video-still', 'next-photo']);
-    assert.ok(calls.every((call) => call.policy === 'memory'));
-    assert.ok(!calls.some((call) => call.url === 'full-video' || call.url === 'too-far'));
+  await test('a signed moment URL is reused across refreshes and re-signed only when it is stale or a card asks', async () => {
+    const batches = [];
+    let now = 1_000_000;
+    {
+      const feed = [{ ...post, id: 'p1', media_path: 'a/photo.jpg', thumbnail_path: 'a/thumb.jpg' }];
+      const client = { rpc: async () => ({ data: { posts: feed, user_id: 'me' }, error: null }), storage: { from: () => ({ createSignedUrls: async (paths) => { batches.push(paths); return { data: paths.map((path) => ({ path, signedUrl: `signed:${path}:${batches.length}` })) }; } }) } };
+      const { getMoments } = load('src/lib/moments.ts', { './supabase': { supabase: client }, './network': { withTimeout: (work) => work, uploadDeadline: () => 45000 }, '@react-native-async-storage/async-storage': {}, 'expo-file-system': {}, 'expo-media-library/legacy': {}, 'react-native': native }, { Date: { now: () => now, parse: Date.parse } });
+      const first = await getMoments('friends');
+      const second = await getMoments('friends');
+      assert.equal(batches.length, 1, 'a refresh inside the reuse window signs nothing');
+      assert.equal(second.posts[0].media_url, first.posts[0].media_url);
+      assert.ok(first.posts[0].thumbnail_url.startsWith('signed:a/thumb.jpg'));
+      const forced = await getMoments('friends', undefined, 'p1', true);
+      assert.equal(batches.length, 2, 'a card whose media failed gets fresh URLs');
+      assert.notEqual(forced.posts[0].media_url, first.posts[0].media_url);
+      now += 201_000;
+      await getMoments('friends');
+      assert.equal(batches.length, 3, 'a stale URL is signed again before it can expire');
+    }
   });
   await test('native capture locks double taps, keeps the draft after upload failure, and retries with one post ID', async () => {
     let captures = 0, finishCapture, publishes = 0, filterExports = 0, cameraWindowHeight = 720, filterFrame;

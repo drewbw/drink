@@ -15,6 +15,17 @@ export function isNetworkFailure(error: unknown) {
   return /network request failed|failed to fetch|fetch failed|load failed|network.*lost|timed?\s*out|connection took too long/i.test(message);
 }
 
+/**
+ * How long an upload of this size may take. A fixed 45 s cut off any large file on a slow uplink (25 MB needs
+ * 4.4 Mbps), and the retry then sent every byte again. Allows for 1 Mbps on top of the base wait.
+ */
+export const uploadDeadline = (bytes: number) => 45_000 + Math.ceil(Math.max(0, bytes) / 125);
+function bodyBytes(body: unknown) {
+  const value = body as { byteLength?: unknown; size?: unknown } | null | undefined;
+  const bytes = typeof value?.byteLength === 'number' ? value.byteLength : typeof value?.size === 'number' ? value.size : 0;
+  return Number.isFinite(bytes) ? bytes : 0;
+}
+
 /** One deadline covers retries AND the response body. Abort also releases native connections. */
 export const reliableFetch: typeof globalThis.fetch = async (input, init) => {
   const request = typeof input === 'string' || input instanceof URL ? null : input;
@@ -23,7 +34,7 @@ export const reliableFetch: typeof globalThis.fetch = async (input, init) => {
   const safe = method === 'GET' || method === 'HEAD';
   // The AI bar scan reads a whole shelf in one model call (a packed one can take a minute or more).
   const timeout = /\/functions\/v1\/scan-bar-stock\b/.test(url) ? 140_000
-    : /\/storage\/v1\/object\//.test(url) && !safe ? 45_000 : 12_000;
+    : /\/storage\/v1\/object\//.test(url) && !safe ? uploadDeadline(bodyBytes(init?.body)) : 12_000;
   const controller = new AbortController();
   const callerSignal = init?.signal ?? request?.signal;
   let timer: ReturnType<typeof setTimeout>;

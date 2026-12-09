@@ -2,7 +2,8 @@ import { getSessionUser, supabase } from './supabase';
 import { File, Paths } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { Platform } from 'react-native';
-import { withTimeout } from './network';
+import { uploadDeadline, withTimeout } from './network';
+import { EVENT_PHOTO_EDGE, shrinkPhoto } from './photoShrink';
 
 export type EventPhoto = {
   id: string;
@@ -65,13 +66,13 @@ export async function uploadEventPhoto(eventId: string, uri: string, takenAt = n
   if (userError || !userData.user) throw userError ?? new Error('Authentication required.');
 
   // Read native camera file:// URIs through the native filesystem, not a network fetch polyfill.
-  const body = await new File(uri).arrayBuffer();
+  const body = await new File(await shrinkPhoto(uri, EVENT_PHOTO_EDGE)).arrayBuffer();
   if (!body.byteLength) throw new Error('The captured photo is empty. Please take it again.');
   const path = `${eventId}/${userData.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.jpg`;
   const { error: uploadError } = await withTimeout(client.storage.from('event-photos').upload(path, body, {
     contentType: 'image/jpeg',
     upsert: false,
-  }), 45_000);
+  }), uploadDeadline(body.byteLength) + 5_000);
   if (uploadError) throw uploadError;
 
   const { data: row, error: rowError } = await client.from('event_photos').insert({

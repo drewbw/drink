@@ -6,7 +6,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { Platform } from 'react-native';
 import { getSessionUser, supabase } from './supabase';
-import { withTimeout } from './network';
+import { uploadDeadline, withTimeout } from './network';
 import { retryMomentUpload } from './momentUploadRetry';
 import { MOMENT_MAX_BYTES, MOMENT_VIDEO_SECONDS } from './momentDesign';
 import { MOMENT_PHOTO_BYTES, MOMENT_THUMBNAIL_BYTES } from './momentImageBudget';
@@ -58,7 +58,25 @@ export async function saveMomentPreferences(patch: { notify_posts?: boolean; not
   return settings;
 }
 
-export async function getMoments(mode: MomentFeedMode, cursor?: Pick<Moment, 'published_at' | 'id'>, postId?: string) {
+// Signed URLs are reused for most of their life: a new URL for the same file is a cache miss for images and video,
+// so re-signing on every refresh re-downloaded the whole feed.
+const SIGN_SECONDS = 300;
+const SIGN_REUSE_MS = 200_000;
+const signedMedia = new Map<string, { url: string; until: number }>();
+async function signMomentPaths(paths: string[], fresh: boolean) {
+  const now = Date.now();
+  for (const [path, hit] of signedMedia) if (hit.until <= now) signedMedia.delete(path);
+  const missing = paths.filter((path) => fresh || !signedMedia.has(path));
+  if (missing.length) {
+    const { data, error } = await withTimeout(client().storage.from('moments').createSignedUrls(missing, SIGN_SECONDS));
+    if (error) throw new Error(error.message);
+    for (const row of data ?? []) if (row.path && row.signedUrl) signedMedia.set(row.path, { url: row.signedUrl, until: now + SIGN_REUSE_MS });
+  }
+  return (path: string) => signedMedia.get(path)?.url ?? '';
+}
+
+/** `freshUrls` re-signs even when a URL is still held (a card whose media failed to load asks for this). */
+export async function getMoments(mode: MomentFeedMode, cursor?: Pick<Moment, 'published_at' | 'id'>, postId?: string, freshUrls = false) {
   const response = await momentAction<{ posts: Moment[]; user_id: string }>('feed', {
     mode, ...(cursor ? { cursor_time: cursor.published_at, cursor_id: cursor.id } : {}), ...(postId ? { post_id: postId } : {}),
   });
@@ -67,10 +85,8 @@ export async function getMoments(mode: MomentFeedMode, cursor?: Pick<Moment, 'pu
   // A short URL lifetime bounds access to already-issued URLs after post deletion.
   const paths = [...new Set(posts.flatMap((post) => [post.media_path, post.thumbnail_path]))];
   if (!paths.length) return { posts, hasMore };
-  const { data, error } = await withTimeout(client().storage.from('moments').createSignedUrls(paths, 300));
-  if (error) throw new Error(error.message);
-  const urls = new Map((data ?? []).map((row) => [row.path, row.signedUrl]));
-  return { posts: posts.map((post) => ({ ...post, media_url: urls.get(post.media_path) ?? '', thumbnail_url: urls.get(post.thumbnail_path) ?? '' })), hasMore };
+  const url = await signMomentPaths(paths, freshUrls);
+  return { posts: posts.map((post) => ({ ...post, media_url: url(post.media_path), thumbnail_url: url(post.thumbnail_path) })), hasMore };
 }
 
 export async function publishMoment(draft: MomentDraft, progress: (value: number) => void) {
@@ -103,7 +119,7 @@ async function publishMomentOnce(draft: MomentDraft, progress: (value: number) =
       const bytes = await withTimeout(file.arrayBuffer(), 10000, 'Reading this file took too long. Your draft is safe; please retry.');
       if (!bytes.byteLength || bytes.byteLength > limit) throw new Error('This media file is too large. Reopen your draft and retry.');
       progress(index === 0 ? .2 : .75);
-      const { error } = await withTimeout(client().storage.from('moments').upload(path, bytes, { contentType: mime, upsert: true }), 60_000);
+      const { error } = await withTimeout(client().storage.from('moments').upload(path, bytes, { contentType: mime, upsert: true }), uploadDeadline(bytes.byteLength) + 5_000);
       if (error) throw Object.assign(new Error(error.message), { statusCode: error.statusCode });
       progress(index === 0 ? .7 : .9);
     }

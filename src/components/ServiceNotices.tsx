@@ -63,7 +63,7 @@ function RoundNoticeCard({ item, dismiss, onOrder }: { item: ActivityItem; dismi
   useEffect(() => {
     let active = true;
     const load = async () => { try { const next = await getBartenderRound(roundId); if (active) { setRound(next); setLoaded(true); setError(''); } } catch (cause) { if (active) setError(errorText(cause)); } };
-    void load(); const timer = setInterval(() => { void load(); }, 15_000);
+    void load(); const timer = setInterval(() => { if (AppState.currentState === 'active') void load(); }, 15_000);
     return () => { active = false; clearInterval(timer); };
   }, [roundId]);
   const run = async (order: boolean) => {
@@ -105,7 +105,7 @@ function NoticeCard({ item, related, dismiss }: { item: ActivityItem; related: A
     const refresh = createCoalescedRefresh(async () => { try { const next = await getDrinkDrop(dropId); if (active) { setDrop(next); setDropLoaded(true); setError(''); } } catch (cause) { if (active) { setDropLoaded(true); setError(errorText(cause)); } } }, 250);
     void refresh.run();
     const channel = supabase?.channel(`drop-notice-${dropId}-${Math.random().toString(36).slice(2, 10)}`).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'event_drink_drops', filter: `id=eq.${dropId}` }, () => refresh.schedule()).subscribe();
-    const timer = setInterval(() => { setNow(Date.now()); refresh.schedule(); }, 15_000);
+    const timer = setInterval(() => { if (AppState.currentState !== 'active') return; setNow(Date.now()); refresh.schedule(); }, 15_000);
     return () => { active = false; clearInterval(timer); refresh.cancelPending(); if (channel) void supabase?.removeChannel(channel); };
   }, [dropId, dropAttempt]);
   const run = async (task: () => Promise<void>) => { if (lock.current) return; lock.current = true; setBusy(true); setError(''); try { await task(); } catch (cause) { setError(errorText(cause)); } finally { lock.current = false; setBusy(false); } };

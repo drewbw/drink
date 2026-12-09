@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { AppAlert as Alert } from '../lib/dialogs';
@@ -103,7 +103,7 @@ function DrinkRequestContent({ navigation, route }: Props) {
     let live = true;
     const refreshRound = async () => { try { const value = await getBartenderRound(roundId); if (live) { setRound(value); setRoundError(false); } } catch { if (live) setRoundError(true); } };
     void refreshRound();
-    const timer = setInterval(() => { void refreshRound(); }, 15_000);
+    const timer = setInterval(() => { if (AppState.currentState === 'active') void refreshRound(); }, 15_000);
     const channel = supabase?.channel(`request-round-${roundId}-${Math.random().toString(36).slice(2, 10)}`).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'bartender_rounds', filter: `id=eq.${roundId}` }, () => { void refreshRound(); }).subscribe();
     return () => { live = false; clearInterval(timer); if (channel) void supabase?.removeChannel(channel); };
   }, [roundId]);

@@ -167,6 +167,8 @@ export async function startMusicShare(eventId: string, options?: { manual?: bool
   setShare({ eventId, starting: true, owner: false });
   let latest: Snapshot | null = null;
   let owner = false;
+  // Someone else holds the player: the 20 s retries go without the cover image (up to 90 KB each time).
+  let busy = false;
   let sentArtworkKey: string | null = null;
   let lastSent = 0;
   let sending: Promise<void> = Promise.resolve();
@@ -184,15 +186,18 @@ export async function startMusicShare(eventId: string, options?: { manual?: bool
       if (stopped) return;
       const snap = latest;
       if (!owner && !snap?.isPlaying) return;
-      const withArtwork = !owner || (snap?.artworkKey ?? null) !== sentArtworkKey;
+      const withArtwork = owner ? (snap?.artworkKey ?? null) !== sentArtworkKey : !busy;
       const { data, error } = await client.rpc('publish_event_music', { target_event_id: eventId, track: trackFrom(snap, withArtwork) });
       if (stopped || error) return;
       lastSent = Date.now();
       const result = data as string;
       if (result === 'denied') { void stopMusicShare({ remember: false }); return; }
       owner = result === 'owner';
+      busy = result === 'busy';
       sentArtworkKey = owner && withArtwork ? snap?.artworkKey ?? null : owner ? sentArtworkKey : null;
       if (share.owner !== owner) setShare({ owner });
+      // Took the player on a retry that carried no cover: send it now.
+      if (owner && !withArtwork && (snap?.artworkKey ?? null) !== sentArtworkKey) publish();
     }).catch(() => undefined);
   };
 
@@ -298,7 +303,7 @@ export function useEventMusic(eventId: string) {
         // Applied straight away for a snappy player. A big cover image may be left out of the change, so a new
         // track (or a new phone) also re-reads the row to pick up its artwork.
         setMusic((current) => ({ ...(current ?? {}), ...row, artwork: 'artwork' in row && row.artwork ? row.artwork : key === trackKey.current ? current?.artwork ?? null : null } as NowPlaying));
-        if (key !== trackKey.current) { trackKey.current = key; void load(); }
+        if (key !== trackKey.current) { trackKey.current = key; if (!row.artwork || !row.source_icon) void load(); }
       })
       .subscribe((status) => { if (status === 'SUBSCRIBED') void load(); });
     const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') void load(); });

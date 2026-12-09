@@ -23,7 +23,6 @@ import { MomentGallery } from '../components/MomentGallery';
 import { MomentEmptyActions } from '../components/MomentEmptyActions';
 import { MomentFeedPager, type MomentPagerHandle } from '../components/MomentFeedPager';
 import { useReducedMotion } from '../lib/motionPreferences';
-import { prefetchUpcomingMoments } from '../lib/momentImagePreload';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { errorText } from '../lib/errors';
@@ -50,7 +49,6 @@ export function MomentsScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 48;
   const dockClearance = insets.bottom;
-  const warmedImages = useRef(new Set<string>());
   const publicLatest = useRef<string | null | undefined>(undefined);
   const [mode, setMode] = useState<MomentFeedMode>(screenMode(route.params?.mode));
   const [archivePostId, setArchivePostId] = useState<string | null>(null);
@@ -134,9 +132,6 @@ export function MomentsScreen({ navigation, route }: Props) {
   const [more, setMore] = useState(false);
   const [active, setActive] = useState(AppState.currentState === 'active');
   const focused = useIsFocused();
-  useEffect(() => {
-    if (focused && active && mode === 'feed') void prefetchUpcomingMoments(posts, current, warmedImages.current);
-  }, [focused, active, mode, posts, current]);
   const [activity, setActivity] = useState<Moment | null>(null);
   const [options, setOptions] = useState<Moment | null>(null);
   const [captionPost, setCaptionPost] = useState<Moment | null>(null);
@@ -355,7 +350,7 @@ export function MomentsScreen({ navigation, route }: Props) {
   /** `keepMedia`: only the counts changed (someone viewed or reacted), so the media already showing stays as it is. */
   const renew = useCallback(async (post: Moment, keepMedia = false) => {
     try {
-      const { posts: renewed } = await getMoments(post.is_mine ? Date.parse(post.expires_at) > Date.now() ? 'mine' : 'archive' : 'friends', undefined, post.id);
+      const { posts: renewed } = await getMoments(post.is_mine ? Date.parse(post.expires_at) > Date.now() ? 'mine' : 'archive' : 'friends', undefined, post.id, !keepMedia);
       if (!mounted.current) return;
       // A renewed post carries freshly signed URLs; swapping them in reloaded the photo and restarted a playing video
       // every time a friend viewed or reacted to your moment.
@@ -410,7 +405,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     } finally { pickingRef.current = false; if (mounted.current) setPicking(false); }
   }, [navigation]);
   const recent = useMemo(() => [...new Set([...(settings?.recent_emoji ?? []), '😂', '🥹', '🔥'])].filter((value) => value !== '❤️').slice(0, 3), [settings?.recent_emoji]);
-  const renderCard = useCallback(({ item }: { item: Moment }) => <MomentCard post={item} height={height} bottomInset={dockClearance} active={focused && active && !modalOpen && current === item.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} commentCount={commentCounts[item.id]} onComments={openComments} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} />, [height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, polls, stickers, votePoll, openVoters, commentCounts, openComments]);
+  const renderCard = useCallback(({ item }: { item: Moment }) => <MomentCard post={item} height={height} bottomInset={dockClearance} current={current === item.id} active={focused && active && !modalOpen && current === item.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} commentCount={commentCounts[item.id]} onComments={openComments} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} />, [height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, polls, stickers, votePoll, openVoters, commentCounts, openComments]);
   const immersive = mode === 'feed' || Boolean(archivePost);
   const lastHeaderId = useRef<string | null>(null);
   if (current) lastHeaderId.current = current;
@@ -464,18 +459,22 @@ export function MomentsScreen({ navigation, route }: Props) {
 function Option({ icon, title, disabled, onPress }: { icon: keyof typeof Ionicons.glyphMap; title: string; disabled: boolean; onPress: () => void }) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={s.option}><Ionicons name={icon} size={19} color={colors.muted} /><Text style={s.optionText}>{title}</Text></Pressable>;
 }
-type CardProps = { post: Moment; height: number; bottomInset: number; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; commentCount?: number; onComments: (post: Moment) => void; poll?: MomentPoll; stickers?: MomentSticker[]; onVote: (post: Moment, choice: number) => void; onVoters: (post: Moment) => void };
-/** Media aspect ratios already measured this session, keyed by media URL. */
+type CardProps = { post: Moment; height: number; bottomInset: number; current: boolean; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; commentCount?: number; onComments: (post: Moment) => void; poll?: MomentPoll; stickers?: MomentSticker[]; onVote: (post: Moment, choice: number) => void; onVoters: (post: Moment) => void };
+/** Media aspect ratios already measured this session, keyed by the stored media file. */
 const MEDIA_ASPECTS = new Map<string, number>();
-const MomentCard = memo(function MomentCard({ post, height, bottomInset, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, commentCount, onComments, poll, stickers, onVote, onVoters }: CardProps) {
+const MAX_MEDIA_RENEWALS = 3;
+const MomentCard = memo(function MomentCard({ post, height, bottomInset, current, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, commentCount, onComments, poll, stickers, onVote, onVoters }: CardProps) {
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 48;
   const [loaded, setLoaded] = useState(false);
   const sent = useRef(false);
   const renewAt = useRef(0);
+  // A file that keeps failing (deleted, or unplayable on this phone) is not asked for forever.
+  const renewals = useRef(0);
   const lastTap = useRef(0);
   const ready = useCallback(() => setLoaded(true), []);
-  const failed = useCallback(() => { setLoaded(false); if (Date.now() - renewAt.current > 30_000) { renewAt.current = Date.now(); onRenew(post); } }, [onRenew, post]);
+  const failed = useCallback(() => { setLoaded(false); if (renewals.current < MAX_MEDIA_RENEWALS && Date.now() - renewAt.current > 30_000) { renewals.current++; renewAt.current = Date.now(); onRenew(post); } }, [onRenew, post]);
+  useEffect(() => { renewals.current = 0; }, [post.id]);
   useEffect(() => { setLoaded(false); sent.current = false; }, [post.id, post.media_url]);
   useEffect(() => {
     if (!active || !loaded || post.is_mine || post.seen_at || sent.current) return;
@@ -492,16 +491,16 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, active,
   // with the header and caption over a soft fade. Everything else is shown whole on ink.
   // Remembered per media file, so a card that remounts (scrolling back, refresh) lays out at its
   // final shape on the first frame instead of jumping from framed to edge to edge.
-  const [aspect, setAspectState] = useState<number | null>(() => MEDIA_ASPECTS.get(post.media_url) ?? null);
-  const setAspect = useCallback((ratio: number) => { MEDIA_ASPECTS.set(post.media_url, ratio); setAspectState(ratio); }, [post.media_url]);
+  const [aspect, setAspectState] = useState<number | null>(() => MEDIA_ASPECTS.get(post.media_path) ?? null);
+  const setAspect = useCallback((ratio: number) => { MEDIA_ASPECTS.set(post.media_path, ratio); setAspectState(ratio); }, [post.media_path]);
   const [footerHeight, setFooterHeight] = useState(0);
-  useEffect(() => { setAspectState(MEDIA_ASPECTS.get(post.media_url) ?? null); }, [post.id, post.media_url]);
+  useEffect(() => { setAspectState(MEDIA_ASPECTS.get(post.media_path) ?? null); }, [post.id, post.media_path]);
   const fullBleed = aspect !== null && aspect >= .42 && aspect <= .62;
   return <View style={[s.page, { height }]}>
     <View style={s.card}>
       {/* Held back until its shape is known, so the frame settles before anything is visible. */}
       <View style={[s.mediaFrame, fullBleed ? s.mediaFull : { top: headerHeight, bottom: footerHeight }, aspect === null && !loaded && s.mediaPending]}>
-        <MomentMedia uri={post.media_url} thumbnail={post.thumbnail_url} kind={post.kind} active={active} fit={fullBleed ? 'cover' : 'contain'} onAspect={setAspect} controlsTop={fullBleed ? headerHeight + 8 : 8} onReady={ready} onError={failed} />
+        <MomentMedia uri={post.media_url} thumbnail={post.thumbnail_url} cacheKey={post.media_path} thumbnailKey={post.thumbnail_path} current={current} kind={post.kind} active={active} fit={fullBleed ? 'cover' : 'contain'} onAspect={setAspect} controlsTop={fullBleed ? headerHeight + 8 : 8} onReady={ready} onError={failed} />
       </View>
       {fullBleed ? <>
         <LinearGradient pointerEvents="none" colors={['#00000073', '#00000000']} style={[s.fadeTop, { height: headerHeight + 56 }]} />

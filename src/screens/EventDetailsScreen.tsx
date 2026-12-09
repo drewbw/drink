@@ -208,7 +208,8 @@ function EventDetailsContent({ navigation, route }: Props) {
   const tabDefaulted = useRef(Boolean(route.params.openTab));
 
   const loadNow = useCallback(async () => {
-    if (!focused.current) return;
+    // Live changes keep arriving while the app is in the background; returning to it reloads once instead.
+    if (!focused.current || AppState.currentState === 'background') return;
     const version = ++loadVersion.current;
     const queueAtRead = queueVersion.current;
     setLoadError(false);
@@ -873,7 +874,7 @@ function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, can
       <View style={styles.blockHead}><Text style={styles.sectionTitle}>Tonight</Text><WigglePressable onPress={onGallery} style={styles.linkRow}><Text style={styles.linkText}>All photos</Text><WiggleIcon color={colors.ink} name="arrow-forward" size={13} /></WigglePressable></View>
       <View style={styles.peekRow}>{peek.map((photo, index) => <Entrance delay={index * 55} key={photo.id} style={styles.peekWrap}>
         {/* Keyed by photo, not by its signed URL (which changes on every refresh), and held in memory only, so a refresh never blanks and re-fades the peek. */}
-        <Image accessibilityLabel={`Event photo ${index + 1}`} cachePolicy="memory" contentFit="cover" recyclingKey={photo.id} source={{ uri: photo.signed_url, cacheKey: `event-photo-${photo.id}` }} style={styles.peekPhoto} transition={220} />
+        <Image accessibilityLabel={`Event photo ${index + 1}`} cachePolicy="memory-disk" contentFit="cover" recyclingKey={photo.id} source={{ uri: photo.signed_url, cacheKey: `event-photo-${photo.id}` }} style={styles.peekPhoto} transition={220} />
       </Entrance>)}</View>
     </> : null}
 

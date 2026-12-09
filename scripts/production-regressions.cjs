@@ -1847,7 +1847,7 @@ async function test(name, run) {
   await test('camera uploads read native file bytes directly and reject an empty file', async () => {
     let empty=false,uploaded=0;
     class File{constructor(uri){assert.equal(uri,'file:///camera.jpg');}async arrayBuffer(){return new ArrayBuffer(empty?0:4);}}
-    const gallery=sourceModule('src/lib/gallery.ts',{'./supabase':{getSessionUser:async()=>({data:{user:{id:'g'}}}),supabase:{storage:{from:()=>({upload:async(_p,body)=>{uploaded++;assert.equal(body.byteLength,4);return{error:null};},createSignedUrl:async()=>({data:{signedUrl:'signed'}})})},from:()=>({insert:()=>({select:()=>({single:async()=>({data:{id:'p',event_id:'e',uploader_id:'g',storage_path:'path'}})})})})}},'expo-file-system':{File},'expo-media-library/legacy':{},'react-native':native,'./network':net});
+    const gallery=sourceModule('src/lib/gallery.ts',{'./supabase':{getSessionUser:async()=>({data:{user:{id:'g'}}}),supabase:{storage:{from:()=>({upload:async(_p,body)=>{uploaded++;assert.equal(body.byteLength,4);return{error:null};},createSignedUrl:async()=>({data:{signedUrl:'signed'}})})},from:()=>({insert:()=>({select:()=>({single:async()=>({data:{id:'p',event_id:'e',uploader_id:'g',storage_path:'path'}})})})})}},'expo-file-system':{File},'expo-media-library/legacy':{},'react-native':native,'./network':net,'./photoShrink':{EVENT_PHOTO_EDGE:1600,shrinkPhoto:async(uri,edge)=>{assert.equal(edge,1600);return uri;}}});
     assert.equal((await gallery.uploadEventPhoto('e','file:///camera.jpg')).signed_url,'signed');assert.equal(uploaded,1);
     empty=true;await assert.rejects(gallery.uploadEventPhoto('e','file:///camera.jpg'),/empty/);assert.equal(uploaded,1);
   });

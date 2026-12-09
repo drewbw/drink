@@ -24,7 +24,7 @@ function GalleryTile({ post, index, size, onOpen, reduced }: { post: Moment; ind
   }, [index, reduced, reveal]);
   return <Animated.View style={{ width: size, height: size * 1.25, padding: 2, opacity: reveal, transform: [{ translateY: reveal.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }, { scale: reveal.interpolate({ inputRange: [0, 1], outputRange: [.96, 1] }) }] }}>
     <Pressable accessibilityRole="button" accessibilityLabel={`Open your ${post.kind} from ${new Date(post.published_at).toLocaleDateString()}${post.caption ? `: ${post.caption}` : ''}`} onPress={() => onOpen(post)} style={({ pressed }) => [s.tile, pressed && { transform: [{ scale: .97 }] }]}>
-      <Image source={{ uri: post.thumbnail_url || post.media_url }} style={StyleSheet.absoluteFill} contentFit="cover" transition={0} cachePolicy="memory" recyclingKey={post.id + post.thumbnail_url} />
+      <Image source={{ uri: post.thumbnail_url || post.media_url, cacheKey: post.thumbnail_url ? post.thumbnail_path : post.media_path }} style={StyleSheet.absoluteFill} contentFit="cover" transition={0} cachePolicy="memory-disk" recyclingKey={post.id} />
       {post.kind === 'video' ? <View style={s.video}><Ionicons name="play" size={13} color="#FFFFFF" /></View> : null}
     </Pressable>
   </Animated.View>;
