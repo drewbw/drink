@@ -8,6 +8,8 @@ type Resume = RootStackParamList['EventDetails'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tabs = new Set(['overview', 'orders', 'gallery', 'top', 'stock']);
 const writes = new Map<string, Promise<void>>();
+// What storage already holds, so staying on the same event (or on Home) writes nothing on each route change.
+const lastSaved = new Map<string, string>();
 const key = (userId: string) => `drink2:open-event:${userId}`;
 
 /**
@@ -17,10 +19,15 @@ const key = (userId: string) => `drink2:open-event:${userId}`;
 export function saveEventResume(userId: string, value: { eventId: string; openTab?: unknown } | null) {
   if (value && isKnownCrashPad(value.eventId)) return writes.get(userId) ?? Promise.resolve();
   const clean = value ? { eventId: value.eventId, ...(typeof value.openTab === 'string' && tabs.has(value.openTab) ? { openTab: value.openTab } : {}) } : null;
+  const next = clean ? JSON.stringify(clean) : '';
+  if (lastSaved.get(userId) === next) return writes.get(userId) ?? Promise.resolve();
+  lastSaved.set(userId, next);
   const previous = writes.get(userId) ?? Promise.resolve();
   const write = previous.catch(() => undefined).then(() => clean
-    ? AsyncStorage.setItem(key(userId), JSON.stringify(clean))
+    ? AsyncStorage.setItem(key(userId), next)
     : AsyncStorage.removeItem(key(userId)));
+  // A failed write is not remembered, so the same value is tried again next time.
+  void write.catch(() => { if (lastSaved.get(userId) === next) lastSaved.delete(userId); });
   writes.set(userId, write);
   void write.finally(() => { if (writes.get(userId) === write) writes.delete(userId); }).catch(() => undefined);
   return write;

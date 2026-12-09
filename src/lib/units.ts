@@ -24,8 +24,10 @@ export function setVolumeUnit(next: VolumeUnit) {
 }
 /** Re-renders when the unit changes. */
 export function useVolumeUnit() {
-  return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, getVolumeUnit, getVolumeUnit);
+  return useSyncExternalStore(subscribe, getVolumeUnit, getVolumeUnit);
 }
+// Module level: an inline subscribe function makes React resubscribe on every render.
+function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
 const trim = (value: number, digits: number) => Number(value.toFixed(digits)).toLocaleString('en-NZ', { maximumFractionDigits: digits });
 

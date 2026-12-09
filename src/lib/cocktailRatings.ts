@@ -75,7 +75,8 @@ async function sendEarlierRatings() {
 export function useCocktailRatings() {
   const [state, setState] = useState(() => ({ ratings, mine }));
   useEffect(() => {
-    const listener = () => setState({ ratings, mine });
+    // Unchanged since the last render (the usual case on mount): keep the same object, so nothing re-renders.
+    const listener = () => setState((now) => now.ratings === ratings && now.mine === mine ? now : { ratings, mine });
     listeners.add(listener);
     listener();
     void refresh();

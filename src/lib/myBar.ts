@@ -159,7 +159,8 @@ export function logMade(key: string, rating: number) {
 export function useMyBar() {
   const [state, setState] = useState(() => ({ bar: shelf, saved, made, ready: loaded }));
   useEffect(() => {
-    const listener = () => setState({ bar: shelf, saved, made, ready: loaded });
+    // Unchanged since the last render (the usual case on mount): keep the same object, so nothing re-renders.
+    const listener = () => setState((now) => now.bar === shelf && now.saved === saved && now.made === made && now.ready === loaded ? now : { bar: shelf, saved, made, ready: loaded });
     listeners.add(listener);
     void ensureLoaded();
     listener();

@@ -126,8 +126,11 @@ let teardown: (() => void) | null = null;
 let generation = 0;
 
 export function useMusicShare() {
-  return useSyncExternalStore((listener) => { shareListeners.add(listener); return () => { shareListeners.delete(listener); }; }, () => share);
+  return useSyncExternalStore(subscribeShare, getShare);
 }
+// Module level: an inline subscribe function makes React resubscribe on every render.
+function subscribeShare(listener: () => void) { shareListeners.add(listener); return () => { shareListeners.delete(listener); }; }
+function getShare() { return share; }
 
 const trackFrom = (snap: Snapshot | null, withArtwork: boolean) => ({
   title: snap?.title ?? null,

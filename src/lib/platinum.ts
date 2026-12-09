@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import type PurchasesType from 'react-native-purchases';
@@ -31,6 +31,9 @@ const INACTIVE: PlatinumStatus = { active: false, showBadge: true, status: null,
 
 let current: PlatinumStatus | null = null;
 let inflight: Promise<PlatinumStatus> | null = null;
+// When the status was last read. Thirteen screens use usePlatinum; each one used to re-read it on every mount.
+let fetchedAt = 0;
+const FRESH_MS = 60_000;
 const listeners = new Set<(status: PlatinumStatus) => void>();
 const publish = (next: PlatinumStatus) => { current = next; listeners.forEach((listener) => listener(next)); };
 
@@ -48,6 +51,7 @@ export function refreshPlatinum(): Promise<PlatinumStatus> {
       const next: PlatinumStatus = row
         ? { active: row.active === true, showBadge: row.show_badge !== false, status: row.status, store: row.store, expiresAt: row.expires_at }
         : INACTIVE;
+      fetchedAt = Date.now();
       publish(next);
       return next;
     } catch {
@@ -58,7 +62,7 @@ export function refreshPlatinum(): Promise<PlatinumStatus> {
 }
 
 /** Forget the cached status (sign-out / account switch). */
-export function resetPlatinum() { current = null; listeners.forEach((listener) => listener(INACTIVE)); }
+export function resetPlatinum() { current = null; fetchedAt = 0; listeners.forEach((listener) => listener(INACTIVE)); }
 
 /** After saving the profile, every screen reflects the badge choice straight away. */
 export function rememberPlatinumBadge(show: boolean) { if (current) publish({ ...current, showBadge: show }); }
@@ -79,11 +83,13 @@ export function usePlatinum() {
   const [status, setStatus] = useState<PlatinumStatus | null>(current);
   useEffect(() => {
     listeners.add(setStatus);
-    void refreshPlatinum().then(setStatus);
+    // Known and recent: use it. Anything that changes membership (a purchase, a restore) calls refresh itself.
+    if (current && Date.now() - fetchedAt < FRESH_MS) setStatus(current);
+    else void refreshPlatinum().then(setStatus);
     return () => { listeners.delete(setStatus); };
   }, []);
   const refresh = useCallback(() => refreshPlatinum(), []);
-  return { platinum: status, refresh };
+  return useMemo(() => ({ platinum: status, refresh }), [status, refresh]);
 }
 
 /**

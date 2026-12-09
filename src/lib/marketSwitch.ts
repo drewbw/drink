@@ -54,5 +54,7 @@ export function useMarketEnabled() {
     const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') void refreshMarketSwitch(); });
     return () => foreground.remove();
   }, []);
-  return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => enabled);
+  return useSyncExternalStore(subscribe, isMarketEnabled);
 }
+// Module level: an inline subscribe function makes React resubscribe on every render.
+function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }

@@ -4,7 +4,7 @@ import { SantaSleigh } from '../components/SantaSleigh';
 import { HomeUpdateBanner } from '../components/HomeUpdateBanner';
 import { NavSlider, pointNavSlider } from '../components/NavSlider';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -243,6 +243,12 @@ function HomeContent({ navigation }: Props) {
   </Reanimated.View></GestureDetector></GestureHandlerRootView>;
 }
 
+// A swipe changes which panel is showing, which re-renders the strip and every PagerPanel. Memoised, a panel's own
+// screen only re-renders when its route does (the panel being left and the one arrived at), not all three each time.
+const HomePanel = memo(HomeContent);
+const MixPanel = memo(MyBarScreen);
+const MomentsPanel = memo(MomentsScreen);
+
 /** Android: Mix · Home · Moments, built once, side by side, moved as one strip by a single swipe. */
 function HomeStrip({ navigation, route }: Props) {
   const { width } = useWindowDimensions();
@@ -299,13 +305,13 @@ function HomeStrip({ navigation, route }: Props) {
     <GestureDetector gesture={pan}>
       <Reanimated.View collapsable={false} style={[styles.strip, stripStyle]}>
         <Reanimated.View style={[StyleSheet.absoluteFill, homeStyle]}>
-          <PagerPanel panel="Home">{(panelNavigation) => <HomeContent navigation={panelNavigation as never} route={route} />}</PagerPanel>
+          <PagerPanel panel="Home">{(panelNavigation) => <HomePanel navigation={panelNavigation as never} route={route} />}</PagerPanel>
         </Reanimated.View>
         <Reanimated.View style={[StyleSheet.absoluteFill, styles.panel, barStyle]}>
-          {built.MyBar ? <PagerPanel panel="MyBar">{(panelNavigation, panelRoute) => <MyBarScreen navigation={panelNavigation as never} route={panelRoute as never} />}</PagerPanel> : null}
+          {built.MyBar ? <PagerPanel panel="MyBar">{(panelNavigation, panelRoute) => <MixPanel navigation={panelNavigation as never} route={panelRoute as never} />}</PagerPanel> : null}
         </Reanimated.View>
         <Reanimated.View style={[StyleSheet.absoluteFill, styles.panel, momentsStyle]}>
-          {built.Moments ? <PagerPanel panel="Moments">{(panelNavigation, panelRoute) => <MomentsScreen navigation={panelNavigation as never} route={panelRoute as never} />}</PagerPanel> : null}
+          {built.Moments ? <PagerPanel panel="Moments">{(panelNavigation, panelRoute) => <MomentsPanel navigation={panelNavigation as never} route={panelRoute as never} />}</PagerPanel> : null}
         </Reanimated.View>
       </Reanimated.View>
     </GestureDetector>
