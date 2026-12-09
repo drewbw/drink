@@ -104,7 +104,7 @@ function PlatinumCelebrationScreen({ onClose }: { onClose: () => void }) {
 const s = StyleSheet.create({
   screen: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1000, backgroundColor: '#050912' },
   safe: { flex: 1 },
-  top: { minHeight: 68, paddingHorizontal: 27, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  top: { minHeight: 68, paddingHorizontal: 28, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   brand: { fontFamily: fonts.bold, fontSize: 23, letterSpacing: -1.5, color: '#F2F6FF' },
   close: { width: 31, height: 31, borderRadius: 16, backgroundColor: '#FFFFFF14', alignItems: 'center', justifyContent: 'center' },
   message: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, paddingBottom: 20 },

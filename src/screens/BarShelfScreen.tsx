@@ -98,7 +98,7 @@ const s = StyleSheet.create({
   shelf: { marginTop: 28 },
   shelfTitle: { paddingHorizontal: MY_BAR_GUTTER, marginBottom: 12, color: colors.ink, fontFamily: fonts.bold, fontSize: 19, letterSpacing: -.5 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: GAP, paddingHorizontal: MY_BAR_GUTTER },
-  card: { flexGrow: 1, borderRadius: 22, alignItems: 'center', justifyContent: 'flex-end', paddingTop: 6, paddingBottom: 11, paddingHorizontal: 6, overflow: 'hidden' },
+  card: { flexGrow: 1, borderRadius: 22, alignItems: 'center', justifyContent: 'flex-end', paddingTop: 6, paddingBottom: 12, paddingHorizontal: 6, overflow: 'hidden' },
   cardOff: { backgroundColor: colors.surface },
   art: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   artOff: { opacity: .38 },

@@ -23,7 +23,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
-import Reanimated, { Easing as ReEasing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Reanimated, { Easing as ReEasing, FadeIn, FadeInDown, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import {
   ActivityIndicator,
   FlatList,
@@ -78,6 +78,9 @@ export function ProfileScreen({ navigation, route }: Props) {
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(false);
   editingRef.current = editing;
+  // Edit-mode animations only once edit mode has actually been toggled, so opening the profile doesn't animate twice.
+  const editMotion = useRef(false);
+  const toggleEditing = (next: boolean) => { editMotion.current = true; setEditing(next); };
   const [avatarDraft, setAvatarDraft] = useState<string | null>(null);
   const [statsReplay, setStatsReplay] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -230,7 +233,7 @@ export function ProfileScreen({ navigation, route }: Props) {
       setProfile(data as Profile);
       rememberMyFlag(profile.id, showFlag, country);
       if (canShowPlatinumBadge) { rememberMyPlatinumBadge(profile.id, showPlatinumBadge); rememberPlatinumBadge(showPlatinumBadge); }
-      setEditing(false);
+      toggleEditing(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
       Alert.alert('Unable to save', errorSays(error, 'unique')
@@ -422,7 +425,7 @@ export function ProfileScreen({ navigation, route }: Props) {
             </View>
             <Text style={styles.wordmark}>PROFILE</Text>
             {isOwnProfile ? <View style={styles.headerActions}>
-              {!editing ? <IconButton accessibilityLabel="Open settings" color={colors.ink} hitSlop={10} name="settings-outline" onPress={() => navigation.navigate('Settings')} size={20} style={styles.headerActionButton} /> : null}
+              {!editing ? <Reanimated.View entering={editMotion.current ? EDIT_FADE_IN : undefined} exiting={editMotion.current ? EDIT_FADE_OUT : undefined}><IconButton accessibilityLabel="Open settings" color={colors.ink} hitSlop={10} name="settings-outline" onPress={() => navigation.navigate('Settings')} size={20} style={styles.headerActionButton} /></Reanimated.View> : null}
               <Pressable accessibilityLabel={editing ? 'Cancel editing' : 'Edit profile'} hitSlop={12} onPress={() => {
                 if (editing && profile) {
                   // Cancel: put every field back to what's saved.
@@ -431,7 +434,7 @@ export function ProfileScreen({ navigation, route }: Props) {
                   setAvatarDraft(saved.avatar_url); setShowFlag(saved.show_flag === true); setCountry(saved.country_code ?? deviceCountry());
                   setShowPlatinumBadge((saved as Profile & { show_platinum_badge?: boolean }).show_platinum_badge !== false);
                 }
-                setEditing((value) => !value);
+                toggleEditing(!editing);
               }} style={({ pressed }) => [styles.headerActionButton, pressed && styles.pressed]}>
                 <WiggleIcon color={colors.ink} name={editing ? 'close' : 'create-outline'} size={20} />
               </Pressable>
@@ -440,7 +443,7 @@ export function ProfileScreen({ navigation, route }: Props) {
             </View>}
           </View>
 
-          <View style={styles.identity}>
+          <Reanimated.View layout={editMotion.current ? EDIT_LAYOUT : undefined} style={styles.identity}>
             <Pressable
               accessibilityLabel={editing ? 'Change profile photo' : `${profile?.display_name ?? 'Member'} profile photo`}
               disabled={!isOwnProfile || !editing || uploadingAvatar}
@@ -449,13 +452,13 @@ export function ProfileScreen({ navigation, route }: Props) {
             >
               <ProfileAvatar name={profile?.display_name} uri={editing ? avatarDraft : profile?.avatar_url} size={92} />
               {editing ? (
-                <View style={styles.avatarEditOverlay}>
+                <Reanimated.View entering={editMotion.current ? EDIT_FADE_IN : undefined} exiting={editMotion.current ? EDIT_FADE_OUT : undefined} style={styles.avatarEditOverlay}>
                   {uploadingAvatar ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="camera" size={20} />}
-                </View>
+                </Reanimated.View>
               ) : null}
             </Pressable>
             {editing ? (
-              <View style={styles.editFields}>
+              <Reanimated.View key="edit" entering={editMotion.current ? EDIT_ENTER : undefined} exiting={editMotion.current ? EDIT_FADE_OUT : undefined} style={styles.editFields}>
                 <View accessibilityLabel="Choose a profile avatar" style={{ flexDirection: 'row', alignSelf: 'center', gap: 6, marginBottom: 12 }}>
                   {AVATAR_TEMPLATES.map((avatar) => <Pressable key={avatar.key} accessibilityRole="button" accessibilityLabel={`${avatar.name} avatar`} accessibilityState={{ selected: avatarDraft === avatarTemplateUri(avatar.key), disabled: saving || uploadingAvatar }} disabled={saving || uploadingAvatar} onPress={() => { setAvatarDraft(avatarTemplateUri(avatar.key)); void Haptics.selectionAsync(); }} style={{ padding: 3, borderRadius: 18, borderWidth: 1.5, borderColor: avatarDraft === avatarTemplateUri(avatar.key) ? colors.ink : 'transparent' }}><ProfileAvatar name={avatar.name} uri={avatarTemplateUri(avatar.key)} size={38} /></Pressable>)}
                 </View>
@@ -480,9 +483,9 @@ export function ProfileScreen({ navigation, route }: Props) {
                   <Text style={styles.saveText}>{saving ? 'Saving' : 'Save profile'}</Text>
                   {saving ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="arrow-forward" size={18} />}
                 </SpringPressable>
-              </View>
+              </Reanimated.View>
             ) : (
-              <>
+              <Reanimated.View key="view" entering={editMotion.current ? EDIT_ENTER : undefined} exiting={editMotion.current ? EDIT_FADE_OUT : undefined} style={styles.viewFields}>
                 {/* Name and icons are centred together and fade in as one once the tick is known, so the
                     group never shifts after it appears. */}
                 <FadeWhen visible={nameReady} style={styles.nameRow}>
@@ -491,7 +494,7 @@ export function ProfileScreen({ navigation, route }: Props) {
                   <Text accessibilityRole="header" accessibilityLabel={verified || showPlatinum ? [displayName, verified ? 'verified' : null, showPlatinum ? 'drink2 Platinum member' : null].filter(Boolean).join(', ') : undefined} style={styles.name}>{displayName}</Text>
                   {verified ? <View key={`tick-${badgeReveal}`} style={[styles.nameBadgeSpace, styles.nameBadgeOffset, { height: VERIFIED_BADGE_SIZE }]}>{badgeReveal && nameReady ? <VerifiedBadgeReveal delay={60} /> : null}</View> : null}
                   {showPlatinum ? <View key={`plat-${badgeReveal}`} style={[styles.nameBadgeOffset, styles.nameDiamond, { width: VERIFIED_BADGE_SIZE, height: VERIFIED_BADGE_SIZE }, verified && styles.nameDiamondPaired]}>{badgeReveal && nameReady ? <PlatinumBadgeReveal size={VERIFIED_BADGE_SIZE} delay={verified ? 380 : 80} /> : null}</View> : null}
-                  {flagCode ? <View key={`flag-${badgeReveal}`} style={[styles.nameBadgeOffset, { minWidth: Math.round(17 * (FLAG_RATIOS[flagCode] ?? 1.5)), height: 17 }]}>{badgeReveal && nameReady ? <ProfileFlag profileId={profile.id} code={flagCode} size={17} reveal hidePlatinum delay={showPlatinum ? (verified ? 540 : 260) : (verified ? 200 : 60)} /> : null}</View> : null}
+                  {flagCode ? <View key={`flag-${badgeReveal}`} style={[styles.nameBadgeOffset, { minWidth: Math.round(17 * (FLAG_RATIOS[flagCode] ?? 4 / 3)), height: 17 }]}>{badgeReveal && nameReady ? <ProfileFlag profileId={profile.id} code={flagCode} size={17} reveal hidePlatinum delay={showPlatinum ? (verified ? 540 : 260) : (verified ? 200 : 60)} /> : null}</View> : null}
                 </FadeWhen>
                 <Text style={styles.handle}>@{profile?.handle || 'choose_handle'}</Text>
                 {!isOwnProfile ? <ProfileFriendButton profileId={profile.id} onSignIn={() => navigation.navigate('SignIn')} /> : null}
@@ -508,11 +511,12 @@ export function ProfileScreen({ navigation, route }: Props) {
                   <View style={styles.statRule} />
                   <Stat label="FRIENDS" replay={statsReplay} onPress={() => void openStat('friends')} value={friendCount} />
                 </View>
-              </>
+              </Reanimated.View>
             )}
-          </View>
+          </Reanimated.View>
 
           {loadError ? <SpringPressable onPress={() => void load()}><Text style={styles.errorMessage}>{loadError} Tap to retry.</Text></SpringPressable> : null}
+          <Reanimated.View layout={editMotion.current ? EDIT_LAYOUT : undefined}>
           {visibleDivision ? <SmoothReveal delay={60} style={styles.division}><DivisionCard awarded={profile.is_elite} division={visibleDivision} isElite={hasEliteRank} /></SmoothReveal> : null}
 
           <View style={styles.menu}>
@@ -530,6 +534,7 @@ export function ProfileScreen({ navigation, route }: Props) {
             onGuide={() => navigation.navigate('Guide')}
             onLogout={logout}
           /> : null}
+          </Reanimated.View>
         </ScrollView>
         </Entrance>
         {isOwnProfile ? <VerifiedCelebration userId={profile.id} events={statsLoaded ? eventCount : null} friends={statsLoaded ? friendCount : null} /> : null}
@@ -554,6 +559,13 @@ export function ProfileScreen({ navigation, route }: Props) {
     </SafeAreaView>
   );
 }
+
+// Edit profile: the swapped block crossfades (out quickly, in with a small rise) and everything below glides to its
+// new place instead of jumping. Layout animations follow the system's reduce-motion setting.
+const EDIT_FADE_OUT = FadeOut.duration(120);
+const EDIT_FADE_IN = FadeIn.duration(200);
+const EDIT_ENTER = FadeInDown.duration(280).delay(90).withInitialValues({ transform: [{ translateY: 10 }] });
+const EDIT_LAYOUT = LinearTransition.duration(280).easing(ReEasing.bezier(.2, 0, 0, 1));
 
 function Stat({ label, onPress, value, replay }: { label: string; onPress: () => void; value: number; replay: number }) {
   return <Pressable accessibilityHint={`Opens the ${label.toLowerCase()} list`} accessibilityLabel={`${value} ${value === 1 ? label.toLowerCase().replace(/s$/, '') : label.toLowerCase()}`} accessibilityRole="button" hitSlop={5} onPress={onPress} style={({ pressed }) => [styles.stat, pressed && styles.statPressed]}><CountUp value={value} replay={replay} style={styles.statValue} /><Text style={styles.statLabel}>{label}</Text></Pressable>;
@@ -673,7 +685,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
 const styles = StyleSheet.create({
   flagSetting: { borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 14 },
   flagChips: { gap: 8, paddingBottom: 12 },
-  flagChip: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, height: 36, borderRadius: 999, backgroundColor: colors.canvas },
+  flagChip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, height: 36, borderRadius: 999, backgroundColor: colors.canvas },
   flagChipOn: { backgroundColor: colors.ink },
   flagChipText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   flagChipTextOn: { color: colors.inverse },
@@ -687,7 +699,7 @@ const styles = StyleSheet.create({
   errorMessage: { maxWidth: 280, color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 8 },
   retryButton: { minHeight: 52, borderRadius: 18, backgroundColor: colors.ink, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center', marginTop: 24 },
   retryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
-  content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 15, paddingBottom: 28 },
+  content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 28 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 58, height: 36, alignItems: 'flex-start', justifyContent: 'center' },
   headerLeading: { flexDirection: 'row', alignItems: 'center', width: 88 },
@@ -699,6 +711,7 @@ const styles = StyleSheet.create({
   headerActionButton: { width: 28, height: 36, alignItems: 'center', justifyContent: 'center' },
   wordmark: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 2.3 },
   identity: { alignItems: 'center', paddingTop: 36, paddingBottom: 8 },
+  viewFields: { alignSelf: 'stretch', alignItems: 'center' },
   avatar: { width: 92, height: 92, borderRadius: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, marginBottom: 22, overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%' },
   avatarEditOverlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' },
@@ -725,26 +738,26 @@ const styles = StyleSheet.create({
   name: { flexShrink: 1, color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 47, letterSpacing: -1.6, textAlign: 'center' },
   handle: { color: colors.faint, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, marginTop: 4 },
   bio: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, textAlign: 'center', maxWidth: 280, marginTop: 14 },
-  joined: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, lineHeight: 12, letterSpacing: 1.15, marginTop: 17 },
-  editFields: { width: '100%', gap: 9 },
-  nameInput: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, minHeight: 54, borderRadius: 17, paddingHorizontal: 17, backgroundColor: colors.surface },
-  handleInputRow: { minHeight: 54, borderRadius: 17, paddingHorizontal: 17, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface },
+  joined: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, lineHeight: 12, letterSpacing: 1.15, marginTop: 16 },
+  editFields: { width: '100%', gap: 8 },
+  nameInput: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, minHeight: 54, borderRadius: 17, paddingHorizontal: 16, backgroundColor: colors.surface },
+  handleInputRow: { minHeight: 54, borderRadius: 17, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface },
   at: { color: colors.muted, fontFamily: fonts.medium, fontSize: 15 },
   handleInput: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 15, paddingHorizontal: 2 },
-  bioInput: { minHeight: 70, color: colors.ink, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, borderRadius: 17, paddingHorizontal: 17, paddingVertical: 14, textAlignVertical: 'top', backgroundColor: colors.surface },
-  saveButton: { minHeight: 56, borderRadius: 28, paddingHorizontal: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.ink, marginTop: 3 },
+  bioInput: { minHeight: 70, color: colors.ink, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, borderRadius: 17, paddingHorizontal: 16, paddingVertical: 14, textAlignVertical: 'top', backgroundColor: colors.surface },
+  saveButton: { minHeight: 56, borderRadius: 28, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.ink, marginTop: 3 },
   saveText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
   stats: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', marginTop: 34, paddingVertical: 22, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line },
   stat: { flex: 1, alignItems: 'center' },
   statPressed: { opacity: .5 },
   statRule: { width: 1, height: 28, backgroundColor: colors.line },
   statValue: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, lineHeight: 39, letterSpacing: -1.3 },
-  statLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.3, marginTop: 7 },
+  statLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.3, marginTop: 8 },
   menu: { marginTop: 12 },
   menuRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center' },
   menuCopy: { flex: 1 },
   menuLabel: { color: colors.ink, fontFamily: fonts.medium, fontSize: 18, letterSpacing: -.6 },
-  menuValue: { color: colors.faint, fontFamily: fonts.medium, fontSize: 15, marginRight: 13 },
+  menuValue: { color: colors.faint, fontFamily: fonts.medium, fontSize: 15, marginRight: 12 },
   activityBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
   activitySheet: { height: '78%', borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingBottom: 28 },
   activityGrip: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: colors.line, marginTop: 10 },
@@ -758,9 +771,9 @@ const styles = StyleSheet.create({
   activityIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   activityAvatar: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   activityInitial: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14 },
-  activityCopy: { flex: 1, marginLeft: 13, marginRight: 8 },
+  activityCopy: { flex: 1, marginLeft: 12, marginRight: 8 },
   activityName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.25 },
-  activityMeta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 5 },
+  activityMeta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9.5, marginTop: 4 },
   activityState: { minHeight: 200, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 30 },
   activityEmpty: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, textAlign: 'center' },
   

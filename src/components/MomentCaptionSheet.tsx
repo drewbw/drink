@@ -34,7 +34,7 @@ export function MomentCaptionSheet({ initial, close, onSave }: { initial: string
 
 const c = StyleSheet.create({
   field: { minHeight: 56, borderRadius: 18, paddingLeft: 16, paddingRight: 10, flexDirection: 'row', alignItems: 'flex-start', backgroundColor: '#F4F4F1' },
-  input: { flex: 1, minHeight: 56, maxHeight: 140, paddingTop: 17, paddingBottom: 15, color: colors.ink, fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, textAlignVertical: 'top' },
+  input: { flex: 1, minHeight: 56, maxHeight: 140, paddingTop: 16, paddingBottom: 16, color: colors.ink, fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, textAlignVertical: 'top' },
   clear: { width: 32, height: 56, alignItems: 'center', justifyContent: 'center' },
   count: { alignSelf: 'flex-end', marginTop: 8, marginRight: 4, fontFamily: fonts.medium, fontSize: 12, color: colors.muted, fontVariant: ['tabular-nums'] },
   countLow: { color: '#C17036' },

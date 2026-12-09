@@ -110,7 +110,7 @@ const s = StyleSheet.create({
   identityCopy: { flex: 1, minWidth: 0 },
   name: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 21, letterSpacing: -.6 },
   roleLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
-  rolePill: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 24, paddingHorizontal: 10, borderRadius: 999, backgroundColor: colors.ink },
+  rolePill: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 24, paddingHorizontal: 10, borderRadius: 999, backgroundColor: colors.ink },
   rolePillText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },
   eventTitle: { flexShrink: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 12 },
   close: { alignSelf: 'flex-start', width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },

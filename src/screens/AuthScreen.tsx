@@ -1,6 +1,6 @@
-import type { ScrollViewInstance } from 'react-native';
+import type { ScrollViewInstance, ViewInstance } from 'react-native';
 import { goBackSafely } from '../navigation/actions';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
@@ -10,7 +10,6 @@ import {
   Animated,
   Easing,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -22,9 +21,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { BrandWordmark } from '../components/BootScreen';
 import { IconButton, SpringPressable, WiggleIcon } from '../components/Motion';
-import { GoogleLogo } from '../components/GoogleLogo';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { authRedirectUrl, signInWithGoogle } from '../lib/googleAuth';
 import { signInWithPasswordResilient } from '../lib/emailAuth';
 import { isNetworkFailure } from '../lib/network';
@@ -64,6 +62,77 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
   useEffect(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [mode]);
+
+  // Keyboard avoidance, measured by hand. KeyboardAvoidingView is unreliable here: Android runs
+  // edge-to-edge, so "resize" never shrinks the window, and the password field ended up under the
+  // keyboard. We pad the scroll content by exactly how far the keyboard overlaps the viewport,
+  // then scroll the focused field (plus breathing room) into view.
+  const viewportRef = useRef<ViewInstance>(null);
+  const viewportHeight = useRef(0);
+  const scrollOffset = useRef(0);
+  const focusedField = useRef<ViewInstance | null>(null);
+  const [keyboardOverlap, setKeyboardOverlap] = useState(0);
+  const overlapRef = useRef(0);
+
+  const revealFocusedField = useCallback(() => {
+    const field = focusedField.current;
+    const scroll = scrollRef.current;
+    const content = scroll?.getInnerViewRef?.();
+    if (!field || !scroll || !content) return;
+    field.measureLayout(
+      content,
+      (_x, y, _width, height) => {
+        const visible = viewportHeight.current - overlapRef.current;
+        const top = y - FIELD_REVEAL_MARGIN;
+        const bottom = y + height + KEYBOARD_GAP;
+        if (bottom > scrollOffset.current + visible) {
+          scroll.scrollTo({ y: Math.max(0, bottom - visible), animated: true });
+        } else if (top < scrollOffset.current) {
+          scroll.scrollTo({ y: Math.max(0, top), animated: true });
+        }
+      },
+      () => {},
+    );
+  }, []);
+
+  const handleFieldFocus = useCallback(
+    (field: ViewInstance | null) => {
+      focusedField.current = field;
+      // If the keyboard is already up (moving between fields), reveal straight away; otherwise
+      // the keyboard-show handler does it once the overlap padding is in place.
+      if (overlapRef.current > 0) requestAnimationFrame(revealFocusedField);
+    },
+    [revealFocusedField],
+  );
+
+  useEffect(() => {
+    const show = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      (event) => {
+        const keyboardTop = event.endCoordinates.screenY;
+        viewportRef.current?.measureInWindow((_x, y, _width, height) => {
+          const overlap = Math.max(0, y + height - keyboardTop);
+          overlapRef.current = overlap;
+          setKeyboardOverlap(overlap);
+        });
+      },
+    );
+    const hide = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => {
+        overlapRef.current = 0;
+        setKeyboardOverlap(0);
+      },
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (keyboardOverlap > 0) requestAnimationFrame(revealFocusedField);
+  }, [keyboardOverlap, revealFocusedField]);
 
   useEffect(() => {
     mounted.current = true;
@@ -234,16 +303,25 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
+      <View
+        ref={viewportRef}
+        onLayout={(event) => {
+          viewportHeight.current = event.nativeEvent.layout.height;
+        }}
         style={styles.flex}
       >
         <TouchableWithoutFeedback accessible={false} onPress={Keyboard.dismiss}>
           <ScrollView
             ref={scrollRef}
-            automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-            contentContainerStyle={[styles.content, isSignUp && styles.signUpContent]}
+            contentContainerStyle={[
+              styles.content,
+              isSignUp && styles.signUpContent,
+              keyboardOverlap > 0 && { paddingBottom: keyboardOverlap + KEYBOARD_GAP },
+            ]}
+            onScroll={(event) => {
+              scrollOffset.current = event.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={16}
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -258,7 +336,6 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
                 size={21}
                 style={styles.backButton}
               />
-              <BrandWordmark height={18} />
               <View style={styles.headerBalance} />
             </View>
 
@@ -271,21 +348,13 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
             <View style={[styles.form, isSignUp && styles.signUpForm]}>
               {Platform.OS === 'android' && (
                 <>
-                  <SpringPressable
+                  <GoogleSignInButton
                     accessibilityLabel={isSignUp ? 'Sign up with Google' : 'Sign in with Google'}
-                    accessibilityRole="button"
-                    disabled={loading || googleLoading}
+                    disabled={loading}
+                    label={isSignUp ? 'Sign up with Google' : 'Continue with Google'}
+                    loading={googleLoading}
                     onPress={submitGoogle}
-                    style={[styles.googleButton, (loading || googleLoading) && styles.pressed]}
-                  >
-                    {googleLoading ? (
-                      <ActivityIndicator color={colors.ink} size="small" />
-                    ) : (
-                      <GoogleLogo size={20} />
-                    )}
-                    <Text style={styles.googleButtonLabel}>Continue with Google</Text>
-                    <View style={styles.googleButtonBalance} />
-                  </SpringPressable>
+                  />
 
                   <View style={styles.dividerRow}>
                     <View style={styles.dividerLine} />
@@ -298,6 +367,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
               {isSignUp && (
                 <>
                   <Field
+                    onReveal={handleFieldFocus}
                     autoComplete="name"
                     icon="person-outline"
                     label="Display name"
@@ -307,6 +377,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
                     value={name}
                   />
                   <Field
+                    onReveal={handleFieldFocus}
                     autoCapitalize="none"
                     autoCorrect={false}
                     icon="at-outline"
@@ -320,6 +391,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
               )}
 
               <Field
+                onReveal={handleFieldFocus}
                 autoCapitalize="none"
                 autoComplete="email"
                 icon="mail-outline"
@@ -332,6 +404,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
               />
 
               <Field
+                onReveal={handleFieldFocus}
                 autoCapitalize="none"
                 autoComplete={isSignUp ? 'new-password' : 'current-password'}
                 icon="lock-closed-outline"
@@ -376,7 +449,7 @@ function AuthScreen({ navigation, mode, onAuthenticated }: AuthProps) {
             </View>
           </ScrollView>
         </TouchableWithoutFeedback>
-      </KeyboardAvoidingView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -385,11 +458,26 @@ type FieldProps = React.ComponentProps<typeof TextInput> & {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   rightAction?: React.ReactNode;
+  /** Called with the field's container when it gains focus, so the screen can keep it above the keyboard. */
+  onReveal?: (field: ViewInstance | null) => void;
 };
 
-function Field({ icon, label, rightAction, ...props }: FieldProps) {
+function Field({ icon, label, rightAction, onReveal, ...props }: FieldProps) {
   const [focused, setFocused] = useState(false);
+  const containerRef = useRef<ViewInstance>(null);
   const wiggle = useRef(new Animated.Value(0)).current;
+  // 0 = resting, 1 = active. Drives the fill, outline and label colour together.
+  const focus = useRef(new Animated.Value(0)).current;
+
+  const animateFocus = (toValue: 0 | 1) => {
+    focus.stopAnimation();
+    Animated.timing(focus, {
+      toValue,
+      duration: toValue ? 180 : 140,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  };
 
   const animateIcon = () => {
     wiggle.stopAnimation();
@@ -427,8 +515,14 @@ function Field({ icon, label, rightAction, ...props }: FieldProps) {
     outputRange: ['-7deg', '0deg', '7deg'],
   });
 
+  const fieldBackground = focus.interpolate({ inputRange: [0, 1], outputRange: [colors.surface, colors.canvas] });
+  // Soft grey rather than full ink, so the active outline reads clearly without feeling harsh.
+  const fieldBorder = focus.interpolate({ inputRange: [0, 1], outputRange: [colors.surface, colors.faint] });
+  const labelColor = focus.interpolate({ inputRange: [0, 1], outputRange: [colors.muted, colors.ink] });
+
   return (
-    <View style={[styles.field, focused && styles.fieldFocused]}>
+    <View ref={containerRef}>
+      <Animated.View style={[styles.field, { backgroundColor: fieldBackground, borderColor: fieldBorder }]}>
       <View style={styles.fieldIconColumn}>
         <Animated.View style={{ transform: [{ rotate: iconRotation }] }}>
           <Ionicons
@@ -439,16 +533,19 @@ function Field({ icon, label, rightAction, ...props }: FieldProps) {
         </Animated.View>
       </View>
       <View style={styles.fieldBody}>
-        <Text style={[styles.fieldLabel, focused && styles.fieldLabelFocused]}>{label}</Text>
+        <Animated.Text style={[styles.fieldLabel, { color: labelColor }]}>{label}</Animated.Text>
         <TextInput
           {...props}
           onBlur={(event) => {
             setFocused(false);
+            animateFocus(0);
             props.onBlur?.(event);
           }}
           onFocus={(event) => {
             setFocused(true);
+            animateFocus(1);
             animateIcon();
+            onReveal?.(containerRef.current);
             props.onFocus?.(event);
           }}
           placeholderTextColor={colors.faint}
@@ -456,7 +553,8 @@ function Field({ icon, label, rightAction, ...props }: FieldProps) {
           style={[styles.input, props.style]}
         />
       </View>
-      {rightAction && <View style={styles.rightAction}>{rightAction}</View>}
+        {rightAction && <View style={styles.rightAction}>{rightAction}</View>}
+      </Animated.View>
     </View>
   );
 }
@@ -487,6 +585,10 @@ function SubmitButton({ label, loading, onPress }: SubmitButtonProps) {
   );
 }
 
+const FIELD_REVEAL_MARGIN = 24;
+// Clear space kept between the focused field and the top of the keyboard.
+const KEYBOARD_GAP = 56;
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1, backgroundColor: colors.canvas },
@@ -510,7 +612,7 @@ const styles = StyleSheet.create({
   },
   headerBalance: { width: 34 },
   heading: { marginTop: 54, marginBottom: 38 },
-  signUpHeading: { marginTop: 25, marginBottom: 20 },
+  signUpHeading: { marginTop: 24, marginBottom: 20 },
   title: {
     color: colors.ink,
     fontFamily: fonts.regular,
@@ -520,24 +622,6 @@ const styles = StyleSheet.create({
   },
   form: { gap: 12 },
   signUpForm: { gap: 8 },
-  googleButton: {
-    minHeight: 58,
-    borderRadius: 29,
-    borderWidth: 1,
-    borderColor: colors.ink,
-    paddingHorizontal: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.canvas,
-  },
-  googleButtonLabel: {
-    color: colors.ink,
-    fontFamily: fonts.semibold,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  googleButtonBalance: { width: 19 },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -556,14 +640,10 @@ const styles = StyleSheet.create({
     borderRadius: 19,
     borderWidth: 1,
     borderColor: colors.surface,
-    paddingHorizontal: 15,
+    paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.surface,
-  },
-  fieldFocused: {
-    borderColor: colors.ink,
-    backgroundColor: colors.canvas,
   },
   fieldIconColumn: {
     width: 26,
@@ -572,7 +652,7 @@ const styles = StyleSheet.create({
   },
   fieldBody: {
     flex: 1,
-    paddingLeft: 7,
+    paddingLeft: 8,
   },
   fieldLabel: {
     color: colors.muted,
@@ -582,7 +662,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.75,
     textTransform: 'uppercase',
   },
-  fieldLabelFocused: { color: colors.ink },
   input: {
     color: colors.ink,
     fontFamily: fonts.medium,
@@ -607,7 +686,7 @@ const styles = StyleSheet.create({
     minHeight: 62,
     borderRadius: 31,
     paddingLeft: 24,
-    paddingRight: 9,
+    paddingRight: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

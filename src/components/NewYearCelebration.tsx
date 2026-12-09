@@ -1,17 +1,18 @@
 import { SmoothModal as Modal } from './SmoothModal';
-import { WiggleIcon } from './Motion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, BackHandler, Easing, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import Reanimated, { cancelAnimation, Easing as REasing, interpolate, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { getEventClock, eventNewYearMoment, type EventClock } from '../lib/eventClock';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { withTimeout } from '../lib/network';
 import { fonts } from '../theme';
-import { ConfettiRain } from './ConfettiRain';
-
-const NEW_YEAR_CONFETTI = ['#E9C993', '#FFE8AE', '#F581C5', '#91C9FF', '#FFFFFF', '#C1A0FF', '#FFBE67'];
 
 type Celebration = EventClock & { year: number; storageKey: string };
 const monotonic = () => globalThis.performance?.now() ?? Date.now();
@@ -91,27 +92,172 @@ export function NewYearCelebration({ userId, eventId, enabled, onVisibleChange }
   </Modal>;
 }
 
-export function NewYearScreen({ year, eventTitle, timeZone, onClose }: { year: number; eventTitle: string; timeZone: string; onClose: () => void }) {
+export function NewYearScreen({ year, eventTitle, onClose }: { year: number; eventTitle: string; timeZone?: string; onClose: () => void }) {
   const { width, height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   useEffect(() => { const listener = AppState.addEventListener('change', (state) => setForeground(state === 'active')); return () => listener.remove(); }, []);
+  useEffect(() => { void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined); }, []);
+  const stars = useMemo(() => Array.from({ length: 46 }, () => ({ x: Math.random() * width, y: Math.random() * height * .62, size: Math.random() < .15 ? 2.4 : 1.4, opacity: .18 + Math.random() * .45 })), [height, width]);
+  const intro = useSharedValue(reduced ? 1 : 0);
+  useEffect(() => {
+    if (reduced) return;
+    intro.value = withDelay(380, withTiming(1, { duration: 1100, easing: REasing.bezier(.16, 1, .3, 1) }));
+    return () => cancelAnimation(intro);
+  }, [intro, reduced]);
+  const title = useAnimatedStyle(() => ({ opacity: intro.value, transform: [{ translateY: (1 - intro.value) * 18 }] }));
+  const footer = useAnimatedStyle(() => ({ opacity: interpolate(intro.value, [.5, 1], [0, 1], 'clamp') }));
+  const digits = String(year).split('');
+
   return <View accessibilityViewIsModal style={styles.screen}>
     <StatusBar style="light" />
+    <LinearGradient colors={['#03050C', '#070B1C', '#0E1530']} locations={[0, .55, 1]} style={StyleSheet.absoluteFill} />
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {Array.from({ length: 6 }, (_, index) => <Firework key={`${index}:${width}:${height}`} index={index} width={width} height={height} reduced={reduced} running={foreground} />)}
+      {stars.map((star, index) => <View key={index} style={{ position: 'absolute', left: star.x, top: star.y, width: star.size, height: star.size, borderRadius: star.size, backgroundColor: '#FFFFFF', opacity: star.opacity }} />)}
+      {reduced ? null : Array.from({ length: SHELLS }, (_, index) => <Shell key={`${index}:${width}:${height}`} index={index} width={width} height={height} running={foreground} />)}
     </View>
-    <ConfettiRain width={width} height={height} reduced={reduced} palette={NEW_YEAR_CONFETTI} delay={200} />
-    <SafeAreaView edges={['top','bottom']} style={styles.safe}>
-      <View style={styles.top}><Text style={styles.brand}>drink2</Text><Pressable accessibilityRole="button" accessibilityLabel="Close New Year celebration" hitSlop={14} onPress={onClose} style={styles.close}><WiggleIcon name="close" size={18} color="#FFFFFF" /></Pressable></View>
-      <View pointerEvents="none" style={styles.message}>
-        <Text style={styles.kicker}>HERE’S TO ANOTHER ONE</Text><Text style={styles.title}>Happy{ '\n' }New Year.</Text><Text style={styles.year}>{year}</Text>
-        <View style={styles.rule} /><Text style={styles.caption}>Good people. Great memories.{ '\n' }A fresh beginning.</Text>
+    <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
+      <View style={styles.top}>
+        <Text style={styles.brand}>drink2</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close New Year celebration" hitSlop={14} onPress={onClose} style={({ pressed }) => [styles.close, pressed && styles.closePressed]}>
+          <Ionicons name="close" size={20} color="#FFFFFF" />
+        </Pressable>
       </View>
-      <View style={styles.bottom}><Text style={styles.event}>{eventTitle}</Text><Text style={styles.zone}>{timeZone.replace(/_/g, ' ')}</Text></View>
+      <View pointerEvents="none" style={styles.message}>
+        <Reanimated.Text accessibilityRole="header" style={[styles.title, title]}>Happy New Year</Reanimated.Text>
+        <View accessible accessibilityLabel={String(year)} style={styles.yearRow}>
+          {digits.map((digit, index) => <Digit key={index} digit={digit} delay={760 + index * 110} reduced={reduced} />)}
+        </View>
+      </View>
+      <Reanimated.View style={[styles.bottom, footer]}>
+        {eventTitle ? <Text numberOfLines={1} style={styles.event}>{eventTitle}</Text> : null}
+        <Pressable accessibilityRole="button" onPress={onClose} style={({ pressed }) => [styles.cheers, pressed && styles.cheersPressed]}>
+          <Text style={styles.cheersText}>Cheers</Text>
+        </Pressable>
+      </Reanimated.View>
     </SafeAreaView>
   </View>;
 }
+
+/** One digit of the year: drops in from above and settles on a soft spring. */
+function Digit({ digit, delay, reduced }: { digit: string; delay: number; reduced: boolean }) {
+  const p = useSharedValue(reduced ? 1 : 0);
+  useEffect(() => {
+    if (reduced) return;
+    p.value = withDelay(delay, withSpring(1, { damping: 13, stiffness: 120, mass: .8 }));
+    return () => cancelAnimation(p);
+  }, [delay, p, reduced]);
+  const style = useAnimatedStyle(() => ({
+    opacity: Math.min(1, p.value * 1.6),
+    transform: [{ translateY: (1 - p.value) * -46 }, { scale: .82 + .18 * p.value }],
+  }));
+  return <Reanimated.Text style={[styles.digit, style]}>{digit}</Reanimated.Text>;
+}
+
+// ── Fireworks ────────────────────────────────────────────────────────────────────────────────────
+const SHELLS = 5;
+const SHELL_MS = 2900;
+const BURST_AT = .24; // share of a shell's life spent climbing
+const SPARKS = 34;
+const CORE = 12;
+const DRAG = 2.4;
+// Mostly champagne and warm white, with the odd coloured shell so it reads as a night sky, not a party pack.
+const SHELL_COLORS = [
+  ['#FFE6B0', '#F3C979', '#FFFFFF'],
+  ['#FFFFFF', '#FFF2D6', '#F3C979'],
+  ['#FFC2DA', '#FF8FB8', '#FFF0F5'],
+  ['#BFE0FF', '#7DB4FF', '#FFFFFF'],
+  ['#FFE6B0', '#FFB36B', '#FFF6E2'],
+  ['#D9C8FF', '#B79BFF', '#FFFFFF'],
+];
+
+type ShellPlan = { x: number; y: number; launchX: number; radius: number; palette: string[]; glitter: boolean; tilt: number };
+
+function planShell(width: number, height: number, index: number): ShellPlan {
+  const x = width * (.16 + Math.random() * .68);
+  return {
+    x,
+    y: height * (.1 + Math.random() * .3),
+    launchX: x + (Math.random() - .5) * 40,
+    radius: Math.min(width * .3, 140) * (.8 + Math.random() * .35),
+    palette: SHELL_COLORS[(index + Math.floor(Math.random() * SHELL_COLORS.length)) % SHELL_COLORS.length],
+    glitter: Math.random() < .45,
+    tilt: Math.random() * Math.PI * 2,
+  };
+}
+
+/**
+ * One firework, relaunched for as long as it is mounted: a rocket climbs from below the screen, flashes, and
+ * bursts into streaks that slow on air drag, droop under gravity, shrink to sparks and fade (some twinkling out).
+ */
+function Shell({ index, width, height, running }: { index: number; width: number; height: number; running: boolean }) {
+  const t = useSharedValue(0);
+  const [plan, setPlan] = useState(() => planShell(width, height, index));
+  const [lap, setLap] = useState(0);
+  const relaunch = useCallback(() => { setPlan(planShell(width, height, index)); setLap((value) => value + 1); }, [height, index, width]);
+  useEffect(() => {
+    if (!running) return;
+    t.value = 0;
+    const wait = lap === 0 ? 350 + index * 560 : 120 + Math.random() * 900;
+    t.value = withDelay(wait, withTiming(1, { duration: SHELL_MS, easing: REasing.linear }, (finished) => { if (finished) scheduleOnRN(relaunch); }));
+    return () => cancelAnimation(t);
+  }, [index, lap, relaunch, running, t]);
+
+  const rocket = useAnimatedStyle(() => {
+    const q = Math.min(1, t.value / BURST_AT);
+    const eased = 1 - (1 - q) * (1 - q);
+    return {
+      opacity: t.value <= 0 || t.value >= BURST_AT ? 0 : interpolate(q, [0, .1, .85, 1], [0, 1, 1, 0]),
+      transform: [{ translateX: (plan.launchX - plan.x) * (1 - eased) }, { translateY: (height + 20 - plan.y) * (1 - eased) }],
+    };
+  });
+  const flash = useAnimatedStyle(() => {
+    const f = interpolate(t.value, [BURST_AT, BURST_AT + .02, BURST_AT + .14], [0, 1, 0], 'clamp');
+    return { opacity: f * .5, transform: [{ scale: .4 + (1 - f) * .9 }] };
+  });
+
+  const sparks = useMemo(() => [
+    ...Array.from({ length: SPARKS }, (_, part) => ({ angle: plan.tilt + part / SPARKS * Math.PI * 2 + (Math.random() - .5) * .08, speed: 1 + (Math.random() - .5) * .1, color: plan.palette[part % plan.palette.length], phase: Math.random() * 6.28, long: true })),
+    ...Array.from({ length: CORE }, (_, part) => ({ angle: plan.tilt + part / CORE * Math.PI * 2 + .2, speed: .52, color: plan.palette[1], phase: Math.random() * 6.28, long: false })),
+  ], [plan]);
+
+  return <>
+    <Reanimated.View style={[styles.rocket, { left: plan.x - 1.25, top: plan.y - 9, backgroundColor: plan.palette[0] }, rocket]} />
+    <View style={{ position: 'absolute', left: plan.x, top: plan.y }}>
+      <Reanimated.View style={[styles.flash, { backgroundColor: plan.palette[2] }, flash]} />
+      {sparks.map((spark, part) => <Spark key={`${lap}:${part}`} t={t} spark={spark} radius={plan.radius} glitter={plan.glitter} />)}
+    </View>
+  </>;
+}
+
+function Spark({ t, spark, radius, glitter }: { t: SharedValue<number>; spark: { angle: number; speed: number; color: string; phase: number; long: boolean }; radius: number; glitter: boolean }) {
+  const velocity = radius * DRAG * spark.speed;
+  const cos = Math.cos(spark.angle);
+  const sin = Math.sin(spark.angle);
+  const style = useAnimatedStyle(() => {
+    if (t.value < BURST_AT) return { opacity: 0 };
+    const life = (t.value - BURST_AT) / (1 - BURST_AT);
+    const s = life * SHELL_MS * (1 - BURST_AT) / 1000;
+    const travel = velocity * (1 - Math.exp(-DRAG * s)) / DRAG;
+    const fall = 34 * s * s;
+    const fade = life < .55 ? 1 : Math.max(0, 1 - (life - .55) / .45);
+    const twinkle = glitter && life > .4 ? .35 + .65 * Math.abs(Math.sin(s * 22 + spark.phase)) : 1;
+    // Streaks while fast, sparks once they've slowed.
+    const stretch = interpolate(life, [0, .3, 1], [1, .45, .2], 'clamp');
+    return {
+      opacity: fade * twinkle * interpolate(life, [0, .03], [0, 1], 'clamp'),
+      transform: [
+        { translateX: cos * travel },
+        { translateY: sin * travel + fall },
+        { rotate: `${spark.angle}rad` },
+        { scaleX: stretch },
+        { scale: interpolate(life, [0, 1], [1, .55]) },
+      ],
+    };
+  });
+  return <Reanimated.View style={[spark.long ? styles.spark : styles.core, { backgroundColor: spark.color }, style]} />;
+}
+
 export function Firework({ index, width, height, reduced, running, palette }: { index: number; width: number; height: number; reduced: boolean; running: boolean; palette?: string[] }) {
   const progress = useRef(new Animated.Value(0)).current;
   const particles = useMemo(() => Array.from({ length: 18 }, (_, part) => {
@@ -144,7 +290,23 @@ export function Firework({ index, width, height, reduced, running, palette }: { 
   </View>;
 }
 const styles = StyleSheet.create({
-  screen: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1000, backgroundColor: '#090C18' }, safe: { flex: 1 },
-  top: { minHeight: 68, paddingHorizontal: 27, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, brand: { fontFamily: fonts.bold, fontSize: 23, letterSpacing: -1.5, color: '#F5F1E7' }, close: { width: 31, height: 31, borderRadius: 16, backgroundColor: '#FFFFFF12', alignItems: 'center', justifyContent: 'center' },
-  message: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, paddingBottom: 35 }, kicker: { color: '#B9B7C7', fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 2.3, marginBottom: 21 }, title: { color: '#FFF8E9', fontFamily: fonts.medium, textAlign: 'center', fontSize: 52, lineHeight: 72, letterSpacing: -2.8 }, year: { color: '#E9C993', fontFamily: fonts.regular, fontSize: 57, letterSpacing: -3, marginTop: 13, fontVariant: ['tabular-nums'] }, rule: { backgroundColor: '#FFFFFF26', width: 33, height: 1, marginTop: 29, marginBottom: 19 }, caption: { color: '#B9B7C7', fontFamily: fonts.regular, fontSize: 11, lineHeight: 19, textAlign: 'center' }, bottom: { paddingHorizontal: 30, paddingBottom: 23, alignItems: 'center', gap: 5 }, event: { color: '#D9D7E1', fontFamily: fonts.medium, fontSize: 11 }, zone: { color: '#89899B', fontFamily: fonts.regular, fontSize: 9 },
+  screen: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1000, backgroundColor: '#03050C' },
+  safe: { flex: 1 },
+  top: { minHeight: 64, paddingHorizontal: 24, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  brand: { fontFamily: fonts.extraBold, fontSize: 22, color: '#FFFFFF' },
+  close: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#FFFFFF14', alignItems: 'center', justifyContent: 'center' },
+  closePressed: { backgroundColor: '#FFFFFF26' },
+  message: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 },
+  title: { color: '#FFFFFF', fontFamily: fonts.extraBold, fontSize: 40, lineHeight: 48, textAlign: 'center', alignSelf: 'stretch' },
+  yearRow: { flexDirection: 'row', marginTop: 4 },
+  digit: { color: '#F3C979', fontFamily: fonts.extraBold, fontSize: 112, lineHeight: 128, fontVariant: ['tabular-nums'], paddingHorizontal: 1 },
+  bottom: { paddingHorizontal: 22, paddingBottom: 14, alignItems: 'center', gap: 18 },
+  event: { color: '#C9C8D6', fontFamily: fonts.semibold, fontSize: 16, lineHeight: 22, textAlign: 'center', alignSelf: 'stretch' },
+  cheers: { alignSelf: 'stretch', height: 56, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
+  cheersPressed: { opacity: .88 },
+  cheersText: { color: '#0B0B0D', fontFamily: fonts.bold, fontSize: 15.5, lineHeight: 21 },
+  rocket: { position: 'absolute', width: 2.5, height: 18, borderRadius: 2 },
+  flash: { position: 'absolute', left: -40, top: -40, width: 80, height: 80, borderRadius: 40 },
+  spark: { position: 'absolute', left: -7, top: -1.25, width: 14, height: 2.5, borderRadius: 2 },
+  core: { position: 'absolute', left: -2, top: -2, width: 4, height: 4, borderRadius: 2 },
 });

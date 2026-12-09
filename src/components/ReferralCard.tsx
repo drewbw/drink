@@ -102,7 +102,7 @@ const s = StyleSheet.create({
   segment: { flex: 1, height: 4, borderRadius: 2, backgroundColor: colors.surfacePressed, overflow: 'hidden' },
   segmentFill: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: 2, backgroundColor: colors.ink, transformOrigin: 'left' },
   field: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 52, borderRadius: 16, backgroundColor: colors.surface, padding: 6, paddingLeft: 0, marginTop: 16 },
-  link: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 14 },
+  link: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
   linkText: { flexShrink: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 13.5 },
   linkTextDone: { flexShrink: 1, color: colors.ink, fontFamily: fonts.bold, fontSize: 13.5 },
   share: { minHeight: 40, borderRadius: 11, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16 },

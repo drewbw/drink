@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { isMarketEnabled } from '../lib/marketSwitch';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Reanimated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
@@ -26,7 +27,7 @@ export function PriceRingHost({ onView }: { onView: (productId?: string) => void
     if (!Notifications) return;
     const received = Notifications.addNotificationReceivedListener((notification) => {
       const data = notification.request.content.data as Record<string, unknown> | undefined;
-      if (!isRingtonePriceAlert(data) || AppState.currentState !== 'active') return;
+      if (!isRingtonePriceAlert(data) || AppState.currentState !== 'active' || !isMarketEnabled()) return;
       ringPriceAlert({ id: notification.request.identifier, productId: typeof data?.productId === 'string' ? data.productId : undefined, body: notification.request.content.body ?? '' });
     });
     // Leaving the app stops the ringing (the card is still there on return).

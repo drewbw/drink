@@ -126,7 +126,7 @@ const s = StyleSheet.create({
   copy: { flex: 1, minWidth: 0 },
   name: { color: colors.ink, fontFamily: fonts.bold, fontSize: 15 },
   for: { marginTop: 2, color: colors.muted, fontFamily: fonts.medium, fontSize: 12.5 },
-  got: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 16, backgroundColor: colors.surface },
+  got: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: colors.surface },
   gotText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   section: { marginTop: 28, paddingHorizontal: MY_BAR_GUTTER, color: colors.ink, fontFamily: fonts.bold, fontSize: 21, letterSpacing: -.6 },
   empty: { alignItems: 'center', gap: 8, paddingHorizontal: 40, paddingTop: 56 },

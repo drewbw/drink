@@ -125,7 +125,7 @@ const styles = StyleSheet.create({
   swatch: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   swatchEmpty: { borderWidth: 1, borderColor: colors.line, borderStyle: 'dashed' },
   swatchOn: { borderColor: colors.onInkLine },
-  label: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.35, marginTop: 11 },
+  label: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: -.35, marginTop: 12 },
   labelOn: { color: colors.ink },
   note: { color: colors.muted, fontFamily: fonts.regular, fontSize: 8.5, marginTop: 3 },
   noteOn: { color: colors.muted },

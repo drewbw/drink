@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
     minHeight: 62,
     borderRadius: 31,
     paddingLeft: 24,
-    paddingRight: 9,
+    paddingRight: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

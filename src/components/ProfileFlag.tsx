@@ -8,14 +8,19 @@ import { VerifiedBadge } from './VerifiedBadge';
 import { FLAG_ASSETS, FLAG_RATIOS } from '../lib/flagAssets';
 import { useReducedMotion } from '../lib/motionPreferences';
 
-/** A flat 2D flag with slightly rounded corners and a hairline edge so white flags still read. */
+/**
+ * A flat 2D flag: full-bleed artwork clipped to softly rounded corners, with a hairline stroke drawn
+ * on top of the flag's own edge (not around it), so white flags still read and no second line shows.
+ */
 export function FlagImage({ code, height = 14 }: { code: string; height?: number }) {
-  // Every flag keeps its own proportions (e.g. 2:1 for New Zealand), so nothing is ever cropped.
-  const width = Math.round(height * (FLAG_RATIOS[code] ?? 1.5));
+  // Exact 4:3 (not rounded) so the frame matches the artwork and nothing is cropped.
+  const width = height * (FLAG_RATIOS[code] ?? 4 / 3);
+  const radius = Math.max(2, Math.round(height * .18));
   const [failed, setFailed] = useState(false);
-  return <View accessible accessibilityLabel={`${code} flag`} style={[s.frame, { width, height, borderRadius: Math.max(2, height * .16) }]}>
+  return <View accessible accessibilityLabel={`${code} flag`} style={[s.frame, { width, height, borderRadius: radius }]}>
     {failed ? <Text allowFontScaling={false} style={[s.code, { fontSize: height * .58 }]}>{code}</Text>
-      : <Image source={FLAG_ASSETS[code] ?? { uri: flagImageUrl(code) }} style={{ width, height }} contentFit="fill" cachePolicy="memory-disk" onError={() => setFailed(true)} />}
+      : <Image source={FLAG_ASSETS[code] ?? { uri: flagImageUrl(code) }} style={StyleSheet.absoluteFill} contentFit="fill" cachePolicy="memory-disk" onError={() => setFailed(true)} />}
+    <View pointerEvents="none" style={[s.edge, { borderRadius: radius }]} />
   </View>;
 }
 
@@ -61,6 +66,7 @@ export function RevealFlag({ code, size, delay }: { code: string; size: number; 
 const s = StyleSheet.create({
   icons: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   marks: { flexDirection: 'row', alignItems: 'center', gap: NAME_MARK_GAP },
-  frame: { overflow: 'hidden', backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#00000026', alignItems: 'center', justifyContent: 'center' },
+  frame: { overflow: 'hidden', backgroundColor: '#EEECE6', alignItems: 'center', justifyContent: 'center' },
+  edge: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderWidth: StyleSheet.hairlineWidth, borderColor: '#0000002E' },
   code: { fontWeight: '700', color: '#55554F', includeFontPadding: false },
 });

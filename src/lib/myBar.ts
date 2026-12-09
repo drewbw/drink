@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ALCOHOL_CATALOG, MIXER_CATALOG, WATER_CATALOG } from './bar';
 import { getSessionUser } from './supabase';
 
@@ -167,6 +167,14 @@ export function useMyBar() {
   }, []);
   return state;
 }
+
+/**
+ * True while the bar has nothing on it (or hasn't loaded yet). Then "Need limes", "You need ..." and "one bottle away"
+ * mean nothing (every drink needs everything), so screens leave them out and just show the drinks.
+ */
+const subscribeBar = (listener: () => void) => { listeners.add(listener); void ensureLoaded(); return () => { listeners.delete(listener); }; };
+const barEmptyNow = () => !loaded || shelf.size === 0;
+export function useBarEmpty() { return useSyncExternalStore(subscribeBar, barEmptyNow, barEmptyNow); }
 
 /** Sign-out / account switch: the next read loads the new account's bar. */
 export function resetMyBar() { loaded = false; owner = null; shelf = new Set(); saved = new Set(); made = []; notify(); }

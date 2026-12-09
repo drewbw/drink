@@ -15,6 +15,7 @@ import { playSound } from '../lib/sounds';
 import { withTimeout } from '../lib/network';
 import { setShowPresence } from '../lib/presence';
 import { setPlatinumBadge, usePlatinum } from '../lib/platinum';
+import { useMarketEnabled } from '../lib/marketSwitch';
 import { getPriceCountry, PRICE_COUNTRIES, setPriceCountry, type PriceCountry } from '../lib/priceMarket';
 import { FlagImage } from '../components/ProfileFlag';
 import { setVolumeUnit, useVolumeUnit } from '../lib/units';
@@ -41,6 +42,7 @@ export function SettingsScreen({ navigation }: Props) {
   // Platinum members choose whether the blue diamond shows beside their name.
   const { platinum } = usePlatinum();
   const member = platinum?.active === true;
+  const marketOn = useMarketEnabled();
   const [priceCountry, setPriceCountryValue] = useState<PriceCountry | null>(null);
   const [savingCountry, setSavingCountry] = useState(false);
   const countryTouched = useRef(false);
@@ -173,7 +175,7 @@ export function SettingsScreen({ navigation }: Props) {
           </SpringPressable>
         </View>
       </View> : null}
-      {member ? <>
+      {member && marketOn ? <>
         <Text style={styles.section}>PRICE MARKET</Text>
         <View style={[styles.group, styles.choiceGroup]}>
           <Text style={styles.label}>Country</Text>
@@ -200,7 +202,7 @@ export function SettingsScreen({ navigation }: Props) {
         <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 8 }}>
           {(['ml', 'oz'] as const).map((option) => <SpringPressable key={option} accessibilityRole="radio" accessibilityLabel={option === 'ml' ? 'Millilitres' : 'Ounces'}
             accessibilityState={{ checked: volumeUnit === option }} onPress={() => setVolumeUnit(option)}
-            style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 16, backgroundColor: volumeUnit === option ? colors.ink : colors.canvas }}>
+            style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: volumeUnit === option ? colors.ink : colors.canvas }}>
             <Text style={{ color: volumeUnit === option ? colors.inverse : colors.ink, fontFamily: fonts.semibold, fontSize: 12 }}>{option === 'ml' ? 'mL' : 'oz'}</Text>
           </SpringPressable>)}
         </View>
@@ -211,7 +213,7 @@ export function SettingsScreen({ navigation }: Props) {
       <Text style={styles.section}>NOTIFICATIONS</Text>
       <View style={styles.group}>
         <SettingSwitch label="Push notifications" detail="Alerts on this phone, even when drink2 is closed." value={preferences.push_enabled} onChange={(value) => change('push_enabled', value)} disabled={saving} />
-        {CATEGORIES.map(({ key, label, detail }) => <SettingSwitch key={key} label={label} detail={detail} value={preferences[key]} onChange={(value) => change(key, value)} disabled={saving || !preferences.push_enabled} />)}
+        {CATEGORIES.filter(({ key }) => marketOn || key !== 'price_drops').map(({ key, label, detail }) => <SettingSwitch key={key} label={label} detail={detail} value={preferences[key]} onChange={(value) => change(key, value)} disabled={saving || !preferences.push_enabled} />)}
         <SettingSwitch label="Notification bell" detail="A soft glass bell. Turn off for silent alerts." value={preferences.notification_sound} onChange={(value) => change('notification_sound', value)} disabled={saving || !preferences.push_enabled} />
       </View>
       <Text style={styles.status}>{deviceStatus}</Text>

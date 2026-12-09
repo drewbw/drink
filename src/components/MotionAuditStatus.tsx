@@ -26,4 +26,4 @@ export function MotionAuditStatus({ nativeDriver, reduced }: { nativeDriver: boo
     <Text accessibilityLabel={`S25 check 2. ${nativeDriver ? 'UI thread' : 'Compatibility'} driver. ${status}. ${reduced ? 'Reduced motion enabled.' : ''}`} style={styles.text}>S25 check 2 · {nativeDriver ? 'UI thread' : 'Compatibility'} · {status}{reduced ? ' · Reduced' : ''}</Text>
   </View>;
 }
-const styles = StyleSheet.create({ badge: { position: 'absolute', right: 12, maxWidth: '94%', paddingHorizontal: 11, paddingVertical: 7, backgroundColor: '#18241F', borderRadius: 14, zIndex: 100, elevation: 100 }, text: { color: '#D4F4DF', fontSize: 11, fontWeight: '600' } });
+const styles = StyleSheet.create({ badge: { position: 'absolute', right: 12, maxWidth: '94%', paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#18241F', borderRadius: 14, zIndex: 100, elevation: 100 }, text: { color: '#D4F4DF', fontSize: 11, fontWeight: '600' } });

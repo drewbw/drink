@@ -161,9 +161,9 @@ export function StockUsageSlider({ value, disabled, onCommit }: { value: number;
 const styles = StyleSheet.create({
   control: { marginTop: 24, paddingTop: 20, paddingBottom: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, copy: { flex: 1 },
-  title: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink }, detail: { fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, color: colors.muted, marginTop: 5 },
+  title: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink }, detail: { fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, color: colors.muted, marginTop: 4 },
   toggle: { width: 40, height: 24, borderRadius: 12, padding: 3, backgroundColor: colors.line }, toggleOn: { backgroundColor: colors.ink }, thumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: colors.inverse },
-  retry: { minHeight: 44, justifyContent: 'center' }, rateBlock: { marginTop: 23 }, rateTitle: { fontFamily: fonts.medium, fontSize: 12, color: colors.ink }, value: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, fontVariant: ['tabular-nums'] },
+  retry: { minHeight: 44, justifyContent: 'center' }, rateBlock: { marginTop: 24 }, rateTitle: { fontFamily: fonts.medium, fontSize: 12, color: colors.ink }, value: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, fontVariant: ['tabular-nums'] },
   slider: { height: 44 }, sliderTouch: { height: 44, justifyContent: 'center' }, rail: { height: 4, borderRadius: 2, marginHorizontal: THUMB_SIZE / 2, backgroundColor: colors.line }, fill: { height: 4, backgroundColor: colors.ink, borderRadius: 2 },
   standardTick: { position: 'absolute', height: 8, width: 1, top: -2, backgroundColor: colors.muted },
   sliderThumb: { position: 'absolute', top: 11, width: THUMB_SIZE, height: THUMB_SIZE, borderRadius: THUMB_SIZE / 2, backgroundColor: colors.ink, borderWidth: 3, borderColor: colors.canvas },

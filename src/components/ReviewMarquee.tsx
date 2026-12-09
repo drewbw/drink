@@ -98,9 +98,9 @@ const styles = StyleSheet.create({
     width: CARD_WIDTH,
     borderRadius: 19,
     backgroundColor: colors.surface,
-    paddingHorizontal: 15,
-    paddingTop: 13,
-    paddingBottom: 13,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 12,
   },
   stars: { flexDirection: 'row', gap: 2 },
   quote: {

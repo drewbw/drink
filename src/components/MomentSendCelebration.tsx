@@ -41,12 +41,12 @@ export function MomentSendCelebration({ thumbnail, streak, onFinished }: { thumb
 }
 const s = StyleSheet.create({
   layer: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', zIndex: 20 },
-  postcard: { position: 'absolute', width: 180, height: 230, padding: 5, borderRadius: 25, backgroundColor: '#FFFFFF', overflow: 'hidden' },
+  postcard: { position: 'absolute', width: 180, height: 230, padding: 4, borderRadius: 25, backgroundColor: '#FFFFFF', overflow: 'hidden' },
   photo: { flex: 1, borderRadius: 21 }, center: { width: 88, height: 88, alignItems: 'center', justifyContent: 'center' },
   mark: { width: 88, height: 88, borderRadius: 44, backgroundColor: '#D6ECD9', alignItems: 'center', justifyContent: 'center' },
   ring: { position: 'absolute', width: 88, height: 88, borderRadius: 44, borderWidth: 1, borderColor: '#D6ECD9' },
   particle: { position: 'absolute', width: 7, height: 7, borderRadius: 4 },
   label: { position: 'absolute', top: '50%', marginTop: 64, alignItems: 'center', gap: 12 },
   sent: { fontFamily: fonts.semibold, fontSize: 30, letterSpacing: -1, color: '#FFFFFF' },
-  streak: { flexDirection: 'row', alignItems: 'center', gap: 5 }, streakText: { fontFamily: fonts.semibold, fontSize: 16, color: '#E6A66B' },
+  streak: { flexDirection: 'row', alignItems: 'center', gap: 4 }, streakText: { fontFamily: fonts.semibold, fontSize: 16, color: '#E6A66B' },
 });

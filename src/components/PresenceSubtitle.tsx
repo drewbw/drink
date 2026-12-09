@@ -25,6 +25,6 @@ export function PresenceSubtitle({ peerId, handle, style }: { peerId: string; ha
 
 const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: ONLINE, marginRight: 5 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: ONLINE, marginRight: 4 },
   online: { color: ONLINE },
 });

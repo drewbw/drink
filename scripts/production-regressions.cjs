@@ -772,7 +772,7 @@ async function test(name, run) {
     assert.equal(list().props.data[0].at(-1).request_id, '42');
     await act(async()=>tree.update(React.createElement(OrdersTab,{...props,requests:[]})));
     assert.equal(clearState(), true);
-    const empty=tree.root.findAllByType('AnimatedView').find((node)=>[].concat(node.props.style).some((style)=>style?.marginHorizontal===23)&&node.findAllByType('Text').some((text)=>text.children.includes('All clear')));
+    const empty=tree.root.findAllByType('AnimatedView').find((node)=>[].concat(node.props.style).some((style)=>style?.marginHorizontal===24)&&node.findAllByType('Text').some((text)=>text.children.includes('All clear')));
     assert.ok(empty);assert.equal(mounts,1);
     await act(async()=>tree.unmount()); assert.equal(unmounts,1);
   });
@@ -899,6 +899,7 @@ async function test(name, run) {
     const clockLib = sourceModule('src/lib/eventClock.ts', { './supabase': {} });
     const { NewYearCelebration } = sourceModule('src/components/NewYearCelebration.tsx', { ...common,
       'expo-status-bar': { StatusBar: 'StatusBar' },
+      'expo-haptics': { notificationAsync: async () => {}, NotificationFeedbackType: { Success: 1 } },
       '@react-native-async-storage/async-storage': { getItem: async (key) => storage.get(key) ?? null, setItem: async (key, value) => storage.set(key, value) },
       '../lib/eventClock': { ...clockLib, getEventClock: async () => ({ event_id: 'event', event_title: 'Night', time_zone: 'America/New_York', starts_at: new Date(midnight - 1000).toISOString(), server_time: new Date(midnight - 25).toISOString(), celebration_at: new Date(midnight).toISOString(), celebration_year: 2027 }) },
     }, { performance: globalThis.performance });

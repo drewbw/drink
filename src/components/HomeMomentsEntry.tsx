@@ -41,7 +41,7 @@ export function HomeMomentsEntry({ onPress }: { onPress: () => void }) {
 }
 const s = StyleSheet.create({
   // No side padding: the header spaces its icons by their drawn size, and hitSlop keeps the tap target wide.
-  button: { height: 44, flexDirection: 'row', gap: 5, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
-  badge: { minWidth: 20, minHeight: 20, paddingHorizontal: 5, borderRadius: 10, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  button: { height: 44, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
+  badge: { minWidth: 20, minHeight: 20, paddingHorizontal: 4, borderRadius: 10, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   count: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 11, fontVariant: ['tabular-nums'] },
 });

@@ -228,7 +228,7 @@ const s = StyleSheet.create({
   panelTitle: { flexShrink: 1, color: colors.ink, fontFamily: fonts.bold, fontSize: 22, letterSpacing: -.6 },
   retake: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 14 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  card: { flexGrow: 1, borderRadius: 22, alignItems: 'center', justifyContent: 'flex-end', paddingTop: 6, paddingBottom: 11, paddingHorizontal: 6, overflow: 'hidden' },
+  card: { flexGrow: 1, borderRadius: 22, alignItems: 'center', justifyContent: 'flex-end', paddingTop: 6, paddingBottom: 12, paddingHorizontal: 6, overflow: 'hidden' },
   cardOff: { backgroundColor: colors.surface },
   art: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   artOff: { opacity: .38 },

@@ -38,9 +38,9 @@ export function CocktailTile({ name, alcohol, mixer, tint, selected = false, out
 }
 
 const styles = StyleSheet.create({
-  ingredient: { width: 91, minHeight: 135, borderRadius: 17, backgroundColor: '#F6F5F0', padding: 8, paddingBottom: 11, borderWidth: 1.2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'space-between' },
-  compact: { minHeight: 108, paddingBottom: 9 }, ingredientOn: { borderColor: '#242422', backgroundColor: '#E7E6E2' },
-  row: { width: '100%', minHeight: 59, flexDirection: 'row', justifyContent: 'flex-start', gap: 5, paddingVertical: 5, paddingHorizontal: 5 }, rowName: { textAlign: 'left', flex: 1, fontSize: 11, marginTop: 0 },
+  ingredient: { width: 91, minHeight: 135, borderRadius: 17, backgroundColor: '#F6F5F0', padding: 8, paddingBottom: 12, borderWidth: 1.2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'space-between' },
+  compact: { minHeight: 108, paddingBottom: 8 }, ingredientOn: { borderColor: '#242422', backgroundColor: '#E7E6E2' },
+  row: { width: '100%', minHeight: 59, flexDirection: 'row', justifyContent: 'flex-start', gap: 4, paddingVertical: 4, paddingHorizontal: 4 }, rowName: { textAlign: 'left', flex: 1, fontSize: 11, marginTop: 0 },
   rowOn: { backgroundColor: colors.ink, borderColor: colors.ink, transform: [{ scale: .985 }] }, rowNameOn: { color: colors.inverse }, rowPick: { width: 20, height: 20, borderRadius: 10, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' },
   bottleStage: { alignItems: 'center', justifyContent: 'center' },
   ingredientName: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 3 }, nameOn: { fontFamily: fonts.semibold },

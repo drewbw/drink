@@ -16,8 +16,8 @@ export const COUNTRIES: Array<{ code: string; name: string }> = [
 
 const validCode = (code: string | null | undefined): code is string => Boolean(code && /^[A-Z]{2}$/.test(code));
 
-/** A flat 2D flag image for a country code (only the two-letter code is sent). */
-export const flagImageUrl = (code: string) => `https://flagcdn.com/w80/${code.toLowerCase()}.png`;
+/** Flat 4:3 flag for countries not bundled in assets/flags (same artwork set, so every flag matches). */
+export const flagImageUrl = (code: string) => `https://cdn.jsdelivr.net/gh/lipis/flag-icons@7.2.3/flags/4x3/${code.toLowerCase()}.svg`;
 
 /** The phone's region, e.g. "NZ" from "en-NZ". */
 export function deviceCountry() {

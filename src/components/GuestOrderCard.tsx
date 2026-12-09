@@ -103,7 +103,7 @@ const s = StyleSheet.create({
   track: { height: 5, borderRadius: 3, backgroundColor: '#EFEDE6', marginTop: 16, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 3, backgroundColor: '#E39B3B' },
   fillDone: { backgroundColor: colors.ink },
-  steps: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 7 },
+  steps: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
   step: { color: colors.faint, fontFamily: fonts.medium, fontSize: 10 },
   stepOn: { color: colors.ink },
   footer: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },

@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { RootStackParamList } from '../navigation/types';
-import { isSidePage } from './homeSwipe';
+import { PAGER, isSidePage } from './homeSwipe';
+import { getActivePanel, getPanelParams } from './pagerStrip';
+import { cachedMarketEnabled } from './marketSwitch';
 
 /**
  * Reopening the app where you left it: the pages above Home (Mix, Moments, a recipe, the price market, a profile…)
@@ -86,11 +88,25 @@ export async function takePageResume(userId: string): Promise<ResumeRoute[]> {
     lastSaved.delete(userId);
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
+    const market = await cachedMarketEnabled();
     const routes = parsed.flatMap((route) => {
       if (!route || typeof route !== 'object' || typeof (route as { name?: unknown }).name !== 'string') return [];
       const page = clean(route as { name: string; params?: object });
+      // A paused price market is never reopened.
+      if (page && !market && (page.name === 'PriceMarket' || page.name === 'PriceHistory')) return [];
       return page ? [page] : [];
     });
     return resumableRoutes({ index: routes.length, routes: [{ name: 'Home' }, ...routes] });
   } catch { return []; }
+}
+
+/**
+ * Android: Mix and Moments are panels of the Home strip, not routes, so the one showing is added in front of the
+ * pages above Home (as it would have been the first route above Home before).
+ */
+export function withStripPanel(routes: ResumeRoute[]): ResumeRoute[] {
+  const panel = PAGER ? getActivePanel() : 'Home';
+  if (panel === 'Home') return routes;
+  const page = clean({ name: panel, params: getPanelParams(panel) });
+  return page ? [page, ...routes].slice(0, MAX_DEPTH) : routes;
 }

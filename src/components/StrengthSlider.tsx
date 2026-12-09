@@ -133,7 +133,7 @@ const styles = StyleSheet.create({
   title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   value: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 30, letterSpacing: -1.2, fontVariant: ['tabular-nums'] }, percent: { fontSize: 16, color: colors.muted, letterSpacing: 0 },
   description: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 16 },
-  controls: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 7 },
+  controls: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
   step: { width: 44, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas }, stepText: { color: colors.ink, fontSize: 22, fontFamily: fonts.medium },
   slider: { flex: 1, height: 52 }, touch: { height: 52, justifyContent: 'center' },
   rail: { height: 6, marginHorizontal: THUMB / 2, borderRadius: 3, backgroundColor: colors.line }, fill: { height: 6, borderRadius: 3, backgroundColor: colors.ink },
@@ -141,6 +141,6 @@ const styles = StyleSheet.create({
   thumb: { position: 'absolute', top: 12, width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: colors.canvas, borderWidth: 2, borderColor: colors.ink, alignItems: 'center', justifyContent: 'center', elevation: 2, shadowColor: colors.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: .12, shadowRadius: 4 },
   thumbActive: { transform: [{ scale: 1.12 }] },
   scale: { flexDirection: 'row', justifyContent: 'space-between', marginHorizontal: 64, marginTop: -3, marginBottom: 10 }, scaleText: { fontFamily: fonts.medium, fontSize: 9, color: colors.muted },
-  presets: { flexDirection: 'row', gap: 6 }, preset: { flex: 1, minHeight: 48, paddingHorizontal: 4, paddingVertical: 7, gap: 2, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas, borderWidth: 1, borderColor: 'transparent' },
+  presets: { flexDirection: 'row', gap: 6 }, preset: { flex: 1, minHeight: 48, paddingHorizontal: 4, paddingVertical: 8, gap: 2, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas, borderWidth: 1, borderColor: 'transparent' },
   presetSelected: { borderColor: colors.ink }, presetText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 11 }, presetTextSelected: { color: colors.ink, fontFamily: fonts.semibold }, presetPercent: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9 }, disabled: { opacity: .4 },
 });

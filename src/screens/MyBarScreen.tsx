@@ -42,8 +42,7 @@ export function MyBarScreen({ navigation }: Props) {
   const feed = useMemo(() => ready ? buildFeed({ ...latest.current, salt, category }) : [], [ready, stocked, rated, salt, category]);
 
   const close = () => slideHomeFromMoments(navigation);
-  // The navigation object changes each time Mix is parked and opened again (SwipePage); the feed reads it through a
-  // ref so that never re-renders every card.
+  // The feed reads navigation through a ref, so a new navigation object never re-renders every card.
   const nav = useRef(navigation); nav.current = navigation;
   const open = useCallback((key: string) => nav.current.navigate('Cocktail', { key }), []);
   const ask = () => {
@@ -190,7 +189,7 @@ const s = StyleSheet.create({
   tileLabel: { color: colors.ink, fontFamily: fonts.medium, fontSize: 12.5 },
   chipRow: { flexGrow: 0, marginTop: 28 },
   chips: { gap: 8, paddingHorizontal: MY_BAR_GUTTER },
-  chip: { minHeight: 36, paddingHorizontal: 16, paddingVertical: 7, borderRadius: 18, justifyContent: 'center', backgroundColor: colors.surface },
+  chip: { minHeight: 36, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, justifyContent: 'center', backgroundColor: colors.surface },
   chipOn: { backgroundColor: colors.ink },
   chipText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13.5 },
   chipTextOn: { color: colors.inverse },

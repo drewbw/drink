@@ -19,9 +19,9 @@ export function RecentOrders({ orders, onPick }: { orders: RecentOrder[]; onPick
 }
 const styles = StyleSheet.create({
   section: { marginTop: 12, marginBottom: 6 },
-  row: { gap: 7, paddingBottom: 2 },
+  row: { gap: 8, paddingBottom: 2 },
   shortcut: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, paddingVertical: 8, width: 216, minHeight: 78, borderRadius: 20, backgroundColor: colors.surface },
-  thumbnail: { width: 50, height: 60, borderRadius: 14, backgroundColor: colors.canvas, alignItems: 'center', justifyContent: 'center' }, copy: { flex: 1 }, ingredients: { fontFamily: fonts.regular, color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 5 },
+  thumbnail: { width: 50, height: 60, borderRadius: 14, backgroundColor: colors.canvas, alignItems: 'center', justifyContent: 'center' }, copy: { flex: 1 }, ingredients: { fontFamily: fonts.regular, color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 4 },
   name: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11, flexShrink: 1 },
   pressed: { opacity: .7, transform: [{ scale: .98 }] },
 });

@@ -244,7 +244,7 @@ const x = StyleSheet.create({
     position: 'absolute', minWidth: 170, borderRadius: 14, backgroundColor: '#FFFFFFF2', overflow: 'hidden',
     shadowColor: '#000', shadowOpacity: .14, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 6,
   },
-  actionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 18, paddingHorizontal: 15, height: 44 },
+  actionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 18, paddingHorizontal: 16, height: 44 },
   actionText: { fontSize: 15.5, color: colors.ink },
   actionDestructive: { color: DESTRUCTIVE },
   actionLine: { height: StyleSheet.hairlineWidth, backgroundColor: '#D6D7DB' },

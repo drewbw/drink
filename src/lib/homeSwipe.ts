@@ -6,18 +6,13 @@ import { scheduleOnRN } from 'react-native-worklets';
 /**
  * Mix · Home · Moments as one pager (Android), finger-driven from end to end.
  *
- * Mix (the 'MyBar' route) lives just off the left edge of Home and Moments just off the right. Both routes are
- * transparent modals with no native animation, so Home stays drawn underneath and nothing native ever takes over:
- * each page's position is a shared value the finger writes directly on the UI thread, and a spring carries on from
- * the finger's own velocity when it lifts.
- *
- * Every pan in the pager (Home's, Mix's and Moments' own) runs the same model (usePagerPan): a touch grabs the pager
- * wherever it is, mid-spring included, and moves it from there in whichever direction the finger goes, straight
- * through Home to the far page if it keeps going. Nothing waits for a spring to finish or for a route to change, so
- * Home → Mix → Home → Moments can be swiped as fast as a hand can move. Routes follow the motion from the JS thread:
- * a page's route is opened the moment the finger starts revealing it, and taken out again (parked as a preloaded
- * route, still mounted, see SwipePage) once it has settled off screen with no finger on the pager.
- * iOS keeps its system push (and the short commit-then-push below).
+ * The three are panels of one strip inside the Home screen (HomeScreen's HomeStrip, lib/pagerStrip): Mix just off
+ * the left edge of Home, Moments just off the right. Each side panel's position is a shared value the finger writes
+ * directly on the UI thread, and a spring carries on from the finger's own velocity when it lifts. A touch grabs the
+ * strip wherever it is, mid-spring included, and moves it in whichever direction the finger goes, straight through
+ * Home to the far panel if it keeps going. Nothing is opened, closed or rebuilt along the way, so Home → Mix → Home
+ * → Moments can be swiped as fast as a hand can move.
+ * iOS keeps Mix and Moments as routes with the system push (and the short commit-then-push below).
  */
 export const PAGER = Platform.OS === 'android';
 
@@ -43,12 +38,6 @@ export const SWIPE = {
 /** A soft, slightly under-damped return for a swipe that didn't commit: settles, never snaps. */
 export const SWIPE_RETURN_SPRING = { damping: 19, stiffness: 230, mass: .8 } as const;
 
-/** 0..1 drag progress toward the commit point (iOS). */
-export function swipeProgress(dx: number) {
-  'worklet';
-  return Math.min(1, Math.abs(dx) / SWIPE.commit);
-}
-
 /** Whether a release (not yet committed) should still go: a quick flick in the drag's direction (iOS). */
 export function swipeCommitsOnRelease(dx: number, vx: number) {
   'worklet';
@@ -63,24 +52,8 @@ export function isSidePage(name: string): name is SidePage {
 /** Where each page sits: 0 = fully on screen, 1 = fully off its side (My Bar left, Moments right). */
 export const myBarOffset = makeMutable(1);
 export const momentsOffset = makeMutable(1);
-export const pageOffset: Record<SidePage, typeof momentsOffset> = { MyBar: myBarOffset, Moments: momentsOffset };
 /** -1: the page lives off the left edge; 1: off the right. */
 export const PAGE_SIDE: Record<SidePage, -1 | 1> = { MyBar: -1, Moments: 1 };
-/** A finger is on the pager (any of its pans is active). Routes are never taken out from under it. */
-export const pagerHeld = makeMutable(false);
-/**
- * A page sliding itself out ahead of a held removal (back arrow, system back, a tap on Home). The pager leaves it
- * alone (it can't be grabbed back, it is about to go), but still moves the other page, so Moments can be swiped in
- * while Mix is still on its way out.
- */
-export const pageLeaving: Record<SidePage, typeof pagerHeld> = { MyBar: makeMutable(false), Moments: makeMutable(false) };
-/**
- * The routes above Home are only Mix / Moments, so a page's own swipe may carry on through Home to the other page.
- * False while a page was opened over some other screen: then it only ever moves itself. Kept by Home.
- */
-export const pagerLinked = makeMutable(true);
-/** How far Home drifts the other way as a page covers it (iOS-style parallax). */
-export const PARALLAX = .28;
 /**
  * Every settle of a page: critically damped (ratio 1.0) and clamped, so it carries on from the finger's speed and
  * never overshoots the edge. Half way in ~55ms, 90% in ~130ms, done in ~240ms from rest (a flick lands sooner).
@@ -96,35 +69,31 @@ export function pageCommits(progress: number, velocity: number) {
   return progress >= SWIPE.halfway;
 }
 
-/**
- * JS-side state of each page's route, as the pager left it:
- *  - 'driving': a swipe opened it and it hasn't settled yet (it must not animate itself in when it mounts);
- *  - 'cancelled': it settled off screen and still has to go: a swipe that let go before it ever landed (it leaves,
- *    quietly, straight away or the moment it has mounted), or a page waiting under the other one to be parked with it;
- *  - 'idle': anything else.
- * Route-change sounds are muted only while a page is 'driving'.
- */
-export const pagePhase: Record<SidePage, 'idle' | 'driving' | 'cancelled'> = { MyBar: 'idle', Moments: 'idle' };
-/** Each mounted page's way out once it has settled off screen (registered by SwipePage while its route is in the stack). */
-export const pageClosers: Partial<Record<SidePage, () => void>> = {};
+/** Told whenever a page comes to rest, on screen (true) or off it (the Android strip tracks the showing panel). */
+export const pageRestListeners = new Set<(name: SidePage, onScreen: boolean) => void>();
+
+/** Told the moment a swipe is let go with where the pager is headed: -1 Mix, 0 Home, 1 Moments. */
+export const pagerReleaseListeners = new Set<(target: -1 | 0 | 1) => void>();
+function pagerReleased(target: -1 | 0 | 1) {
+  pagerReleaseListeners.forEach((listener) => listener(target));
+}
 
 /** A page came to rest fully on screen. */
-export function pageLanded(name: SidePage) {
-  pagePhase[name] = 'idle';
+function pageLanded(name: SidePage) {
+  pageRestListeners.forEach((listener) => listener(name, true));
 }
-/** A page came to rest fully off screen: its route can go (the page checks it is still off and nobody holds it). */
-export function pageSettledOff(name: SidePage) {
-  if (pagePhase[name] === 'driving') pagePhase[name] = 'cancelled';
-  pageClosers[name]?.();
+/** A page came to rest fully off screen. */
+function pageSettledOff(name: SidePage) {
+  pageRestListeners.forEach((listener) => listener(name, false));
 }
 
 /** Swipes between Home, My Bar and Moments have no haptic (by request). Kept as a no-op for callers. */
 export function swipeTick() {}
 
 let quietUntil = 0;
-/** No route-change sound while a swipe is opening a page, or as a let-go swipe puts it away again. */
+/** No route-change sound for a moment (a Mix / Moments link redirecting into the strip). */
 export function pageTransitionIsQuiet() {
-  return pagePhase.MyBar === 'driving' || pagePhase.Moments === 'driving' || Date.now() < quietUntil;
+  return Date.now() < quietUntil;
 }
 export function quietPageTransition(ms = 600) { quietUntil = Date.now() + ms; }
 
@@ -144,61 +113,35 @@ function settlePage(name: SidePage, target: 0 | 1, velocity: number) {
 }
 
 /**
- * The pager's pan, for Home and for each page. Position p runs from -1 (Mix) through 0 (Home) to 1 (Moments) and
- * is read straight from the two pages' offsets when the touch is claimed, so a grab never jumps, whatever is in
- * flight. The finger moves p 1:1; on release it goes to the next page in the direction of a flick, or past
- * SWIPE.halfway of the way to it, else back, carrying the finger's speed.
- * `open` runs (JS) the first time a drag starts revealing a page, so its route is in place under the finger.
+ * The strip's pan. Position p runs from -1 (Mix) through 0 (Home) to 1 (Moments) and is read straight from the two
+ * panels' offsets when the touch is claimed, so a grab never jumps, whatever is in flight. The finger moves p 1:1; on
+ * release it goes to the next panel in the direction of a flick, or past SWIPE.halfway of the way to it, else back,
+ * carrying the finger's speed.
  */
-export function usePagerPan({ owner, enabled = true, activeOffsetX, open }: {
-  /** Home moves both pages; a page moves itself, and the other page too while the pager is linked. */
-  owner: 'Home' | SidePage;
-  enabled?: boolean;
-  activeOffsetX: [number, number];
-  open: (name: SidePage) => void;
-}) {
+export function usePagerPan({ enabled = true, activeOffsetX }: { enabled?: boolean; activeOffsetX: [number, number] }) {
   const { width } = useWindowDimensions();
   const active = useSharedValue(false);
-  const movesBar = useSharedValue(false);
-  const movesMoments = useSharedValue(false);
   const start = useSharedValue(0);
   const grabX = useSharedValue(0);
   const lastX = useSharedValue(0);
   const position = useSharedValue(0);
-  const opened = useSharedValue(0);
 
   const drag = (translationX: number) => {
     'worklet';
     lastX.value = translationX;
-    // A page that has just started leaving on its own (system back mid-drag) is let go.
-    if (movesBar.value && pageLeaving.MyBar.value) movesBar.value = false;
-    if (movesMoments.value && pageLeaving.Moments.value) movesMoments.value = false;
-    const lo = movesBar.value ? -1 : 0;
-    const hi = movesMoments.value ? 1 : 0;
-    const p = Math.min(hi, Math.max(lo, start.value - (translationX - grabX.value) / width));
+    const p = Math.min(1, Math.max(-1, start.value - (translationX - grabX.value) / width));
     position.value = p;
-    if (movesBar.value) {
-      const bar = p < 0 ? 1 + p : 1;
-      myBarOffset.value = bar;
-      if (bar < 1 && !(opened.value & 1)) { opened.value = opened.value | 1; scheduleOnRN(open, 'MyBar'); }
-    }
-    if (movesMoments.value) {
-      const moments = p > 0 ? 1 - p : 1;
-      momentsOffset.value = moments;
-      if (moments < 1 && !(opened.value & 2)) { opened.value = opened.value | 2; scheduleOnRN(open, 'Moments'); }
-    }
+    myBarOffset.value = p < 0 ? 1 + p : 1;
+    momentsOffset.value = p > 0 ? 1 - p : 1;
   };
 
   const settle = (velocityX: number) => {
     'worklet';
     if (!active.value) return;
     active.value = false;
-    pagerHeld.value = false;
     const p = position.value;
-    const lo = movesBar.value ? -1 : 0;
-    const hi = movesMoments.value ? 1 : 0;
-    const below = Math.max(lo, Math.floor(p));
-    const above = Math.min(hi, Math.ceil(p));
+    const below = Math.max(-1, Math.floor(p));
+    const above = Math.min(1, Math.ceil(p));
     // px/s toward Moments (a finger moving left).
     const toward = -velocityX;
     let target = below;
@@ -214,12 +157,11 @@ export function usePagerPan({ owner, enabled = true, activeOffsetX, open }: {
           : (into >= .5 ? above : below);
       }
     }
+    scheduleOnRN(pagerReleased, target as -1 | 0 | 1);
     // Page widths per second; only the page the pager is currently inside carries the finger's speed.
     const speed = toward / width;
-    if (movesBar.value) settlePage('MyBar', target < 0 ? 0 : 1, p < 0 ? speed : 0);
-    else if (!pageLeaving.MyBar.value && myBarOffset.value > .999) scheduleOnRN(pageSettledOff, 'MyBar');
-    if (movesMoments.value) settlePage('Moments', target > 0 ? 0 : 1, p > 0 ? -speed : 0);
-    else if (!pageLeaving.Moments.value && momentsOffset.value > .999) scheduleOnRN(pageSettledOff, 'Moments');
+    settlePage('MyBar', target < 0 ? 0 : 1, p < 0 ? speed : 0);
+    settlePage('Moments', target > 0 ? 0 : 1, p > 0 ? -speed : 0);
   };
 
   return usePanGesture({
@@ -229,27 +171,15 @@ export function usePagerPan({ owner, enabled = true, activeOffsetX, open }: {
     maxPointers: 1,
     cancelsJSResponder: true,
     onActivate: (event) => {
-      const leftBar = pageLeaving.MyBar.value;
-      const leftMoments = pageLeaving.Moments.value;
-      // Both pages on screen at once (a link opened one over the other): a page's swipe moves only itself.
-      const stacked = !leftBar && !leftMoments && myBarOffset.value < .999 && momentsOffset.value < .999;
-      const linked = owner === 'Home' || (pagerLinked.value && !stacked);
-      const bar = (owner !== 'Moments' || linked) && !leftBar;
-      const moments = (owner !== 'MyBar' || linked) && !leftMoments;
-      movesBar.value = bar;
-      movesMoments.value = moments;
-      if (!bar && !moments) return;
       // Caught mid-spring: stop it right where it is.
-      if (bar) cancelAnimation(myBarOffset);
-      if (moments) cancelAnimation(momentsOffset);
-      const p = (bar ? myBarOffset.value - 1 : 0) + (moments ? 1 - momentsOffset.value : 0);
+      cancelAnimation(myBarOffset);
+      cancelAnimation(momentsOffset);
+      const p = (myBarOffset.value - 1) + (1 - momentsOffset.value);
       start.value = p;
       position.value = p;
       grabX.value = event.translationX;
       lastX.value = event.translationX;
-      opened.value = 0;
       active.value = true;
-      pagerHeld.value = true;
     },
     onUpdate: (event) => {
       if (active.value) drag(event.translationX);

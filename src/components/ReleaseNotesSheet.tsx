@@ -86,7 +86,7 @@ const styles = StyleSheet.create({
   label: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 0.9, textTransform: 'uppercase', marginTop: 22, marginBottom: 6 },
   list: { flexGrow: 0, flexShrink: 1 },
   listContent: { paddingBottom: 2 },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 7 },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 8 },
   bullet: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.faint, marginTop: 8 },
   note: { flex: 1, color: colors.ink, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20 },
   actions: { marginTop: 18 },

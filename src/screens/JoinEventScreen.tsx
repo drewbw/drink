@@ -158,7 +158,7 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 38, paddingBottom: 28 },
   eyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.5 },
   title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 40, lineHeight: 56, letterSpacing: -1.8, marginTop: 14 },
-  scanButton: { minHeight: 82, borderRadius: 23, backgroundColor: colors.surface, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', marginTop: 30 },
+  scanButton: { minHeight: 82, borderRadius: 23, backgroundColor: colors.surface, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', marginTop: 30 },
   scanIcon: { width: 50, height: 50, borderRadius: 17, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   scanCopy: { flex: 1, marginLeft: 14 },
   scanTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },

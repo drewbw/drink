@@ -1,4 +1,4 @@
-// Bundled 4:3 flags (each one designed for that shape), so they render instantly, compactly and are never cropped or stretched.
+// Bundled flat 4:3 flags (each one designed for that shape, full-bleed so the frame edge is the flag edge), so they render instantly, crisply and are never cropped or stretched.
 export const FLAG_ASSETS: Record<string, number> = {
   AR: require('../../assets/flags/ar.png'),
   AU: require('../../assets/flags/au.png'),

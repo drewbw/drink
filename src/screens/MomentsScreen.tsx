@@ -241,13 +241,12 @@ export function MomentsScreen({ navigation, route }: Props) {
     firstNavigation.current = false;
     if (navigation.isFocused()) return;
     prefetchedAt.current = Date.now();
-    // Parked again (Android: swiped back to Home, still mounted, see SwipePage): kept just as it was, and a swipe
-    // back within 30s lands on it without reloading.
+    // Built off screen (Android: the Home strip builds Moments beside Home; iOS: a preload): fetch once now, so the
+    // first swipe to it lands on a ready feed.
     if (!first) return;
     handledIntent.current = `${route.params?.postId ?? ''}:${route.params?.refreshKey ?? ''}`;
     initialPost.current = route.params?.postId;
     void refreshRef.current(); void loadMeta();
-    // Mount, and each time it is parked (its navigation becomes the preloaded placeholder).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigation]);
   useEffect(() => {
@@ -420,7 +419,8 @@ export function MomentsScreen({ navigation, route }: Props) {
   // continuous, with Home already in place underneath (see SwipePage).
   return <SwipePage name="Moments" navigation={navigation} enabled={!modalOpen} onClose={() => slideHomeFromMoments(navigation)}>
   <Animated.View style={[s.screen, immersive && s.screenDark]}>
-    <StatusBar style={immersive ? "light" : "dark"} />
+    {/* Built beside Home in the Android strip: only sets the status bar while it is the page showing. */}
+    <StatusBar style={immersive && focused ? "light" : "dark"} />
     <View style={s.feed} onLayout={(event) => setHeight(Math.max(0, Math.round(event.nativeEvent.layout.height)))}>
       {newMoments && mode === 'feed' ? <Pressable accessibilityRole="button" onPress={() => void refresh()} style={[s.newMoments, { top: headerHeight + 14 }]}><Ionicons name="arrow-up" size={13} color={colors.ink} /><Text style={s.newMomentsText}>New moments</Text></Pressable> : null}
       {height > 0 && posts.length ? (mode === 'library' ? archivePost ? <Animated.View style={{ flex: 1, transform: [{ scale: detailReveal }] }}>{renderCard({ item: archivePost })}</Animated.View> : <MomentGallery topInset={headerHeight} bottomInset={dockClearance} initialOffset={galleryOffset.current} onOffset={rememberGalleryOffset} posts={posts} refreshing={refreshing} onRefresh={() => void refresh()} onMore={() => { if (more) void refresh(true); }} onOpen={(post) => { setCurrent(post.id); setArchivePostId(post.id); }} /> : <MomentFeedPager ref={list} pageHeight={pageStride} ItemSeparatorComponent={pageSeparator} headerHeight={headerHeight} reduced={reduced} enabled={focused && active && !modalOpen} onSwipeStart={beginScroll} data={posts} renderItem={renderCard} keyExtractor={(post) => post.id} contentContainerStyle={{ paddingTop: 0 }} progressViewOffset={headerHeight} bounces={false} overScrollMode="never" showsVerticalScrollIndicator={false} initialNumToRender={2} maxToRenderPerBatch={2} windowSize={5} removeClippedSubviews={false} onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={{ itemVisiblePercentThreshold: 85 }} getItemLayout={(_data, index) => ({ length: height, offset: pageStride * index, index })} onEndReachedThreshold={.6} onEndReached={() => { if (more) void refresh(true); }} refreshing={refreshing} onRefresh={() => void refresh()} ListFooterComponent={loadingPage.current && more ? <ActivityIndicator color="#FFFFFF" style={{ height: 38 }} /> : undefined} />) : loading ? <View style={s.empty}><ActivityIndicator color={immersive ? '#FFFFFF' : colors.ink} /></View> : <View style={s.empty}>
@@ -626,11 +626,11 @@ const s = StyleSheet.create({
   streak: { flexDirection: 'row', gap: 4, alignItems: 'center' },
   streakText: { fontFamily: fonts.semibold, fontSize: 14, color: '#9B6238' },
   feed: { flex: 1, minHeight: 0, overflow: 'hidden' },
-  empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 35 },
+  empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 36 },
   emptyTitle: { fontFamily: fonts.medium, color: colors.muted, fontSize: 18, letterSpacing: -.5, marginTop: 20, textAlign: 'center' },
   emptyAction: { minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center', marginTop: 16 },
   emptyActionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 15 },
-  newMoments: { position: 'absolute', top: 14, alignSelf: 'center', zIndex: 5, backgroundColor: '#FFFFFF', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 6, elevation: 3 },
+  newMoments: { position: 'absolute', top: 14, alignSelf: 'center', zIndex: 5, backgroundColor: '#FFFFFF', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 6, elevation: 3 },
   newMomentsText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
   page: { width: '100%' },
   card: { flex: 1, overflow: 'hidden', backgroundColor: INK },
@@ -646,12 +646,12 @@ const s = StyleSheet.create({
   iconShadow: { textShadowColor: '#00000099', textShadowRadius: 6, textShadowOffset: { width: 0, height: 1 } },
   emoji: { fontSize: 27, lineHeight: 34 },
   authorCopy: { flexShrink: 1, minWidth: 0 },
-  authorLine: { flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 },
+  authorLine: { flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 },
   authorTime: { color: '#FFFFFF99', fontFamily: fonts.medium, fontSize: 11, marginTop: 1 },
   senderSlot: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
   senderGroup: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', borderRadius: 24, backgroundColor: '#00000045' },
   senderAvatar: { width: 40, height: 44, alignItems: 'flex-start', justifyContent: 'center', marginRight: 6 },
-  author: { flexDirection: 'row', alignItems: 'center', gap: 9, maxWidth: '100%', minHeight: 44 },
+  author: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '100%', minHeight: 44 },
   authorName: { flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, color: '#FFFFFF' },
   moreButton: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
   archiveBack: { position: 'absolute', left: 10, zIndex: 6, width: 44, height: 44, borderRadius: 22, backgroundColor: '#00000045', justifyContent: 'center', alignItems: 'center' },

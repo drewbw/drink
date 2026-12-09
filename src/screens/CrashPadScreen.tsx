@@ -704,8 +704,8 @@ const styles = StyleSheet.create({
   contactCallText: { color: colors.inverse },
   pencil: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   addressField: { minHeight: 120, borderRadius: 18, backgroundColor: colors.surface, paddingLeft: 14, paddingRight: 10, flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 4 },
-  addressInput: { flex: 1, minHeight: 120, maxHeight: 200, color: colors.ink, fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, paddingTop: 13, paddingBottom: 13, textAlignVertical: 'top' },
-  clear: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.canvas, alignItems: 'center', justifyContent: 'center', marginTop: 11 },
+  addressInput: { flex: 1, minHeight: 120, maxHeight: 200, color: colors.ink, fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, paddingTop: 12, paddingBottom: 12, textAlignVertical: 'top' },
+  clear: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.canvas, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
 
   // Sections + cards
   sectionHead: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
@@ -750,7 +750,7 @@ const styles = StyleSheet.create({
 
   // Sheets
   sheetLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4, marginTop: 18 },
-  sheetHint: { color: colors.faint, fontFamily: fonts.regular, fontSize: 10, marginTop: 5, marginBottom: 10 },
+  sheetHint: { color: colors.faint, fontFamily: fonts.regular, fontSize: 10, marginTop: 4, marginBottom: 10 },
   titleInput: { minHeight: 52, borderBottomWidth: 1, borderBottomColor: colors.ink, color: colors.ink, fontFamily: fonts.medium, fontSize: 17, paddingVertical: 10 },
   save: { minHeight: 56, borderRadius: 19, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   saveText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },

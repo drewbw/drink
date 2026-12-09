@@ -7,6 +7,7 @@ import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
+import { useMarketEnabled } from '../lib/marketSwitch';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { IconButton, SpringPressable } from '../components/Motion';
 import { PlatinumBadge } from '../components/PlatinumBadge';
@@ -43,6 +44,7 @@ const formatDate = (iso: string) => {
 
 export function PlatinumScreen({ navigation }: Props) {
   const { platinum, refresh } = usePlatinum();
+  const marketOn = useMarketEnabled();
   const [price, setPrice] = useState(PLATINUM_FALLBACK_PRICE);
   const [busy, setBusy] = useState<'buy' | 'restore' | null>(null);
   const [name, setName] = useState('');
@@ -181,7 +183,7 @@ export function PlatinumScreen({ navigation }: Props) {
       <Animated.View entering={FadeIn.delay(240).duration(380)}>
         <Text style={s.sectionLabel}>{member ? 'INCLUDED' : 'WHAT YOU GET'}</Text>
         <View style={s.list}>
-          {PERKS.map((perk, index) => <Fragment key={perk.title}>
+          {PERKS.filter((perk) => marketOn || perk.title !== 'Price market').map((perk, index) => <Fragment key={perk.title}>
             {index ? <View style={s.rule} /> : null}
             <View style={s.perk}>
               <View style={s.perkIcon}>{perk.icon === 'platinum' ? <PlatinumBadge size={17} /> : <Ionicons color={colors.ink} name={perk.icon} size={18} />}</View>
@@ -283,7 +285,7 @@ const s = StyleSheet.create({
   content: { paddingHorizontal: 24, paddingBottom: 32, width: '100%', maxWidth: 560, alignSelf: 'center' },
   capture: { marginTop: 12, marginBottom: 14, borderRadius: 20, backgroundColor: 'transparent' },
   cardActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  cardAction: { minHeight: 46, borderRadius: 999, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  cardAction: { minHeight: 46, borderRadius: 999, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   cardActionText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13.5 },
   pitch: { alignItems: 'center', marginTop: 14 },
   pitchTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 22, letterSpacing: -.7 },
@@ -301,7 +303,7 @@ const s = StyleSheet.create({
   rowAction: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14 },
   note: { color: colors.faint, fontFamily: fonts.regular, fontSize: 11.5, lineHeight: 17, marginTop: 10 },
   dock: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 8, backgroundColor: colors.canvas, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
-  primary: { minHeight: 56, borderRadius: 999, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
+  primary: { minHeight: 56, borderRadius: 999, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   busy: { opacity: .7 },
   primaryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 15 },
   dockLinks: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 40, marginTop: 4 },

@@ -20,6 +20,6 @@ const styles = StyleSheet.create({
   body: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30, paddingBottom: 90 },
   title: { fontFamily: fonts.medium, fontSize: 28, color: colors.ink, letterSpacing: -1 },
   message: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 21, color: colors.muted, textAlign: 'center', marginTop: 12, marginBottom: 24 },
-  retry: { borderRadius: 18, paddingVertical: 17, paddingHorizontal: 30, backgroundColor: colors.ink },
+  retry: { borderRadius: 18, paddingVertical: 16, paddingHorizontal: 30, backgroundColor: colors.ink },
   retryText: { fontFamily: fonts.semibold, color: colors.inverse, fontSize: 13 },
 });

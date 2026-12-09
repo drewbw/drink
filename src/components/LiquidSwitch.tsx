@@ -84,7 +84,7 @@ export function LiquidSwitch({ label, icon, value, onChange, description }: { la
 }
 
 const styles = StyleSheet.create({
-  row: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  row: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 12 },
   pressed: { opacity: .85 },
   label: { flex: 1, fontFamily: fonts.medium, color: colors.ink, fontSize: 13 },
   copy: { flex: 1, minWidth: 0 },

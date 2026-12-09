@@ -77,7 +77,7 @@ export function HomeFriendRequests({ onProfile, onAll }: { onProfile: (profileId
 const styles = StyleSheet.create({
   section: { marginBottom: 20 }, heading: { fontFamily: fonts.semibold, fontSize: 12, color: colors.ink, marginBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 62, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
-  person: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 10 },
+  person: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
   avatar: { width: 34, height: 34, borderRadius: 12, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }, image: { width: '100%', height: '100%' }, initial: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 12 },
   copy: { flex: 1, minWidth: 0 }, name: { fontFamily: fonts.medium, color: colors.ink, fontSize: 12 }, handle: { fontFamily: fonts.regular, color: colors.muted, fontSize: 10, marginTop: 2 }, action: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }, accept: { backgroundColor: colors.ink }, busy: { opacity: .45 },
   more: { minHeight: 44, justifyContent: 'center' }, moreText: { fontFamily: fonts.medium, color: colors.muted, fontSize: 11 }, retry: { minHeight: 44, justifyContent: 'center' }, retryText: { fontFamily: fonts.regular, color: colors.muted, fontSize: 11 },

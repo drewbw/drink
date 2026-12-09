@@ -9,6 +9,6 @@ export function FulfilmentPicker({ value, onChange, disabled }: { value: Fulfilm
   </View>;
 }
 const styles = StyleSheet.create({
-  row: { marginBottom: 13, gap: 9 }, label: { fontFamily: fonts.semibold, fontSize: 8, letterSpacing: .9, color: colors.muted }, optional: { fontFamily: fonts.regular, color: colors.faint, letterSpacing: 0 },
-  choices: { flexDirection: 'row', gap: 7 }, choice: { paddingHorizontal: 16, paddingVertical: 10, minHeight: 38, borderRadius: 20, backgroundColor: colors.surface }, selected: { backgroundColor: colors.ink }, text: { fontFamily: fonts.medium, color: colors.muted, fontSize: 11 }, selectedText: { color: colors.inverse },
+  row: { marginBottom: 12, gap: 8 }, label: { fontFamily: fonts.semibold, fontSize: 8, letterSpacing: .9, color: colors.muted }, optional: { fontFamily: fonts.regular, color: colors.faint, letterSpacing: 0 },
+  choices: { flexDirection: 'row', gap: 8 }, choice: { paddingHorizontal: 16, paddingVertical: 10, minHeight: 38, borderRadius: 20, backgroundColor: colors.surface }, selected: { backgroundColor: colors.ink }, text: { fontFamily: fonts.medium, color: colors.muted, fontSize: 11 }, selectedText: { color: colors.inverse },
 });

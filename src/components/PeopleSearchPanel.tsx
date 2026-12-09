@@ -11,7 +11,7 @@ export function PeopleSearchPanel({ search, children, showResults = true }: { se
   </View>;
 }
 const styles = StyleSheet.create({
-  panel: { marginTop: 27, borderRadius: 20, backgroundColor: colors.surface, overflow: 'hidden' },
+  panel: { marginTop: 28, borderRadius: 20, backgroundColor: colors.surface, overflow: 'hidden' },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginHorizontal: 16 },
   results: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 6 },
 });

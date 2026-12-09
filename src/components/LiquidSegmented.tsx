@@ -158,6 +158,6 @@ export function LiquidSegmented<T extends string>({ options, value, onChange, ac
 const styles = StyleSheet.create({
   track: { flexDirection: 'row', backgroundColor: colors.surface, overflow: 'hidden' },
   thumb: { position: 'absolute' }, option: { flex: 1, alignItems: 'center', justifyContent: 'center', minWidth: 0, paddingVertical: 3 },
-  copy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, width: '100%', paddingHorizontal: 2 }, vertical: { flexDirection: 'column', gap: 3 },
+  copy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, width: '100%', paddingHorizontal: 2 }, vertical: { flexDirection: 'column', gap: 3 },
   text: { flexShrink: 1, textAlign: 'center', fontFamily: fonts.semibold },
 });

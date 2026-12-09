@@ -44,4 +44,4 @@ export function MarketSparkline({ points, color = '#087F5B', height = 78, showRa
     {showRange ? <View style={s.range}><Text style={s.label}>{date(first.at)} · {money(first.cents)}</Text><Text style={s.label}>{date(latest.at)} · {money(latest.cents)}</Text></View> : null}
   </View>;
 }
-const s = StyleSheet.create({ range: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 7 }, label: { fontFamily: fonts.medium, fontSize: 11, color: '#7D8781' } });
+const s = StyleSheet.create({ range: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 8 }, label: { fontFamily: fonts.medium, fontSize: 11, color: '#7D8781' } });

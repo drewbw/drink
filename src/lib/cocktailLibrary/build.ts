@@ -63,7 +63,7 @@ export function drink(
   key: string, name: string, taste: string, glass: GlassKey, liquid: string,
   level: [1 | 2 | 3, number, Strength], flavour: [Score, Score, Score, Score, Score],
   ingredients: Ingredient[], method: string[], garnish: string | null, description: string,
-  extra?: { category?: DrinkCategory; look?: DrinkLook; variantOf?: string; variant?: string },
+  extra?: Pick<Cocktail, 'category' | 'look' | 'variantOf' | 'variant' | 'story' | 'tips' | 'pairing' | 'twists' | 'prep' | 'batch'>,
 ): Cocktail {
   const [difficulty, minutes, strength] = level;
   const [sweet, sour, bitter, boozy, fresh] = flavour;

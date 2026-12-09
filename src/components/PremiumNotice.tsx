@@ -2,15 +2,19 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { claimShowcase, finishShowcase, POPUP_SHOWCASE, showcaseTurn } from '../lib/devShowcase';
 import { useCallback, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { SheetGrip, SmoothModal } from './SmoothModal';
+import { SpringPressable } from './Motion';
+import { PlatinumBadgeReveal } from './PlatinumBadge';
+import type { RootStackParamList } from '../navigation/types';
 import { getDialog } from '../lib/dialogs';
 import { isAnyModalPresented } from '../lib/motionActivity';
 import { getSessionUser } from '../lib/supabase';
 import { colors, fonts } from '../theme';
+import { useMarketEnabled } from '../lib/marketSwitch';
 
 // Bump the version to show a future announcement to everyone again.
 const SEEN_KEY = 'drink2:premium-notice-v1:';
@@ -23,7 +27,8 @@ const TICK_MS = 125;
 
 /** "Attention": a one-time slide-up announcement of the Premium plan, shown once per account on this device. */
 export function PremiumNotice() {
-  const navigation = useNavigation();
+  const marketOn = useMarketEnabled();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
   const [visible, setVisible] = useState(false);
   const userId = useRef<string | null>(null);
@@ -67,34 +72,63 @@ export function PremiumNotice() {
     if (userId.current) void AsyncStorage.setItem(SEEN_KEY + userId.current, String(Date.now())).catch(() => undefined);
   };
 
+  const seePlatinum = () => {
+    close();
+    navigation.navigate('Platinum');
+  };
+
   return <SmoothModal motion="sheet" scrimColor={colors.scrim} onRequestClose={close} statusBarTranslucent visible={visible}>
     <View style={s.host}>
       <Pressable accessibilityLabel="Close" onPress={close} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 10 }]}>
+      <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 14 }]}>
         <SheetGrip style={s.grip} />
-        <View style={s.badge}><Ionicons name="diamond-outline" size={24} color={colors.inverse} /></View>
+
+        {/* Mounted with the sheet so the diamond's light catches the crown each time it opens. */}
+        <View style={s.diamond}>{visible ? <PlatinumBadgeReveal delay={260} size={52} /> : null}</View>
+
         <Text accessibilityRole="header" style={s.title}>Introducing Platinum</Text>
-        <Text style={s.body}>
-          Keeping drink2 running costs more every month. To keep the app fast, reliable and improving, we’ve introduced Platinum for our newest top features.
-        </Text>
-        <Text style={s.thanks}>Thank you for being part of drink2.</Text>
-        <Pressable accessibilityRole="button" onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined); close(); }} style={({ pressed }) => [s.button, pressed && s.buttonPressed]}>
-          <Text style={s.buttonText}>Close</Text>
-        </Pressable>
+
+        <View style={s.features}>
+          {FEATURES.filter((feature) => marketOn || feature.title !== 'Price market').map((feature) => <View key={feature.title} style={s.feature}>
+            <Ionicons color={colors.ink} name={feature.icon} size={22} />
+            <Text style={s.featureTitle}>{feature.title}</Text>
+          </View>)}
+        </View>
+
+        <View style={s.actions}>
+          <SpringPressable accessibilityRole="button" onPress={close} scaleTo={.97} containerStyle={s.action} style={[s.button, s.buttonQuiet]}>
+            <Text style={[s.buttonText, s.buttonQuietText]}>Close</Text>
+          </SpringPressable>
+          <SpringPressable accessibilityRole="button" onPress={seePlatinum} scaleTo={.97} containerStyle={s.action} style={s.button}>
+            <Text style={s.buttonText}>See Platinum</Text>
+          </SpringPressable>
+        </View>
       </View>
     </View>
   </SmoothModal>;
 }
 
+// What Platinum unlocks today; keep in step with the perks on the Platinum page.
+const FEATURES: { icon: keyof typeof Ionicons.glyphMap; title: string }[] = [
+  { icon: 'mic-outline', title: 'Voice to drink' },
+  { icon: 'trending-up-outline', title: 'Price market' },
+  { icon: 'scan-outline', title: 'AI bar scan' },
+  { icon: 'podium-outline', title: 'Global leaderboard' },
+];
+
 const s = StyleSheet.create({
   host: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 24, paddingTop: 10, backgroundColor: colors.canvas },
-  grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 22 },
-  badge: { alignSelf: 'center', width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, marginTop: 6 },
-  title: { color: colors.ink, fontFamily: fonts.bold, fontSize: 27, lineHeight: 34, letterSpacing: -.9, textAlign: 'center', marginTop: 20 },
-  body: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 12, paddingHorizontal: 6 },
-  thanks: { color: colors.ink, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, textAlign: 'center', marginTop: 14 },
-  button: { height: 54, borderRadius: 999, marginTop: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },
-  buttonPressed: { opacity: .86 },
-  buttonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 15 },
+  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 22, paddingTop: 10, backgroundColor: colors.canvas },
+  grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 24 },
+  diamond: { alignSelf: 'center', width: 52, height: 52 },
+  title: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 28, lineHeight: 36, letterSpacing: -.6, textAlign: 'center', marginTop: 20 },
+  features: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 26 },
+  feature: { flexBasis: '47%', flexGrow: 1, minHeight: 104, borderRadius: 20, padding: 16, gap: 14, justifyContent: 'space-between', backgroundColor: colors.surface },
+  featureTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 15, lineHeight: 21 },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 24 },
+  action: { flex: 1 },
+  button: { height: 56, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },
+  buttonQuiet: { backgroundColor: colors.surface },
+  buttonQuietText: { color: colors.ink },
+  buttonText: { color: colors.inverse, fontFamily: fonts.bold, fontSize: 15.5, lineHeight: 21 },
 });

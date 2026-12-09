@@ -22,6 +22,8 @@ export function goHomeSafely(navigation: Navigation) {
 
 /** A right swipe dismisses Moments toward the right and reveals the actual Home route. */
 export function slideHomeFromMoments(navigation: Navigation & { popTo?: (name: 'Home') => void; replace?: (name: 'Home') => void }) {
+  // Android: Mix and Moments are panels of the Home strip; their goBack slides it home (components/PagerPanel).
+  if ('stripPanel' in navigation) { navigation.goBack(); return; }
   const state = navigation.getState?.();
   if (state?.routes.slice(0, state.index).some((route) => route.name === 'Home') && navigation.popTo) navigation.popTo('Home');
   else if (state?.index === 0 && state.routeNames.includes('Home') && navigation.replace) navigation.replace('Home');

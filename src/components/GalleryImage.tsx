@@ -33,6 +33,6 @@ export function PhotoSelectionMark({ selected }: { selected: boolean }) {
   return <View pointerEvents="none" style={[styles.mark, selected && styles.markOn]}>{selected ? <Ionicons name="checkmark" size={18} color="#FFFFFF" /> : null}</View>;
 }
 const styles = StyleSheet.create({
-  frame: { overflow: 'hidden', backgroundColor: colors.surface, borderRadius: 14 }, failure: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 7 }, label: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10 }, loading: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF44' },
+  frame: { overflow: 'hidden', backgroundColor: colors.surface, borderRadius: 14 }, failure: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 8 }, label: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10 }, loading: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF44' },
   mark: { position: 'absolute', right: 10, top: 10, width: 27, height: 27, borderRadius: 14, backgroundColor: '#11110F33', borderColor: '#FFFFFF', borderWidth: 2, alignItems: 'center', justifyContent: 'center' }, markOn: { backgroundColor: colors.ink, shadowColor: '#11110F', shadowOffset: { width: 0, height: 2 }, shadowOpacity: .2, shadowRadius: 4, elevation: 3 },
 });

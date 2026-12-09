@@ -9,7 +9,7 @@ import { isLiquidBottle, LiquidBottle } from './LiquidBottle';
 import { ShelfArtwork } from './ShelfArtwork';
 import { SpringPressable } from './Motion';
 import type { Suggestion } from '../lib/cocktails';
-import { setInMyBar, toggleSaved, type BarShelfItem } from '../lib/myBar';
+import { setInMyBar, toggleSaved, type BarShelfItem, useBarEmpty } from '../lib/myBar';
 import type { FeedRail } from '../lib/mixFeed';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { colors, fonts } from '../theme';
@@ -37,13 +37,15 @@ function tileColour(hex: string) {
   return `#${rgb.map((c, i) => Math.round(SURFACE[i] + (c - SURFACE[i]) * amount).toString(16).padStart(2, '0')).join('')}`;
 }
 
-const spoken = ({ cocktail, missing }: Suggestion) => `${cocktail.name}. ${cocktail.taste.replace(/ · /g, ', ')}. ${needLabel(missing)}.`;
+const spoken = ({ cocktail, missing }: Suggestion, empty = false) => `${cocktail.name}. ${cocktail.taste.replace(/ · /g, ', ')}.${empty ? '' : ` ${needLabel(missing)}.`}`;
 
 type DetailMode = 'status' | 'taste' | 'both';
 
 /** The quiet line under a drink: its taste, what you still need ("Ready" in green), or both. Wraps rather than cutting off what you need. */
-function Detail({ suggestion, mode, style }: { suggestion: Suggestion; mode: DetailMode; style?: StyleProp<TextStyle> }) {
+function Detail({ suggestion, mode: asked, style }: { suggestion: Suggestion; mode: DetailMode; style?: StyleProp<TextStyle> }) {
   const { cocktail, missing } = suggestion;
+  // With an empty bar, "Need 4" says nothing: show what the drink tastes like instead.
+  const mode = useBarEmpty() ? 'taste' : asked;
   const status = <Text style={missing.length ? null : s.ready}>{needLabel(missing)}</Text>;
   return <Text style={[s.detail, style]}>
     {mode === 'taste' ? cocktail.taste : mode === 'status' ? status : <>{cocktail.taste}{'  ·  '}{status}</>}
@@ -79,11 +81,12 @@ export function SaveButton({ cocktailKey, saved }: { cocktailKey: string; saved:
 
 /** Today's pick: the drink large on its tile with its liquid moving, then its name, taste and what you need. */
 export const TodayCard = memo(function TodayCard({ suggestion, saved, live, onOpen }: { suggestion: Suggestion; saved: boolean; live: boolean; onOpen: (key: string) => void }) {
+  const empty = useBarEmpty();
   const { cocktail } = suggestion;
   return <View style={s.section}>
     <SectionHead title="Today’s pick" />
     <View style={s.todaySlot}>
-      <SpringPressable accessibilityRole="button" accessibilityLabel={`Today’s pick: ${spoken(suggestion)}`} scaleTo={.985} onPress={() => onOpen(cocktail.key)}>
+      <SpringPressable accessibilityRole="button" accessibilityLabel={`Today’s pick: ${spoken(suggestion, empty)}`} scaleTo={.985} onPress={() => onOpen(cocktail.key)}>
         <View style={[s.todayArt, { backgroundColor: tileColour(cocktail.liquid) }]}><CocktailGlass cocktail={cocktail} height={TODAY_ART - 24} live={live} /></View>
         <View style={s.todayCaption}>
           <Text style={s.todayName}>{cocktail.name}</Text>
@@ -98,8 +101,9 @@ export const TodayCard = memo(function TodayCard({ suggestion, saved, live, onOp
 
 /** A row of the "For you" list: a small tile, the name, and taste with what you need. */
 const FeedRow = memo(function FeedRow({ suggestion, onOpen }: { suggestion: Suggestion; onOpen: (key: string) => void }) {
+  const empty = useBarEmpty();
   const { cocktail } = suggestion;
-  return <SpringPressable accessibilityRole="button" accessibilityLabel={spoken(suggestion)} scaleTo={.98} onPress={() => onOpen(cocktail.key)} style={s.row}>
+  return <SpringPressable accessibilityRole="button" accessibilityLabel={spoken(suggestion, empty)} scaleTo={.98} onPress={() => onOpen(cocktail.key)} style={s.row}>
     <View style={[s.thumb, { backgroundColor: tileColour(cocktail.liquid) }]}><CocktailGlass cocktail={cocktail} height={THUMB - 6} /></View>
     <View style={s.rowCopy}>
       <Text style={s.rowName}>{cocktail.name}</Text>
@@ -119,8 +123,9 @@ export function FeedList({ title, items, onOpen }: { title: string; items: { sug
 }
 
 const RailCard = memo(function RailCard({ suggestion, mode, onOpen }: { suggestion: Suggestion; mode: DetailMode; onOpen: (key: string) => void }) {
+  const empty = useBarEmpty();
   const { cocktail } = suggestion;
-  return <SpringPressable accessibilityRole="button" accessibilityLabel={spoken(suggestion)} scaleTo={.97} onPress={() => onOpen(cocktail.key)} containerStyle={s.card}>
+  return <SpringPressable accessibilityRole="button" accessibilityLabel={spoken(suggestion, empty)} scaleTo={.97} onPress={() => onOpen(cocktail.key)} containerStyle={s.card}>
     <View style={[s.cardArt, { backgroundColor: tileColour(cocktail.liquid) }]}><CocktailGlass cocktail={cocktail} height={CARD_ART - 24} /></View>
     {/* Names wrap in full: the row grows to its longest name, so every card's art still lines up. */}
     <Text style={s.cardName}>{cocktail.name}</Text>
@@ -146,6 +151,7 @@ export const FeedRailView = memo(function FeedRailView({ rail, onOpen, onMore }:
 
 /** One bottle away, as one tidy row. Add fills the bottle, then puts it in your bar; the rest shows the drinks it opens up. */
 export const UnlockCard = memo(function UnlockCard({ item, drinks, onSeeAll }: { item: BarShelfItem; drinks: Suggestion[]; onSeeAll: () => void }) {
+  const empty = useBarEmpty();
   const [added, setAdded] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
@@ -156,6 +162,8 @@ export const UnlockCard = memo(function UnlockCard({ item, drinks, onSeeAll }: {
     timer.current = setTimeout(() => setInMyBar([item.key], true), 1300);
   };
   const count = `${drinks.length} ${drinks.length === 1 ? 'drink' : 'drinks'}`;
+  // With nothing in the bar, every bottle is "one away" from something: the section means nothing yet.
+  if (empty) return null;
   return <View style={s.section}>
     <SectionHead title="One bottle away" action="See drinks" actionLabel={`See the ${count} ${item.name} unlocks`} onAction={onSeeAll} />
     <View style={s.unlock}>

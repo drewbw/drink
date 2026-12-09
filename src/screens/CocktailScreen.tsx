@@ -9,6 +9,9 @@ import Reanimated, {
   Easing, FadeIn, FadeInDown, FadeInRight, FadeOutLeft, useAnimatedStyle, useSharedValue, withDelay, withTiming,
 } from 'react-native-reanimated';
 import { CocktailGlass } from '../components/CocktailGlass';
+import { LiquidProgress } from '../components/LiquidProgress';
+import { SafeMakeStage } from '../components/make/MakeStage';
+import { STAGE_H, STAGE_W } from '../components/make/contract';
 import { ShelfArtwork } from '../components/ShelfArtwork';
 import { isLiquidBottle, LiquidBottle } from '../components/LiquidBottle';
 import { RatingStars, STAR_GOLD } from '../components/RatingStars';
@@ -16,13 +19,15 @@ import { SmoothModal } from '../components/SmoothModal';
 import { SpringPressable } from '../components/Motion';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { categoryOf, COCKTAIL_BY_KEY, DIFFICULTY, hasIngredient, missingFor, VARIANTS, wash, type Cocktail, type Flavour, type Ingredient } from '../lib/cocktails';
-import { logMade, MY_BAR_ITEMS, setInMyBar, toggleSaved, useMyBar } from '../lib/myBar';
+import { logMade, MY_BAR_ITEMS, setInMyBar, toggleSaved, useMyBar, useBarEmpty } from '../lib/myBar';
 import { rateCocktail, useCocktailRatings } from '../lib/cocktailRatings';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Cocktail'>;
 const GUTTER = 20;
+/** Height of the guided mode's art area. */
+const ART_H = 236;
 const TASTES: { key: keyof Flavour; label: string; emoji: string }[] = [
   { key: 'sweet', label: 'Sweet', emoji: '🍬' }, { key: 'sour', label: 'Sour', emoji: '🍋' }, { key: 'bitter', label: 'Bitter', emoji: '🌿' },
   { key: 'boozy', label: 'Boozy', emoji: '🔥' }, { key: 'fresh', label: 'Fresh', emoji: '🧊' },
@@ -77,6 +82,7 @@ export function CocktailScreen({ navigation, route }: Props) {
 
   const missing = missingFor(cocktail, bar);
   const ready = missing.length === 0;
+  const barEmpty = useBarEmpty();
   const isSaved = saved.has(cocktail.key);
   const tint = cocktail.liquid;
   const accent = strongTint(tint);
@@ -111,11 +117,11 @@ export function CocktailScreen({ navigation, route }: Props) {
         </View>
       </LinearGradient>
 
-      {/* Can I make it right now? */}
-      <Reanimated.View entering={enter(0)} style={[s.ready, ready ? s.readyOn : s.readyOff]}>
+      {/* Can I make it right now? Only worth saying once there's something in the bar: with nothing, it would list everything. */}
+      {barEmpty ? null : <Reanimated.View entering={enter(0)} style={[s.ready, ready ? s.readyOn : s.readyOff]}>
         <View style={[s.readyIcon, ready && s.readyIconOn]}><Ionicons name={ready ? 'checkmark' : 'basket-outline'} size={17} color={ready ? colors.inverse : colors.ink} /></View>
         <Text style={[s.readyText, ready && s.readyTextOn]}>{ready ? 'You’ve got everything for this' : `You need ${listNames(missingNames)}`}</Text>
-      </Reanimated.View>
+      </Reanimated.View>}
 
       <Reanimated.Text entering={enter(1)} style={s.lead}>{cocktail.description}</Reanimated.Text>
 
@@ -164,6 +170,16 @@ export function CocktailScreen({ navigation, route }: Props) {
         </View> : null}
       </Reanimated.View>
 
+      {cocktail.prep?.length ? <View style={s.section}>
+        <Text accessibilityRole="header" style={s.heading}>Before you start</Text>
+        <View style={s.noteCard}>
+          {cocktail.prep.map((item, index) => <View key={index} style={[s.prepRow, index > 0 && s.twistRule]}>
+            <Ionicons name="checkmark-circle-outline" size={20} color={accent} style={s.tipIcon} />
+            <Text style={s.prepText}><Measured text={item} style={s.stepAmount} /></Text>
+          </View>)}
+        </View>
+      </View> : null}
+
       <Reanimated.View entering={enter(5)} style={s.section}>
         <Text accessibilityRole="header" style={s.heading}>How to make it</Text>
         <View style={s.glassRow}>
@@ -175,6 +191,48 @@ export function CocktailScreen({ navigation, route }: Props) {
           <Text style={s.stepText}><Measured text={step} style={s.stepAmount} /></Text>
         </View>)}
       </Reanimated.View>
+
+      {cocktail.tips?.length ? <View style={s.section}>
+        <Text accessibilityRole="header" style={s.heading}>Bartender tips</Text>
+        {cocktail.tips.map((tip, index) => <View key={index} style={[s.tip, { backgroundColor: wash(tint, .16) }]}>
+          <Ionicons name="bulb-outline" size={19} color={accent} style={s.tipIcon} />
+          <Text style={s.tipText}><Measured text={tip} style={s.stepAmount} /></Text>
+        </View>)}
+      </View> : null}
+
+      {cocktail.twists?.length ? <View style={s.section}>
+        <Text accessibilityRole="header" style={s.heading}>Try a twist</Text>
+        <View style={s.noteCard}>
+          {cocktail.twists.map((twist, index) => {
+            const split = twist.indexOf(': ');
+            return <View key={index} style={[s.twist, index > 0 && s.twistRule]}>
+              {split > 0 ? <><Text style={s.twistName}>{twist.slice(0, split)}</Text><Text style={s.twistText}>{twist.slice(split + 2)}</Text></>
+                : <Text style={s.twistText}>{twist}</Text>}
+            </View>;
+          })}
+        </View>
+      </View> : null}
+
+      {cocktail.batch ? <View style={s.section}>
+        <Text accessibilityRole="header" style={s.heading}>Make a batch</Text>
+        <View style={[s.noteCard, s.pairing, { backgroundColor: wash(tint, .16) }]}>
+          <Ionicons name="people-outline" size={21} color={accent} style={s.tipIcon} />
+          <Text style={s.pairingText}><Measured text={cocktail.batch} style={s.stepAmount} /></Text>
+        </View>
+      </View> : null}
+
+      {cocktail.story ? <View style={s.section}>
+        <Text accessibilityRole="header" style={s.heading}>The story</Text>
+        <View style={s.noteCard}><Text style={s.storyText}>{cocktail.story}</Text></View>
+      </View> : null}
+
+      {cocktail.pairing ? <View style={s.section}>
+        <Text accessibilityRole="header" style={s.heading}>Enjoy it with</Text>
+        <View style={[s.noteCard, s.pairing]}>
+          <Text style={s.pairingEmoji}>🍽️</Text>
+          <Text style={s.pairingText}>{cocktail.pairing}</Text>
+        </View>
+      </View> : null}
 
       {/* Made it already? One tap to rate it for everyone. */}
       <View style={[s.madeCard, { backgroundColor: wash(tint, .2) }]}>
@@ -253,7 +311,10 @@ function Pill({ on, tint, delay, reduced }: { on: boolean; tint: string; delay: 
 
 /** An ingredient as a card: its bottle (full when it's in your bar), the amount, and one tap to add it if you're missing it. */
 function IngredientCard({ ingredient, bar, width }: { ingredient: Ingredient; bar: Set<string>; width: number }) {
-  const owned = hasIngredient(ingredient, bar);
+  const barEmpty = useBarEmpty();
+  const inBar = hasIngredient(ingredient, bar);
+  // With nothing in the bar yet, don't mark everything as missing: show each ingredient plainly, bottles full.
+  const owned = inBar || barEmpty;
   const staple = ingredient.key === null;
   // Show the bottle you actually have when a stand-in covers it.
   const shown = ingredient.key ? [ingredient.key, ...(ingredient.alt ?? [])].find((key) => bar.has(key)) ?? ingredient.key : null;
@@ -280,7 +341,7 @@ function IngredientCard({ ingredient, bar, width }: { ingredient: Ingredient; ba
     {addable ? <View style={s.addBadge}><Ionicons name="add" size={14} color={colors.inverse} /></View> : null}
   </>;
   const style = [s.ingredient, { width }, owned && item ? { backgroundColor: wash(item.tint, .24) } : addable ? s.ingredientMissing : s.ingredientStaple];
-  if (!addable) return <View accessible accessibilityLabel={`${ingredient.amount} ${ingredient.name}${owned && item ? ', in your bar' : ''}`} style={style}>{body}</View>;
+  if (!addable) return <View accessible accessibilityLabel={`${ingredient.amount} ${ingredient.name}${inBar && item ? ', in your bar' : ''}`} style={style}>{body}</View>;
   return <Pressable accessibilityRole="button" accessibilityLabel={`${ingredient.amount} ${ingredient.name}. Not in your bar. Add ${item.name} to your bar`}
     onPress={() => { void Haptics.selectionAsync().catch(() => undefined); setInMyBar([item.key], true); }} style={({ pressed }) => [...style, pressed && s.pressed]}>
     {body}
@@ -313,15 +374,13 @@ function MakeMode({ cocktail, visible, onClose, onRate }: { cocktail: Cocktail; 
   return <SmoothModal visible={visible} motion="screen" onRequestClose={onClose}>
     <LinearGradient colors={[wash(tint, .5), wash(tint, .16), colors.canvas]} locations={[0, .45, .8]} style={[s.makeScreen, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 18 }]}>
       <View style={s.makeTop}>
-        <View style={s.progress}>
-          {steps.map((_, step) => <View key={step} style={s.progressTrack}>
-            <View style={[s.progressFill, { backgroundColor: colors.ink, width: step < index || done ? '100%' : step === index ? '50%' : '0%' }]} />
-          </View>)}
-        </View>
+        <LiquidProgress count={steps.length} index={done ? steps.length : index} colour={accent} track="#11110F1A" />
         <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={10} onPress={onClose} style={s.makeClose}><Ionicons name="close" size={22} color={colors.ink} /></Pressable>
       </View>
 
-      <View style={s.makeArt}><CocktailGlass cocktail={cocktail} height={done ? 232 : 178} live={visible} /></View>
+      {/* The stage is wider than it is tall: it takes the art area's height unless the screen is too narrow for it. Its
+          tools and bottles reach up into the space above, so it sits beneath the top bar. */}
+      <View style={s.makeArt}><SafeMakeStage cocktail={cocktail} step={index} active={visible} height={Math.min(ART_H, (width - GUTTER * 2) * STAGE_H / STAGE_W)} /></View>
 
       {/* Long steps take a smaller size to fit above the buttons; anything still too long scrolls instead of running under them. */}
       <View style={s.makeBody} onLayout={(event) => setRoom(event.nativeEvent.layout.height)}>
@@ -389,7 +448,7 @@ const s = StyleSheet.create({
   variants: { marginTop: 22 },
   variantsLabel: { marginHorizontal: GUTTER + 4, marginBottom: 10, color: colors.muted, fontFamily: fonts.semibold, fontSize: 13 },
   variantRow: { gap: 8, paddingHorizontal: GUTTER },
-  variant: { minHeight: 36, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 18, justifyContent: 'center', backgroundColor: colors.surface },
+  variant: { minHeight: 36, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, justifyContent: 'center', backgroundColor: colors.surface },
   variantOn: { backgroundColor: colors.ink },
   variantText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
   variantTextOn: { color: colors.inverse },
@@ -437,6 +496,21 @@ const s = StyleSheet.create({
   stepText: { flex: 1, paddingTop: 6, color: colors.ink, fontFamily: fonts.medium, fontSize: 16, lineHeight: 24 },
   stepAmount: { fontFamily: fonts.extraBold },
 
+  tip: { flexDirection: 'row', gap: 12, marginBottom: 10, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 22 },
+  tipIcon: { marginTop: 2 },
+  tipText: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 15.5, lineHeight: 23 },
+  noteCard: { paddingHorizontal: 18, paddingVertical: 16, borderRadius: 24, backgroundColor: colors.surface },
+  twist: { paddingVertical: 10 },
+  twistRule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
+  twistName: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 15.5, letterSpacing: -.2 },
+  twistText: { marginTop: 3, color: colors.muted, fontFamily: fonts.medium, fontSize: 14.5, lineHeight: 21 },
+  prepRow: { flexDirection: 'row', gap: 12, paddingVertical: 10 },
+  prepText: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 15.5, lineHeight: 23 },
+  storyText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15.5, lineHeight: 24 },
+  pairing: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  pairingEmoji: { fontSize: 22, marginTop: 1 },
+  pairingText: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 15.5, lineHeight: 23 },
+
   madeCard: { alignItems: 'center', marginHorizontal: GUTTER, marginTop: 30, paddingTop: 22, paddingBottom: 14, borderRadius: 26 },
   madeTitle: { alignSelf: 'stretch', paddingHorizontal: 16, color: colors.ink, fontFamily: fonts.extraBold, fontSize: 20, letterSpacing: -.5, textAlign: 'center' },
   stars: { flexDirection: 'row', marginTop: 8 },
@@ -449,12 +523,10 @@ const s = StyleSheet.create({
   makeText: { flexShrink: 1, color: colors.inverse, fontFamily: fonts.bold, fontSize: 17, letterSpacing: -.2 },
 
   makeScreen: { flex: 1, paddingHorizontal: GUTTER },
-  makeTop: { flexDirection: 'row', alignItems: 'center', gap: 14, height: 48 },
-  progress: { flex: 1, flexDirection: 'row', gap: 6 },
-  progressTrack: { flex: 1, height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: '#11110F1A' },
-  progressFill: { height: 6, borderRadius: 3 },
+  makeTop: { flexDirection: 'row', alignItems: 'center', gap: 14, height: 48, zIndex: 2, elevation: 0 },
   makeClose: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFFC7' },
-  makeArt: { alignItems: 'center', justifyContent: 'flex-end', height: 236, marginTop: 8 },
+  // No negative zIndex: on Android it sends the stage behind the screen's gradient. The top bar sits above it instead.
+  makeArt: { alignItems: 'center', justifyContent: 'flex-end', height: ART_H, marginTop: 8 },
   makeBody: { flex: 1, marginTop: 26 },
   // Wider than the text by a little, so the last letter of a full line isn't cut at the scroll view's edge.
   makeScroll: { marginHorizontal: -8 },

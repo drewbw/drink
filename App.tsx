@@ -3,8 +3,10 @@ import { captureInstallReferral, onReferralRedeemed, parseReferralLink, redeemPe
 import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
-import { PAGER, isSidePage, pageOffset, pageTransitionIsQuiet } from './src/lib/homeSwipe';
-import { resumableRoutes, savePageResume, takePageResume, type ResumeRoute } from './src/lib/pageResume';
+import { PAGER, isSidePage, pageTransitionIsQuiet, quietPageTransition } from './src/lib/homeSwipe';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { resumableRoutes, savePageResume, takePageResume, withStripPanel, type ResumeRoute } from './src/lib/pageResume';
+import { showPanel, subscribeStrip } from './src/lib/pagerStrip';
 import { createNavigationContainerRef, NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { Session } from '@supabase/supabase-js';
@@ -19,6 +21,7 @@ import { ShoppingScreen } from './src/screens/ShoppingScreen';
 import { MomentCameraScreen } from './src/screens/MomentCameraScreen';
 import { MomentWidgetSync } from './src/components/MomentWidgetSync';
 import { PriceRingHost } from './src/components/PriceRingHost';
+import { isMarketEnabled } from './src/lib/marketSwitch';
 import { PresenceHeartbeat } from './src/lib/presence';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
@@ -90,13 +93,20 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 const screenLayout = ({ children, navigation }: { children: React.ReactNode; navigation: { isFocused: () => boolean; addListener: (event: 'focus' | 'blur', callback: () => void) => () => void } }) => <ScreenMotionScope navigation={navigation}>{children}</ScreenMotionScope>;
 // Android gets the iOS-style push: the new page glides over while the old one drifts back, rather than a flat slide.
 const DEFAULT_PUSH = Platform.OS === 'android' ? 'ios_from_right' as const : 'slide_from_right' as const;
-// Android: Mix and Moments are pages beside Home that move themselves, finger-driven, on the UI thread
-// (components/SwipePage + lib/homeSwipe). Transparent so Home stays drawn underneath; no native animation, so
-// nothing ever takes over from the finger. Their options never depend on params, so nothing re-animates them.
+// Android: screens that animate themselves on the UI thread (sheets, cards, the Mix / Moments redirects).
+// Transparent so Home stays drawn underneath; no native animation, so nothing native waits on the JS thread.
 const SIDE_PAGE = { presentation: 'transparentModal' as const, animation: 'none' as const, gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } };
-// Android: one route each for Mix and Moments. A fast swipe back to a page still in the stack (under the other page,
-// not yet parked) brings that same route up again instead of opening a second copy; a preload or a link reuses it too.
-const sidePageId = Platform.OS === 'android' ? () => 'pager' : undefined;
+// Android: Mix and Moments are panels of the Home strip (HomeScreen). Their routes only redirect: a link, a
+// notification or a restored page that opens one slides the strip there and returns to Home underneath.
+function StripRedirect({ navigation, route }: NativeStackScreenProps<RootStackParamList, 'MyBar' | 'Moments'>) {
+  useEffect(() => {
+    quietPageTransition();
+    if (navigation.getState().routes.some((item) => item.name === 'Home')) navigation.popTo('Home');
+    else navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
+    showPanel(route.name, (route.params ?? {}) as Record<string, unknown>);
+  }, [navigation, route.key, route.name, route.params]);
+  return null;
+}
 // Android: Join / Create event are sheets that slide themselves up and, on back, all the way down before the pop
 // (components/SwipePage SheetPage), with Home drawn underneath the whole time. iOS keeps the native sheet slide.
 const SHEET_OPTIONS = Platform.OS === 'android'
@@ -185,7 +195,7 @@ function DrinkApp() {
     setActiveRoute(current?.name);
     const userId = sessionRef.current?.user.id;
     const root = navigationRef.isReady() ? navigationRef.getRootState() : undefined;
-    if (userId && root) void savePageResume(userId, resumableRoutes(root));
+    if (userId && root) void savePageResume(userId, withStripPanel(resumableRoutes(root)));
     if (userId && resumeState.current.userId === userId && resumeState.current.ready) {
       const params = current?.params && 'eventId' in current.params ? current.params : null;
       if (current?.name === 'Home') void saveEventResume(userId, null).catch(() => undefined);
@@ -194,6 +204,9 @@ function DrinkApp() {
     }
     setActiveEventId(current?.params && 'eventId' in current.params && typeof current.params.eventId === 'string' ? current.params.eventId : null);
   };
+  // Android: which strip panel is showing is part of where you are (Home's route doesn't change with it).
+  const captureRouteRef = useRef(captureRoute); captureRouteRef.current = captureRoute;
+  useEffect(() => PAGER ? subscribeStrip(() => { if (navigationRef.isReady()) captureRouteRef.current(); }) : undefined, []);
   const [accessPromptOpen, setAccessPromptOpen] = useState(false);
   const [accountPromptOpen, setAccountPromptOpen] = useState(false);
   const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
@@ -388,7 +401,7 @@ function DrinkApp() {
   useEffect(() => {
     if (!navigationReady || !session || !pendingNotification) return;
     if (pendingNotification.screen === 'Moments') navigationRef.navigate('Moments', { postId: pendingNotification.postId, mode: pendingNotification.mode, comments: pendingNotification.comments, commentId: pendingNotification.commentId, refreshKey: Date.now() });
-    else if (pendingNotification.screen === 'PriceMarket') navigationRef.navigate('PriceMarket', { productId: pendingNotification.productId, requestKey: Date.now() });
+    else if (pendingNotification.screen === 'PriceMarket') { if (isMarketEnabled()) navigationRef.navigate('PriceMarket', { productId: pendingNotification.productId, requestKey: Date.now() }); }
     else if (pendingNotification.screen === 'EventWrapped') navigationRef.navigate('EventWrapped', { eventId: pendingNotification.eventId });
     else if (pendingNotification.screen === 'CrashPad') navigationRef.navigate('CrashPad', { eventId: pendingNotification.eventId });
     else if (pendingNotification.screen === 'DrinkRequest') navigationRef.navigate('DrinkRequest', { eventId: pendingNotification.eventId, eventTitle: pendingNotification.eventTitle, roundId: pendingNotification.roundId });
@@ -444,8 +457,12 @@ function DrinkApp() {
       .then(([params, pages]) => {
         if (!active) return;
         // An event wins; otherwise Mix / Moments come back already on screen (Android pager), not sliding in.
-        const reopen = params ? [] : pages;
-        if (PAGER) for (const page of reopen) if (isSidePage(page.name)) pageOffset[page.name].value = 0;
+        let reopen = params ? [] : pages;
+        // Android: Mix / Moments are panels of the Home strip, put back in place rather than reopened as routes.
+        if (PAGER) {
+          for (const page of reopen) if (isSidePage(page.name)) showPanel(page.name, page.params ?? {}, true);
+          reopen = reopen.filter((page) => !isSidePage(page.name));
+        }
         setBootResume({ checked: true, userId, params, pages: reopen });
       })
       .catch(() => { if (active) setBootResume({ checked: true, userId, params: null, pages: [] }); })
@@ -514,9 +531,9 @@ function DrinkApp() {
               <Stack.Screen name="PriceMarket" component={PriceMarketScreen} options={quiet({ animation: 'slide_from_left' as const })} />
               <Stack.Screen name="PriceHistory" component={PriceHistoryScreen} getId={({ params }) => params.productId} />
               {/* iOS: short system slides, so swipes between Mix, Home and Moments can follow each other quickly. */}
-              <Stack.Screen name="Moments" component={MomentsScreen} getId={sidePageId} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'simple_push', animationDuration: reducedMotion ? 160 : 200 }} />
+              <Stack.Screen name="Moments" component={Platform.OS === 'android' ? StripRedirect : MomentsScreen} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'simple_push', animationDuration: reducedMotion ? 160 : 200 }} />
               {/* Mix: the page to the left of Home (Android: finger-driven like Moments; iOS slides in from the left). */}
-              <Stack.Screen name="MyBar" component={MyBarScreen} getId={sidePageId} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'slide_from_left', animationDuration: reducedMotion ? 160 : 220 }} />
+              <Stack.Screen name="MyBar" component={Platform.OS === 'android' ? StripRedirect : MyBarScreen} options={Platform.OS === 'android' ? SIDE_PAGE : { animation: reducedMotion ? 'fade' : 'slide_from_left', animationDuration: reducedMotion ? 160 : 220 }} />
               <Stack.Screen name="Cocktail" component={CocktailScreen} getId={({ params }) => params.key} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
               <Stack.Screen name="Recipes" component={RecipesScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
               <Stack.Screen name="BarShelf" component={BarShelfScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
@@ -524,7 +541,8 @@ function DrinkApp() {
               <Stack.Screen name="MomentCamera" component={MomentCameraScreen} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
               {/* Android: CardPage (same spring both ways, edge swipe, Home drifting behind); iOS keeps the default system push. */}
               <Stack.Screen name="Profile" component={ProfileScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
-              <Stack.Screen name="Settings" component={SettingsScreen} />
+              {/* A card like Profile, so it slides in over it (a native push over a JS card shows instantly on Android). */}
+              <Stack.Screen name="Settings" component={SettingsScreen} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
               <Stack.Screen name="Guide" component={GuideScreen} />
               <Stack.Screen name="Platinum" component={PlatinumScreen} />
               <Stack.Screen name="Leaderboard" component={LeaderboardScreen} />

@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SpringPressable } from './Motion';
 import { CocktailArtwork } from './DrinkArtwork';
 import { wash, type Cocktail, type Suggestion } from '../lib/cocktails';
-import { MY_BAR_ITEMS } from '../lib/myBar';
+import { MY_BAR_ITEMS, useBarEmpty } from '../lib/myBar';
 import { useCocktailRatings } from '../lib/cocktailRatings';
 import { RatingStars } from './RatingStars';
 import { colors, fonts } from '../theme';
@@ -31,9 +31,10 @@ export function CocktailThumb({ cocktail, size = 48 }: { cocktail: Cocktail; siz
 /** Grid card: the drink on its colour, name, a two-word taste (or why it matches) and what you need. */
 export const CocktailCard = memo(function CocktailCard({ suggestion, width, subtitle, onOpen, compact = false }: { suggestion: Suggestion; width: number; subtitle?: string; onOpen: (key: string) => void; compact?: boolean }) {
   const { cocktail, missing } = suggestion;
+  const empty = useBarEmpty();
   const status = needLabel(missing);
   const rating = useCocktailRatings().ratings[cocktail.key];
-  return <SpringPressable accessibilityRole="button" accessibilityLabel={`${cocktail.name}, ${(subtitle ?? cocktail.taste).replace(/ · /g, ', ')}. ${status}.`}
+  return <SpringPressable accessibilityRole="button" accessibilityLabel={`${cocktail.name}, ${(subtitle ?? cocktail.taste).replace(/ · /g, ', ')}.${empty ? '' : ` ${status}.`}`}
     onPress={() => onOpen(cocktail.key)} scaleTo={.97} containerStyle={{ width }} style={[s.card, compact && s.cardCompact, { backgroundColor: wash(cocktail.liquid, .14) }]}>
     <View style={[s.cardArt, compact && s.cardArtCompact]}><CocktailArtwork name={cocktail.name} tint={cocktail.liquid} shape={cocktail.shape} height={compact ? 78 : 104} /></View>
     {/* Names and tastes wrap in full; the card stretches to its row-mate and the status pill stays at the bottom. */}
@@ -44,10 +45,11 @@ export const CocktailCard = memo(function CocktailCard({ suggestion, width, subt
       <RatingStars value={rating?.average ?? 0} size={11} gap={1.5} />
     </View>}
     <View style={s.cardFill} />
-    <View style={[s.status, compact && s.statusCompact, !missing.length && s.statusReady]}>
+    {/* With an empty bar every drink "needs" everything, so the pill says nothing useful: leave it out. */}
+    {empty ? null : <View style={[s.status, compact && s.statusCompact, !missing.length && s.statusReady]}>
       {!missing.length ? <Ionicons name="checkmark" size={11} color={colors.inverse} /> : null}
       <Text style={[s.statusText, !missing.length && s.statusTextReady]}>{status}</Text>
-    </View>
+    </View>}
   </SpringPressable>;
 });
 
@@ -94,8 +96,8 @@ const s = StyleSheet.create({
   statusCompact: { marginTop: 8 },
   cardName: { color: colors.ink, fontFamily: fonts.bold, fontSize: 15, letterSpacing: -.3 },
   cardTaste: { marginTop: 2, color: colors.muted, fontFamily: fonts.medium, fontSize: 12 },
-  cardStars: { marginTop: 7 },
-  status: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 10, minHeight: 24, maxWidth: '100%', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 12, backgroundColor: '#FFFFFFB3' },
+  cardStars: { marginTop: 8 },
+  status: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 10, minHeight: 24, maxWidth: '100%', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, backgroundColor: '#FFFFFFB3' },
   statusReady: { backgroundColor: colors.ink },
   statusText: { flexShrink: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
   statusTextReady: { color: colors.inverse },

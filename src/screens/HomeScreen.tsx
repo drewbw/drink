@@ -1,19 +1,24 @@
 import { ProfileAvatar } from '../components/ProfileAvatar';
+import { SantaHat, isChristmasSeason } from '../components/SantaHat';
+import { SantaSleigh } from '../components/SantaSleigh';
 import { HomeUpdateBanner } from '../components/HomeUpdateBanner';
 import { NavSlider, pointNavSlider } from '../components/NavSlider';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { BackHandler, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
-import Reanimated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Reanimated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { CARD_PARALLAX, PAGER, PARALLAX, SWIPE, SWIPE_RETURN_SPRING, cardOffset, homeUnderCard, momentsOffset, myBarOffset, pagerLinked, swipeCommitsOnRelease, swipeTick, usePagerPan, type SidePage } from '../lib/homeSwipe';
-import { openSidePage, stackIsPager } from '../components/SwipePage';
+import { CARD_PARALLAX, PAGER, SWIPE, SWIPE_RETURN_SPRING, cardOffset, homeUnderCard, momentsOffset, myBarOffset, swipeCommitsOnRelease, swipeTick, usePagerPan, type SidePage } from '../lib/homeSwipe';
+import { PagerPanel } from '../components/PagerPanel';
+import { getActivePanel, panelSwipeEnabled, showPanel, subscribeStrip } from '../lib/pagerStrip';
+import { MyBarScreen } from './MyBarScreen';
+import { MomentsScreen } from './MomentsScreen';
 import { useReducedMotion } from '../lib/motionPreferences';
 
 import { Entrance, SpringPressable, WiggleIcon } from '../components/Motion';
@@ -48,7 +53,16 @@ function greeting(hour: number) {
   return ['Still up', 'Whenever inspiration arrives, you are ready.'];
 }
 
-export function HomeScreen({ navigation }: Props) {
+/**
+ * Home. On Android it is a strip of three panels, Mix · Home · Moments, side by side in this one screen (HomeStrip):
+ * a swipe moves the strip, so the panels stay built and swiping between them never waits on anything. iOS keeps
+ * Mix and Moments as their own routes with the system push.
+ */
+export function HomeScreen(props: Props) {
+  return PAGER ? <HomeStrip {...props} /> : <HomeContent {...props} />;
+}
+
+function HomeContent({ navigation }: Props) {
   // The leaderboard button sits just before Moments, for Platinum members only.
   const { platinum } = usePlatinum();
   const platinumMember = platinum?.active === true;
@@ -59,15 +73,6 @@ export function HomeScreen({ navigation }: Props) {
   // iOS: commit early, then the system push.
   const reduced = useReducedMotion();
   const { width } = useWindowDimensions();
-  const openPage = useCallback((page: SidePage) => openSidePage(navigation, page), [navigation]);
-  const pager = usePagerPan({ owner: 'Home', enabled: PAGER, activeOffsetX: [-SWIPE.activate, SWIPE.activate], open: openPage });
-  // Android: whether everything above Home is Mix / Moments, so a page's own swipe may carry on through Home.
-  useEffect(() => {
-    if (!PAGER) return;
-    pagerLinked.value = stackIsPager(navigation.getState().routes);
-    const off = navigation.addListener('state', (event) => { pagerLinked.value = stackIsPager(event.data.state.routes); });
-    return () => { off(); pagerLinked.value = false; };
-  }, [navigation]);
   const dragX = useSharedValue(0);
   const committed = useSharedValue(false);
   const go = useCallback((toward: number) => {
@@ -115,33 +120,17 @@ export function HomeScreen({ navigation }: Props) {
     });
     return () => { off(); clearTimeout(timer); };
   }, [committed, dragX, navigation]));
-  // Android: a card (a profile) opened straight over Home drifts Home back under it as it covers it. Decided as
-  // Home loses focus, before the card has moved.
-  useEffect(() => {
-    if (!PAGER) return;
-    const offBlur = navigation.addListener('blur', () => {
-      const state = navigation.getState();
-      const home = state.routes.findIndex((route) => route.name === 'Home');
-      const above = home >= 0 ? state.routes[home + 1]?.name : undefined;
-      homeUnderCard.value = above === 'Profile';
-    });
-    const offFocus = navigation.addListener('focus', () => { homeUnderCard.value = false; });
-    return () => { offBlur(); offFocus(); homeUnderCard.value = false; };
-  }, [navigation]);
-  // Android: Home drifts away from the page coming over it and dims a touch, driven by the page's own position.
-  const cardStyle = useAnimatedStyle(() => {
-    if (!PAGER) return { transform: [{ translateX: dragX.value }] };
-    const covered = (1 - myBarOffset.value) - (1 - momentsOffset.value);
-    const underCard = homeUnderCard.value ? CARD_PARALLAX * (1 - cardOffset.value) : 0;
-    return { transform: [{ translateX: reduced ? 0 : width * (PARALLAX * covered - underCard) }] };
-  });
-  const dimStyle = useAnimatedStyle(() => ({ opacity: PAGER ? .1 * Math.min(1, (1 - myBarOffset.value) + (1 - momentsOffset.value)) : 0 }));
+  // Android: Home and the side pages move as one strip: Home travels the full width with the page beside it, so
+  // their edges stay joined and nothing overlaps.
+  // iOS: Home follows the finger until the swipe commits (Android: the strip moves Home, see HomeStrip).
+  const cardStyle = useAnimatedStyle(() => PAGER ? {} : { transform: [{ translateX: dragX.value }] });
   // Build both swipe destinations in the background while Home is showing, so a swipe opens them instantly.
   // The first time, after Home's own load; later, only if a page really went away (a swipe parks it, still built,
   // see SwipePage), straight away, so the next swipe finds it built instead of waiting for it to mount. A page
   // that is already built is left alone: preloading it again would only re-render it as Home comes back.
   const preloadedOnce = useRef(false);
   useFocusEffect(useCallback(() => {
+    if (PAGER) return;
     const soon = preloadedOnce.current;
     preloadedOnce.current = true;
     const built = (name: SidePage) => {
@@ -163,6 +152,7 @@ export function HomeScreen({ navigation }: Props) {
   const requestVersion = useRef(0);
   const [loadError, setLoadError] = useState(false);
   const [salutation] = useMemo(() => greeting(new Date().getHours()), []);
+  const festive = useMemo(() => isChristmasSeason(), []);
   const titleSize = Math.min(48, Math.max(28, 48 * (width - 48) / 342));
   const today = useMemo(() => new Intl.DateTimeFormat('en-NZ', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()), []);
 
@@ -220,17 +210,16 @@ export function HomeScreen({ navigation }: Props) {
     finally { requestVersion.current++; respondingRef.current.delete(request.request_id); setResponding(new Set(respondingRef.current)); void loadRequest(); }
   };
 
-  return <GestureHandlerRootView style={styles.swipeBackdrop}><GestureDetector gesture={PAGER ? pager : swipe}><Reanimated.View collapsable={false} style={[styles.swipeCard, cardStyle]}><SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
+  return <GestureHandlerRootView style={styles.swipeBackdrop}><GestureDetector gesture={swipe}><Reanimated.View collapsable={false} style={[styles.swipeCard, cardStyle]}><SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <View style={styles.page}>
     <Entrance fade={false} delay={30}><View style={styles.header}><View style={styles.headerSide}><Text style={styles.wordmark}>drink2</Text></View><NavSlider page="Home" onSelect={(page) => { if (page === 'Mix') navigation.navigate('MyBar', { swipe: false }); else if (page === 'Moments') navigation.navigate('Moments'); }} /><View style={[styles.headerSide, styles.headerSideRight]}><View style={styles.headerIcons}>{platinumMember ? <SpringPressable accessibilityRole="button" accessibilityLabel="Leaderboard" onPress={() => navigation.navigate('Leaderboard')} hitSlop={{ left: 10, right: 10 }} style={styles.headerIcon}><WiggleIcon color={colors.ink} name="podium-outline" size={22} /></SpringPressable> : null}<SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={1} style={styles.avatar}><ProfileAvatar name={firstName} uri={avatarUrl} size={38} inverse /></SpringPressable></View></View></View></Entrance>
     <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
-    <Entrance fade={false} delay={60} distance={12} style={styles.market}><HomeMarketChip member={platinumMember} onPress={() => navigation.navigate('PriceMarket')} /></Entrance>
     <HomeUpdateBanner />
 
     {loadError ? <SpringPressable onPress={() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }} style={{ paddingVertical: 14 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }}>Couldn’t refresh everything. Tap to retry.</Text></SpringPressable> : null}
     <View style={styles.welcomeArea}>
       {/* The greeting glides to its new centre when a live event or alert arrives, instead of jumping. */}
-      <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80}><Text style={styles.date}>{today.toUpperCase()}</Text></Entrance><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} /></MotionSurface>
+      <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80} style={styles.dateRow}><Text style={styles.date}>{today.toUpperCase()}</Text><HomeMarketChip member={platinumMember} onPress={() => navigation.navigate('PriceMarket')} /></Entrance><View><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} />{festive && nameReady ? <Entrance delay={1_250} distance={10} style={{ position: 'absolute', left: -titleSize * .14, top: -titleSize * .2 }}><SantaHat rotate={-12} size={Math.round(titleSize * .7)} style={{ position: 'relative' }} /></Entrance> : null}</View></MotionSurface>
       <HomePriorityAlerts availableHeight={Infinity} invitations={requests} responding={responding} onInvite={answer} onProfile={(profileId) => navigation.navigate('Profile', { profileId })} onOpen={(destination) => { if (destination.screen === 'EventDetails') navigation.navigate('EventDetails', { eventId: destination.eventId, openTab: destination.openTab, notificationRequestId: destination.notificationRequestId }); else if (destination.screen === 'EventWrapped') navigation.navigate('EventWrapped', { eventId: destination.eventId }); else if (destination.screen === 'CrashPad') navigation.navigate('CrashPad', { eventId: destination.eventId }); else if (destination.screen === 'DrinkRequest') navigation.navigate('DrinkRequest', { eventId: destination.eventId, eventTitle: destination.eventTitle, roundId: destination.roundId }); else if (destination.screen === 'Friends') navigation.navigate('Friends'); }} />
     </View>
     {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
@@ -238,6 +227,7 @@ export function HomeScreen({ navigation }: Props) {
     </Entrance> : null}
     <CrashPadHomeCards />
 
+    {festive ? <SantaSleigh /> : null}
     <Entrance fade={false} delay={260} distance={22} style={styles.actions}>
       <EventButton dark icon="enter-outline" label="Join an event" onPress={() => navigation.navigate('JoinEvent')} />
       <EventButton icon="add-outline" label="Create an event" onPress={() => navigation.navigate('CreateEvent')} />
@@ -250,9 +240,78 @@ export function HomeScreen({ navigation }: Props) {
     <ReviewPrompt />
     {POPUP_SHOWCASE ? <><EliteCelebration userId={verifiedStats?.userId} elite={false} onViewProfile={() => navigation.navigate('Profile')} /><DevPopupShowcase /></> : null}
   </SafeAreaView>
-    <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.swipeDim, dimStyle]} />
   </Reanimated.View></GestureDetector></GestureHandlerRootView>;
 }
+
+/** Android: Mix · Home · Moments, built once, side by side, moved as one strip by a single swipe. */
+function HomeStrip({ navigation, route }: Props) {
+  const { width } = useWindowDimensions();
+  const active = useSyncExternalStore(subscribeStrip, getActivePanel);
+  const swipeAllowed = useSyncExternalStore(subscribeStrip, () => { const panel = getActivePanel(); return panel === 'Home' || panelSwipeEnabled(panel); });
+  // Showing Mix, only a swipe left (toward Home) is claimed, and showing Moments only a swipe right, so the panel's
+  // own sideways scrolling keeps the other direction. The showing panel is set the moment a swipe is let go.
+  const activeOffsetX: [number, number] = active === 'MyBar' ? [-SWIPE.activate, 100000] : active === 'Moments' ? [-100000, SWIPE.activate] : [-SWIPE.activate, SWIPE.activate];
+  const pan = usePagerPan({ enabled: swipeAllowed, activeOffsetX });
+
+  // Mix and Moments are built shortly after Home appears (Moments first: its feed takes longest), or straight away
+  // if something asks for them sooner (a swipe, a link, a restored page). Once built they stay built.
+  const [built, setBuilt] = useState({ MyBar: active === 'MyBar', Moments: active === 'Moments' });
+  const build = useCallback((name: SidePage) => setBuilt((now) => now[name] ? now : { ...now, [name]: true }), []);
+  useEffect(() => {
+    const moments = setTimeout(() => build('Moments'), 400);
+    const bar = setTimeout(() => build('MyBar'), 800);
+    return () => { clearTimeout(moments); clearTimeout(bar); };
+  }, [build]);
+  useEffect(() => { if (active !== 'Home') build(active); }, [active, build]);
+  useAnimatedReaction(() => myBarOffset.value < .999, (now, was) => { if (now && !was) scheduleOnRN(build, 'MyBar'); });
+  useAnimatedReaction(() => momentsOffset.value < .999, (now, was) => { if (now && !was) scheduleOnRN(build, 'Moments'); });
+
+  // Back on Mix or Moments goes to Home (a panel's own back handling, such as closing a viewer, runs first).
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!navigation.isFocused() || getActivePanel() === 'Home') return false;
+      showPanel('Home');
+      return true;
+    });
+    return () => back.remove();
+  }, [navigation]);
+
+  // A card (a profile) opened straight over the strip drifts it back under the card as it covers it. Decided as
+  // Home loses focus, before the card has moved.
+  useEffect(() => {
+    const offBlur = navigation.addListener('blur', () => {
+      const state = navigation.getState();
+      const home = state.routes.findIndex((item) => item.name === 'Home');
+      const above = home >= 0 ? state.routes[home + 1]?.name : undefined;
+      homeUnderCard.value = above === 'Profile';
+    });
+    const offFocus = navigation.addListener('focus', () => { homeUnderCard.value = false; });
+    return () => { offBlur(); offFocus(); homeUnderCard.value = false; };
+  }, [navigation]);
+
+  // Panels edge to edge: Mix's right edge is Home's left edge, Home's right edge is Moments' left edge.
+  const stripStyle = useAnimatedStyle(() => ({ transform: [{ translateX: homeUnderCard.value ? -width * CARD_PARALLAX * (1 - cardOffset.value) : 0 }] }));
+  const barStyle = useAnimatedStyle(() => ({ transform: [{ translateX: -width * myBarOffset.value }] }));
+  const homeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: width * ((1 - myBarOffset.value) - (1 - momentsOffset.value)) }] }));
+  const momentsStyle = useAnimatedStyle(() => ({ transform: [{ translateX: width * momentsOffset.value }] }));
+
+  return <GestureHandlerRootView style={styles.swipeBackdrop}>
+    <GestureDetector gesture={pan}>
+      <Reanimated.View collapsable={false} style={[styles.strip, stripStyle]}>
+        <Reanimated.View style={[StyleSheet.absoluteFill, homeStyle]}>
+          <PagerPanel panel="Home">{(panelNavigation) => <HomeContent navigation={panelNavigation as never} route={route} />}</PagerPanel>
+        </Reanimated.View>
+        <Reanimated.View style={[StyleSheet.absoluteFill, styles.panel, barStyle]}>
+          {built.MyBar ? <PagerPanel panel="MyBar">{(panelNavigation, panelRoute) => <MyBarScreen navigation={panelNavigation as never} route={panelRoute as never} />}</PagerPanel> : null}
+        </Reanimated.View>
+        <Reanimated.View style={[StyleSheet.absoluteFill, styles.panel, momentsStyle]}>
+          {built.Moments ? <PagerPanel panel="Moments">{(panelNavigation, panelRoute) => <MomentsScreen navigation={panelNavigation as never} route={panelRoute as never} />}</PagerPanel> : null}
+        </Reanimated.View>
+      </Reanimated.View>
+    </GestureDetector>
+  </GestureHandlerRootView>;
+}
+
 
 function EventButton({ dark = false, icon, label, onPress }: { dark?: boolean; icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void }) {
   return <SpringPressable accessibilityRole="button" onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPress(); }} style={[styles.eventButton, dark && styles.eventButtonDark]}><View style={[styles.eventIcon, dark && styles.eventIconDark]}><WiggleIcon color={dark ? colors.ink : colors.inverse} name={icon} size={20} /></View><Text adjustsFontSizeToFit style={[styles.eventButtonText, dark && styles.eventButtonTextDark]}>{label}</Text><WiggleIcon color={dark ? colors.inverse : colors.ink} name="arrow-forward" size={18} /></SpringPressable>;
@@ -265,14 +324,14 @@ const styles = StyleSheet.create({
   // drink2 on the left, the page slider dead centre, your icons on the right (the two sides share the width equally).
   headerSide: { flex: 1, flexDirection: 'row', alignItems: 'center' }, headerSideRight: { justifyContent: 'flex-end' }, headerIcon: { height: 44, alignItems: 'center', justifyContent: 'center' },
   avatar: { width: 38, height: 38, borderRadius: 13.3, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent' }, avatarImage: { width: '100%', height: '100%' }, avatarText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
-  homeContent: { flexGrow: 1 }, welcomeArea: { flexGrow: 1, justifyContent: 'center', paddingVertical: 18 }, welcome: { paddingBottom: 8, flexShrink: 0 }, date: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4, marginBottom: 14 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 48, lineHeight: 67, letterSpacing: -2.5 },
-  actions: { gap: 9 }, market: { marginTop: 12 },
-  invitation: { backgroundColor: colors.surface, padding: 17, borderRadius: 19, marginBottom: 12 }, invitationTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, invitationBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, marginTop: 6 }, invitationActions: { flexDirection: 'row', gap: 8, marginTop: 12 }, declineInvite: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }, acceptInvite: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, invitationActionText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11 }, acceptInviteText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },
+  homeContent: { flexGrow: 1 }, welcomeArea: { flexGrow: 1, justifyContent: 'center', paddingVertical: 18 }, welcome: { paddingBottom: 8, flexShrink: 0 }, dateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }, date: { flexShrink: 1, color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 48, lineHeight: 67, letterSpacing: -2.5 },
+  actions: { gap: 8 },
+  invitation: { backgroundColor: colors.surface, padding: 16, borderRadius: 19, marginBottom: 12 }, invitationTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, invitationBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, marginTop: 6 }, invitationActions: { flexDirection: 'row', gap: 8, marginTop: 12 }, declineInvite: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }, acceptInvite: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, invitationActionText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11 }, acceptInviteText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },
   page: { flex: 1, minHeight: 0, paddingBottom: 8 },
   // Flat and edge to edge at all times: the page beside it moves, Home only drifts and dims behind it.
-  swipeBackdrop: { flex: 1, backgroundColor: colors.canvas }, swipeCard: { flex: 1, backgroundColor: colors.canvas }, swipeDim: { backgroundColor: colors.ink },
+  swipeBackdrop: { flex: 1, backgroundColor: colors.canvas }, swipeCard: { flex: 1, backgroundColor: colors.canvas }, strip: { flex: 1, overflow: 'hidden' }, panel: { backgroundColor: colors.canvas },
   liveWrap: { marginBottom: 10 },
-  eventButton: { minHeight: 74, borderRadius: 22, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface }, eventButtonDark: { backgroundColor: colors.ink }, eventIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, eventIconDark: { backgroundColor: colors.inverse }, eventButtonText: { flex: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, marginLeft: 13 }, eventButtonTextDark: { color: colors.inverse },
-  backdrop: { flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, requestCard: { width: '100%', borderRadius: 28, padding: 23, backgroundColor: colors.canvas }, requestIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, requestLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3, marginTop: 20 }, requestTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 41, letterSpacing: -1.2, marginTop: 8 }, requestBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 8 }, requestActions: { flexDirection: 'row', gap: 8, marginTop: 22 }, noButton: { flex: 1, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }, noText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, yesButton: { flex: 1.4, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, yesText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
+  eventButton: { minHeight: 74, borderRadius: 22, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface }, eventButtonDark: { backgroundColor: colors.ink }, eventIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, eventIconDark: { backgroundColor: colors.inverse }, eventButtonText: { flex: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, marginLeft: 12 }, eventButtonTextDark: { color: colors.inverse },
+  backdrop: { flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, requestCard: { width: '100%', borderRadius: 28, padding: 24, backgroundColor: colors.canvas }, requestIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, requestLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3, marginTop: 20 }, requestTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 41, letterSpacing: -1.2, marginTop: 8 }, requestBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 8 }, requestActions: { flexDirection: 'row', gap: 8, marginTop: 22 }, noButton: { flex: 1, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }, noText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, yesButton: { flex: 1.4, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, yesText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
 });
 

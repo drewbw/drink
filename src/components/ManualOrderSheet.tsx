@@ -602,7 +602,7 @@ const styles = StyleSheet.create({
   dragHandle: { height: 28, marginHorizontal: -20, alignItems: 'center', justifyContent: 'center' },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: colors.line },
 
-  head: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginTop: 17 },
+  head: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginTop: 16 },
   headCopy: { flex: 1, marginRight: 12 },
   title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 31, lineHeight: 43, letterSpacing: -1.5 },
   caption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, marginTop: 6 },
@@ -620,7 +620,7 @@ const styles = StyleSheet.create({
   fastColumns: { flex: 1, flexDirection: 'row', gap: 10, paddingTop: 12 }, fastColumn: { flex: 1, minWidth: 0 }, fastLabel: { fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.3, color: colors.muted, marginBottom: 10 }, fastShelf: { gap: 6, paddingBottom: 4 },
   modeTab: { minHeight: 44, borderBottomWidth: 2, borderBottomColor: 'transparent', justifyContent: 'center', marginBottom: -1 }, modeTabOn: { borderBottomColor: colors.ink }, modeTabText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }, modeTabTextOn: { color: colors.ink, fontFamily: fonts.bold },
   menuSectionHead: { minHeight: 45, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, menuHeading: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 12 }, menuHint: { fontFamily: fonts.regular, color: colors.muted, fontSize: 10 }, changeBase: { flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 44, flexShrink: 1 },
-  illustratedScroll: { flex: 1 }, illustratedGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 5 }, ingredientCard: { width: '31.2%', minHeight: 136 }, cocktailCard: { width: '48%' },
+  illustratedScroll: { flex: 1 }, illustratedGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 4 }, ingredientCard: { width: '31.2%', minHeight: 136 }, cocktailCard: { width: '48%' },
 
   menuFrame: { height: 318, overflow: 'hidden' },
   personCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 18, backgroundColor: colors.surface }, personName: { fontFamily: fonts.semibold, fontSize: 12, color: colors.ink }, personHandle: { fontFamily: fonts.regular, fontSize: 10, color: colors.muted, marginTop: 3 },
@@ -629,14 +629,14 @@ const styles = StyleSheet.create({
 
 
 
-  input: { minHeight: 64, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 19, marginTop: 24, color: colors.ink, fontFamily: fonts.medium, fontSize: 17 },
+  input: { minHeight: 64, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 20, marginTop: 24, color: colors.ink, fontFamily: fonts.medium, fontSize: 17 },
   settingsToggle: { minHeight: 54, paddingHorizontal: 4, marginTop: 8, borderBottomWidth: 1, borderBottomColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   settingsToggleTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   settingsToggleMeta: { color: colors.faint, fontFamily: fonts.regular, fontSize: 10.5, lineHeight: 16, marginTop: 4 },
-  settingsPanel: { borderRadius: 20, backgroundColor: colors.surface, padding: 14, marginTop: 8, gap: 15 },
+  settingsPanel: { borderRadius: 20, backgroundColor: colors.surface, padding: 14, marginTop: 8, gap: 16 },
   optionBlock: { gap: 8 },
   optionLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.2 },
-  optionRow: { flexDirection: 'row', gap: 5 },
+  optionRow: { flexDirection: 'row', gap: 4 },
   option: { flex: 1, minHeight: 44, borderRadius: 11, backgroundColor: colors.canvas, alignItems: 'center', justifyContent: 'center' },
   optionOn: { backgroundColor: colors.ink },
   optionText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11 },
@@ -650,11 +650,11 @@ const styles = StyleSheet.create({
   successHalo: { position: 'absolute', width: 82, height: 82, borderRadius: 41, backgroundColor: colors.ink },
   successRay: { position: 'absolute', top: 48, width: 3, height: 13, borderRadius: 2, backgroundColor: colors.ink, transformOrigin: '1.5px 8px' },
   successTick: { width: 76, height: 76, borderRadius: 38, backgroundColor: colors.inverse, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  successName: { maxWidth: 290, color: colors.ink, fontFamily: fonts.medium, fontSize: 27, lineHeight: 38, letterSpacing: -1.2, textAlign: 'center', marginTop: 9 },
+  successName: { maxWidth: 290, color: colors.ink, fontFamily: fonts.medium, fontSize: 27, lineHeight: 38, letterSpacing: -1.2, textAlign: 'center', marginTop: 8 },
   successCaption: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.4, textTransform: 'uppercase', marginTop: 6 },
-  successUndo: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10.5, textDecorationLine: 'underline', marginTop: 17 },
+  successUndo: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 10.5, textDecorationLine: 'underline', marginTop: 16 },
 
   loader: { marginVertical: 90 },
   emptyState: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 },
-  emptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, marginTop: 13 },
+  emptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 14, marginTop: 12 },
 });

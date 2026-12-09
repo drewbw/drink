@@ -189,7 +189,7 @@ const styles = StyleSheet.create({
   card: { borderRadius: 22, backgroundColor: colors.ink, paddingLeft: 18, paddingRight: 14, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
   copy: { flex: 1, minWidth: 0 },
   statusRow: { flexDirection: 'row', alignItems: 'center', minHeight: 14 },
-  dotWrap: { width: 7, height: 7, marginRight: 7, alignItems: 'center', justifyContent: 'center' },
+  dotWrap: { width: 7, height: 7, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#B4DFBE' },
   ring: { position: 'absolute', width: 6, height: 6, borderRadius: 3, backgroundColor: '#B4DFBE' },
   status: { color: colors.onInk, fontFamily: fonts.semibold, fontSize: 9.5, letterSpacing: 1.2 },
@@ -198,7 +198,7 @@ const styles = StyleSheet.create({
   title: { color: colors.inverse, fontFamily: fonts.medium, fontSize: 18, lineHeight: 24, letterSpacing: -.5, marginTop: 3 },
   // Fixed height so the row is reserved while extras load and nothing jumps.
   statsRow: { flexDirection: 'row', alignItems: 'center', height: 24, marginTop: 6, gap: 8, minWidth: 0 },
-  pill: { flexShrink: 1, minWidth: 0, height: 24, borderRadius: 12, paddingHorizontal: 9, backgroundColor: colors.onInkLine, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  pill: { flexShrink: 1, minWidth: 0, height: 24, borderRadius: 12, paddingHorizontal: 8, backgroundColor: colors.onInkLine, flexDirection: 'row', alignItems: 'center', gap: 4 },
   pillDot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: '#F2B66D' },
   pillText: { flexShrink: 1, color: colors.onInk, fontFamily: fonts.semibold, fontSize: 11, lineHeight: 14, includeFontPadding: false },
   pillTextBusy: { color: colors.inverse },

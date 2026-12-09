@@ -174,7 +174,7 @@ export function Stepper({ label, large = false, onChange, value, min = 0 }: { la
 
 function Field({ icon, maxLength, multiline = false, onChangeText, placeholder, value }: { icon: keyof typeof Ionicons.glyphMap; maxLength: number; multiline?: boolean; onChangeText: (value: string) => void; placeholder: string; value: string }) {
   return <View style={[st.field, multiline && st.fieldMulti]}>
-    <Ionicons color={colors.muted} name={icon} size={17} style={multiline ? { marginTop: 13 } : undefined} />
+    <Ionicons color={colors.muted} name={icon} size={17} style={multiline ? { marginTop: 12 } : undefined} />
     <TextInput maxLength={maxLength} multiline={multiline} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.faint} style={[st.fieldText, multiline && st.fieldTextMulti]} value={value} />
   </View>;
 }
@@ -295,11 +295,11 @@ const st = StyleSheet.create({
   intro: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, marginTop: 4, marginBottom: 14 },
   hint: { color: colors.faint, fontFamily: fonts.regular, fontSize: 10, lineHeight: 15 },
   failed: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  label: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4, marginTop: 20, marginBottom: 9 },
+  label: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4, marginTop: 20, marginBottom: 8 },
   photoWrap: { aspectRatio: 4 / 3, maxHeight: 260, borderRadius: 22, overflow: 'hidden', backgroundColor: colors.surface, marginTop: 10 },
   photoShade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '45%' },
   photoActions: { position: 'absolute', left: 10, right: 10, bottom: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  photoButton: { minHeight: 34, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.94)', paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  photoButton: { minHeight: 34, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.94)', paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 4 },
   photoButtonText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10.5 },
   photoEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22, borderRadius: 22, borderWidth: 1, borderStyle: 'dashed', borderColor: '#D5D5D0' },
   photoEmptyIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
@@ -317,7 +317,7 @@ const st = StyleSheet.create({
   addBeds: { paddingHorizontal: 22, gap: 6 },
   addBed: { minHeight: 36, borderRadius: 12, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 4 },
   addBedText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11 },
-  sleepsRow: { minHeight: 64, borderRadius: 18, borderWidth: 1, borderColor: colors.line, paddingLeft: 15, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },
+  sleepsRow: { minHeight: 64, borderRadius: 18, borderWidth: 1, borderColor: colors.line, paddingLeft: 16, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },
   sleepsTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
   stepper: { flexDirection: 'row', alignItems: 'center', borderRadius: 13, backgroundColor: colors.canvas, padding: 3 },
   stepperLarge: { backgroundColor: colors.surface },
@@ -329,13 +329,13 @@ const st = StyleSheet.create({
   fieldMulti: { alignItems: 'flex-start', paddingVertical: 4 },
   fieldText: { flex: 1, minHeight: 50, color: colors.ink, fontFamily: fonts.medium, fontSize: 13, paddingVertical: 12 },
   fieldTextMulti: { minHeight: 64, maxHeight: 150, textAlignVertical: 'top' },
-  delete: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 16 },
+  delete: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 16 },
   deleteText: { color: '#B3261E', fontFamily: fonts.semibold, fontSize: 12 },
   save: { minHeight: 56, borderRadius: 19, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   saveText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
-  picker: { gap: 7 },
+  picker: { gap: 8 },
   pickerLoading: { minHeight: 80, alignItems: 'center', justifyContent: 'center' },
-  pickRow: { minHeight: 64, borderRadius: 18, borderWidth: 1, borderColor: colors.line, paddingLeft: 8, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  pickRow: { minHeight: 64, borderRadius: 18, borderWidth: 1, borderColor: colors.line, paddingLeft: 8, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
   pickRowOn: { borderColor: colors.ink, backgroundColor: colors.surface },
   pickCopy: { flex: 1, minWidth: 0 },
   pickName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
@@ -344,16 +344,16 @@ const st = StyleSheet.create({
   pickEdit: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   check: { width: 24, height: 24, borderRadius: 12, borderWidth: 1, borderColor: '#D5D5D0', alignItems: 'center', justifyContent: 'center' },
   checkOn: { backgroundColor: colors.ink, borderColor: colors.ink },
-  addRoom: { minHeight: 50, borderRadius: 17, borderWidth: 1, borderStyle: 'dashed', borderColor: '#CFCFC9', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  addRoom: { minHeight: 50, borderRadius: 17, borderWidth: 1, borderStyle: 'dashed', borderColor: '#CFCFC9', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   addRoomText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  empty: { minHeight: 92, borderRadius: 22, borderWidth: 1, borderStyle: 'dashed', borderColor: '#CFCFC9', paddingHorizontal: 15, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 13 },
+  empty: { minHeight: 92, borderRadius: 22, borderWidth: 1, borderStyle: 'dashed', borderColor: '#CFCFC9', paddingHorizontal: 16, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
   emptyCompact: { minHeight: 76 },
   emptyIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
   emptyBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10.5, lineHeight: 15, marginTop: 3 },
   library: { gap: 8 },
   libraryRow: { minHeight: 76, borderRadius: 20, backgroundColor: colors.surface, paddingLeft: 8, paddingRight: 10, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  offer: { minHeight: 34, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  offer: { minHeight: 34, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 4 },
   offerOn: { backgroundColor: colors.ink, borderColor: colors.ink },
   offerText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 10.5 },
   offerTextOn: { color: colors.inverse },

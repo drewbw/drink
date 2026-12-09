@@ -1,7 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Reanimated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
@@ -16,18 +14,14 @@ import { isVerifiedMember } from './VerifiedBadge';
 import { EliteDiamond } from './EliteStatus';
 
 type Variant = 'verified' | 'elite';
-const COPY: Record<Variant, { kicker: string; title: string; body: string; accent: string; halo: string; wash: string; confetti: string[] }> = {
+const COPY: Record<Variant, { title: string; confetti: string[] }> = {
   verified: {
-    kicker: 'CONGRATULATIONS', title: 'You’re verified.',
-    body: 'More than five events and a friend to share them with. The blue tick now sits beside your name on your profile.',
-    accent: '#1673E6', halo: '#D8E8FF', wash: '#EAF3FF',
+    title: 'You’re verified',
     // Brand blue first, with gold and ink accents so it reads as celebratory but still on-brand.
     confetti: ['#1673E6', '#5FA2F5', '#B9D7FF', '#E2B455', '#F3D88C', '#11110F', '#FF8FAB'],
   },
   elite: {
-    kicker: 'CONGRATULATIONS', title: 'You’re Elite.',
-    body: 'A thousand serves poured. You’ve reached the highest rank on drink2, and there’s nowhere left to climb.',
-    accent: '#3F5F86', halo: '#E3EBF4', wash: '#EEF3F8',
+    title: 'You’re Elite',
     confetti: ['#11110F', '#3F5F86', '#9DB5D1', '#C6D6E8', '#6F706B', '#DCE7F2'],
   },
 };
@@ -80,11 +74,11 @@ function Celebration({ variant, userId, qualifies, onViewProfile }: { variant: V
 
   const close = () => { setOpen(false); finishShowcase(variant); };
   const [sheetTop, setSheetTop] = useState<number | null>(null);
-  return <SmoothModal motion="sheet" scrimColor="#0B12204D" onRequestClose={close} statusBarTranslucent visible={open}>
+  return <SmoothModal motion="sheet" scrimColor={colors.scrim} onRequestClose={close} statusBarTranslucent visible={open}>
     <View style={styles.backdrop}>
       <Pressable accessibilityLabel="Close" onPress={close} style={StyleSheet.absoluteFill} />
       {open ? <View onLayout={(event) => setSheetTop(event.nativeEvent.layout.y)}><CelebrationCard variant={variant} onClose={close} onViewProfile={onViewProfile ? () => { close(); onViewProfile(); } : undefined} /></View> : null}
-      {open && sheetTop !== null ? <Confetti colors={COPY[variant].confetti} originY={sheetTop + 96} /> : null}
+      {open && sheetTop !== null ? <Confetti colors={COPY[variant].confetti} originY={sheetTop + 98} /> : null}
     </View>
   </SmoothModal>;
 }
@@ -95,7 +89,6 @@ function CelebrationCard({ variant, onClose, onViewProfile }: { variant: Variant
   const insets = useSafeAreaInsets();
   const roll = useSharedValue(reduced ? 0 : 1);
   const fade = useSharedValue(reduced ? 1 : 0);
-  const halo = useSharedValue(reduced ? 1 : 0);
   const copy = useSharedValue(reduced ? 1 : 0);
 
   useEffect(() => {
@@ -103,71 +96,56 @@ function CelebrationCard({ variant, onClose, onViewProfile }: { variant: Variant
     if (reduced) return;
     fade.value = withDelay(220, withTiming(1, { duration: 260, easing: EASE }));
     roll.value = withDelay(220, withSpring(0, { damping: 14, stiffness: 110, mass: .9 }));
-    halo.value = withDelay(520, withTiming(1, { duration: 1400, easing: EASE }));
-    copy.value = withDelay(560, withTiming(1, { duration: 900, easing: EASE }));
-    return () => { [roll, fade, halo, copy].forEach(value => cancelAnimation(value)); };
-  }, [copy, fade, halo, reduced, roll]);
+    copy.value = withDelay(520, withTiming(1, { duration: 900, easing: EASE }));
+    return () => { [roll, fade, copy].forEach(value => cancelAnimation(value)); };
+  }, [copy, fade, reduced, roll]);
 
-  const BADGE = 74;
+  const BADGE = 112;
   const travel = Math.PI * BADGE;
   const badge = useAnimatedStyle(() => ({
     opacity: fade.value,
     transform: [{ translateX: roll.value * travel * .55 }, { rotate: `${roll.value * 198}deg` }],
   }));
-  const haloStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(halo.value, [0, .3, 1], [0, .9, .55]),
-    transform: [{ scale: interpolate(halo.value, [0, 1], [.6, 1]) }],
-  }));
   const line = (offset: number) => useAnimatedStyle(() => {
     const p = interpolate(copy.value, [offset, Math.min(1, offset + .6)], [0, 1], 'clamp');
-    return { opacity: p, transform: [{ translateY: (1 - p) * 14 }] };
+    return { opacity: p, transform: [{ translateY: (1 - p) * 12 }] };
   });
-  const kicker = line(0);
-  const title = line(.1);
-  const body = line(.2);
-  const actions = line(.3);
+  const title = line(0);
+  const actions = line(.16);
 
-  return <View style={[styles.card, { paddingBottom: Math.max(insets.bottom, 12) + 18 }]}>
+  return <View style={[styles.card, { paddingBottom: Math.max(insets.bottom, 14) + 14 }]}>
     <View style={styles.grip} />
-    <LinearGradient colors={[copyText.wash, '#FFFFFF00']} start={{ x: .5, y: 0 }} end={{ x: .5, y: .62 }} style={StyleSheet.absoluteFill} pointerEvents="none" />
-    <View style={styles.stage}>
-      <Reanimated.View style={[styles.halo, { backgroundColor: copyText.halo }, haloStyle]} />
-      <Reanimated.View style={[styles.badgeShadow, { shadowColor: copyText.accent }, variant === 'elite' && styles.eliteShadow, badge]}>
-        {variant === 'elite' ? <EliteDiamond size={BADGE} /> : <Svg width={BADGE} height={BADGE} viewBox="0 0 24 24">
-          <Path fill={BLUE} d={BADGE_PATH} />
-          <Path d="m7.85 12 2.72 2.73 5.57-5.59" fill="none" stroke="#FFFFFF" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} />
-        </Svg>}
-      </Reanimated.View>
-    </View>
-    <Reanimated.Text style={[styles.kicker, { color: copyText.accent }, kicker]}>{copyText.kicker}</Reanimated.Text>
+    <Reanimated.View style={[styles.badge, badge]}>
+      {variant === 'elite' ? <EliteDiamond size={BADGE} /> : <Svg width={BADGE} height={BADGE} viewBox="0 0 24 24">
+        <Path fill={BLUE} d={BADGE_PATH} />
+        <Path d="m7.85 12 2.72 2.73 5.57-5.59" fill="none" stroke="#FFFFFF" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} />
+      </Svg>}
+    </Reanimated.View>
     <Reanimated.Text accessibilityRole="header" style={[styles.title, title]}>{copyText.title}</Reanimated.Text>
-    <Reanimated.Text style={[styles.body, body]}>{copyText.body}</Reanimated.Text>
     <Reanimated.View style={[styles.actions, actions]}>
-      {onViewProfile ? <SpringPressable accessibilityRole="button" onPress={onViewProfile} containerStyle={styles.primarySlot} style={styles.primary}><Ionicons name="person-circle-outline" size={19} color={colors.inverse} /><Text style={styles.primaryText}>See my profile</Text></SpringPressable> : null}
-      <SpringPressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} containerStyle={styles.closeSlot} style={styles.closePill}><Ionicons name="close" size={18} color={colors.ink} /><Text style={styles.closeText}>Close</Text></SpringPressable>
+      <SpringPressable accessibilityRole="button" onPress={onClose} scaleTo={.97} containerStyle={styles.action} style={[styles.button, styles.buttonQuiet]}>
+        <Text style={[styles.buttonText, styles.buttonQuietText]}>Close</Text>
+      </SpringPressable>
+      {onViewProfile ? <SpringPressable accessibilityRole="button" onPress={onViewProfile} scaleTo={.97} containerStyle={styles.action} style={styles.button}>
+        <Text style={styles.buttonText}>See profile</Text>
+      </SpringPressable> : null}
     </Reanimated.View>
   </View>;
 }
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end' },
-  grip: { width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 12, zIndex: 1 },
-  card: { width: '100%', borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 24, paddingTop: 12, backgroundColor: colors.canvas, overflow: 'hidden', alignItems: 'center' },
-  stage: { width: 160, height: 132, alignItems: 'center', justifyContent: 'center' },
-  halo: { position: 'absolute', width: 132, height: 132, borderRadius: 66, backgroundColor: '#D8E8FF' },
-  badgeShadow: { shadowColor: BLUE, shadowOpacity: .35, shadowRadius: 16, shadowOffset: { width: 0, height: 8 } },
-  kicker: { color: BLUE, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 2, marginTop: 14 },
-  title: { color: colors.ink, fontFamily: fonts.bold, fontSize: 27, lineHeight: 34, letterSpacing: -.9, marginTop: 8, textAlign: 'center' },
-  body: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19, textAlign: 'center', marginTop: 6, maxWidth: 290 },
-  actions: { alignSelf: 'stretch', flexDirection: 'row', gap: 8, marginTop: 24 },
-  primarySlot: { flex: 1.4 },
-  closeSlot: { flex: 1 },
-  primary: { height: 52, borderRadius: 999, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },
-  primaryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
-  closePill: { height: 52, borderRadius: 999, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: '#E7E7E1' },
-  closeText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
+  card: { width: '100%', borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 22, paddingTop: 10, backgroundColor: colors.canvas },
+  grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 24 },
+  badge: { alignSelf: 'center', width: 112, height: 112, marginTop: 8 },
+  title: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 28, lineHeight: 36, letterSpacing: -.6, textAlign: 'center', marginTop: 24 },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 24 },
+  action: { flex: 1 },
+  button: { height: 56, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },
+  buttonQuiet: { backgroundColor: colors.surface },
+  buttonQuietText: { color: colors.ink },
+  buttonText: { color: colors.inverse, fontFamily: fonts.bold, fontSize: 15.5, lineHeight: 21 },
   piece: { position: 'absolute' },
-  eliteShadow: { shadowOpacity: .18 },
 });
 const PIECES = 46;
 const DURATION = 2600;

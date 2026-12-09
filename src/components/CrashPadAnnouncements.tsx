@@ -193,7 +193,7 @@ const s = StyleSheet.create({
   postText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
   card: { borderRadius: 20, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, overflow: 'hidden' },
   feed: { paddingHorizontal: 16 },
-  skeletonRow: { flexDirection: 'row', gap: 11, paddingVertical: 16 },
+  skeletonRow: { flexDirection: 'row', gap: 12, paddingVertical: 16 },
   rowDivided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.ink },
   more: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
