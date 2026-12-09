@@ -3,7 +3,6 @@ import { SuccessTick } from './SuccessTick';
 import { MotionSurface } from './MotionSurface';
 import { AnimatedDisclosure } from './AnimatedDisclosure';
 import { ProfileAvatar } from './ProfileAvatar';
-import { getProfile } from '../lib/profile';
 import { SheetGrip, SmoothModal as Modal } from './SmoothModal';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { LimitedDrinkComposer } from './LimitedDrinkComposer';
@@ -139,11 +138,15 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
       const rows: Array<{ user_id: string; display_name: string; handle: string; avatar_url?: string | null }> = error ? [] : data ?? [];
       setPeople(rows);
       // Respect the existing profile visibility policy and keep names available if a photo fails.
-      const enriched = await Promise.all(rows.map(async (person) => {
-        try { if (avatarCache.current.has(person.user_id)) return { ...person, avatar_url: avatarCache.current.get(person.user_id) }; const { profile } = await getProfile(person.user_id); if (profile) avatarCache.current.set(person.user_id, profile.avatar_url); return { ...person, avatar_url: profile?.avatar_url ?? null }; }
-        catch { return person; }
-      }));
-      if (active) setPeople(enriched);
+      // One read for every photo not already known, instead of a whole profile per search result.
+      const missing = rows.map((person) => person.user_id).filter((id) => !avatarCache.current.has(id));
+      if (missing.length) {
+        try {
+          const { data: photos } = await withTimeout(supabase!.from('profiles').select('id,avatar_url').in('id', missing));
+          for (const row of (photos ?? []) as Array<{ id: string; avatar_url: string | null }>) avatarCache.current.set(row.id, row.avatar_url);
+        } catch { /* Names stay; photos fall back to initials. */ }
+      }
+      if (active) setPeople(rows.map((person) => avatarCache.current.has(person.user_id) ? { ...person, avatar_url: avatarCache.current.get(person.user_id) } : person));
     }).catch(() => { if (active) setPeople([]); }); }, 180);
     return () => { active = false; clearTimeout(timer); };
   }, [eventId, guestName, Boolean(pending), selectedHandle, visible]);

@@ -19,6 +19,7 @@ import { createDrinkRequest, getMyRecentDrinks, getSavedDrinks, newOrderKey, sav
 import { getGuestFullMenu } from '../lib/events';
 import { supabase } from '../lib/supabase';
 import { withTimeout } from '../lib/network';
+import { createCoalescedRefresh } from '../lib/refresh';
 import { getPreferences } from '../lib/preferences';
 import { errorText } from '../lib/errors';
 import { playSound } from '../lib/sounds';
@@ -111,10 +112,12 @@ function DrinkRequestContent({ navigation, route }: Props) {
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
+    // Every drink poured at a busy bar changes a stock row: a burst of them is one menu read, not one each.
+    const refresh = createCoalescedRefresh(() => load(), 400);
     const channel = client.channel(`guest-menu-${eventId}-${Math.random().toString(36).slice(2, 10)}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: 'event_id=eq.' + eventId }, () => { void load(); })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: 'id=eq.' + eventId }, () => { void load(); }).subscribe();
-    return () => { void client.removeChannel(channel); };
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: 'event_id=eq.' + eventId }, () => refresh.schedule())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: 'id=eq.' + eventId }, () => refresh.schedule()).subscribe();
+    return () => { refresh.cancelPending(); void client.removeChannel(channel); };
   }, [eventId, load]);
   const menu = useMemo(() => buildBarMenu(stock, fullMenu, true), [stock, fullMenu]);
   const pours = useMemo(() => [...menu.pours].sort((a, b) => (POUR_RANK.get(a.item_key) ?? 100) - (POUR_RANK.get(b.item_key) ?? 100)), [menu.pours]);

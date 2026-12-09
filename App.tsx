@@ -28,6 +28,7 @@ import {
 
 import { HomeScreen } from './src/screens/HomeScreen';
 import { lazyScreens, warmScreens } from './src/navigation/lazyScreens';
+import { clearDataCache, invalidateCached } from './src/lib/dataCache';
 import { configurePurchases } from './src/lib/platinum';
 import { SignInScreen, SignUpScreen } from './src/screens/AuthScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
@@ -82,6 +83,7 @@ function StripRedirect({ navigation, route }: NativeStackScreenProps<RootStackPa
   return null;
 }
 const stripRedirect = () => StripRedirect;
+const HOME_PAGES = new Set(['Home', 'MyBar', 'Moments']);
 // Android: Join / Create event are sheets that slide themselves up and, on back, all the way down before the pop
 // (components/SwipePage SheetPage), with Home drawn underneath the whole time. iOS keeps the native sheet slide.
 const SHEET_OPTIONS = Platform.OS === 'android'
@@ -260,7 +262,12 @@ function DrinkApp() {
   const onNavigationReady = useCallback(() => { lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRouteRef.current(); warmScreens(); }, []);
   const onNavigationStateChange = useCallback(() => {
     const key = navigationRef.getCurrentRoute()?.key;
-    if (key !== lastRouteKey.current) { lastRouteKey.current = key; if (!pageTransitionIsQuiet()) playSound('transition'); }
+    if (key !== lastRouteKey.current) {
+      lastRouteKey.current = key;
+      if (!pageTransitionIsQuiet()) playSound('transition');
+      // Anything opened beyond Home, Mix and Moments may change what Home shows: it reads afresh on the way back.
+      if (!HOME_PAGES.has(navigationRef.getCurrentRoute()?.name ?? '')) invalidateCached('home:');
+    }
     captureRouteRef.current();
   }, []);
   const sessionUserId = session?.user.id;
@@ -425,6 +432,7 @@ function DrinkApp() {
 
   useEffect(() => {
     const userId = session?.user.id ?? null;
+    clearDataCache();
     resetPreferences(userId);
     if (!userId) { releaseSounds(); void stopMusicShare(); return; }
     // A host who was sharing their music with an event keeps sharing after the app restarts.

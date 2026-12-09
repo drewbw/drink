@@ -222,6 +222,20 @@ function EventDetailsContent({ navigation, route }: Props) {
       if (version !== loadVersion.current) return;
       // A Stayover has no bar, orders or stock: it lives on its own screen.
       if (isCrashPad(eventResult.event)) { rememberCrashPad(eventResult.event.id); navigation.replace('CrashPad', { eventId: eventResult.event.id }); return; }
+      // Nothing below depends on the guest's own updates, so the rest of the page is requested alongside them
+      // (it used to wait: four round trips in a row before the page was complete).
+      const pendingBartendersPromise = supabase
+        ? supabase.from('bartender_requests').select('id,invitee_id,status').eq('event_id', route.params.eventId).eq('status', 'pending')
+        : Promise.resolve({ data: [] });
+      const secondary = Promise.allSettled([
+        getEventInvites(route.params.eventId),
+        getEventPhotos(route.params.eventId, 18),
+        getEventBar(route.params.eventId, stats.viewer_role === 'host' || stats.viewer_role === 'bartender'),
+        pendingBartendersPromise,
+      ]);
+      const serverCounts = supabase ? getEventServerCounts(route.params.eventId) : null;
+      // Awaited further down; a failure is handled there, not reported as unhandled if this load is superseded first.
+      serverCounts?.catch(() => undefined);
       const recent = stats.viewer_role === 'guest' && eventResult.currentUserId
         ? await getGuestDrinkUpdates(route.params.eventId, eventResult.currentUserId, route.params.notificationRequestId)
         : [];
@@ -240,15 +254,7 @@ function EventDetailsContent({ navigation, route }: Props) {
       }
       setLoading(false);
       setRefreshing(false);
-      const pendingBartendersPromise = supabase
-        ? supabase.from('bartender_requests').select('id,invitee_id,status').eq('event_id', route.params.eventId).eq('status', 'pending')
-        : Promise.resolve({ data: [] });
-      const [invitesResult, photosResult, barResult, pendingResult] = await withTimeout(Promise.allSettled([
-        getEventInvites(route.params.eventId),
-        getEventPhotos(route.params.eventId, 18),
-        getEventBar(route.params.eventId, stats.viewer_role === 'host' || stats.viewer_role === 'bartender'),
-        pendingBartendersPromise,
-      ]));
+      const [invitesResult, photosResult, barResult, pendingResult] = await withTimeout(secondary);
       if (version !== loadVersion.current) return;
       if (invitesResult.status === 'fulfilled') setInvites(invitesResult.value);
       else setLoadError(true);
@@ -267,7 +273,7 @@ function EventDetailsContent({ navigation, route }: Props) {
         const pendingBartenders = pendingResult.status === 'fulfilled' && !('error' in pendingResult.value && pendingResult.value.error)
           ? pendingResult.value.data ?? [] : [];
         if (pendingResult.status === 'rejected' || ('error' in pendingResult.value && pendingResult.value.error)) setLoadError(true);
-        const drinksResult = await getEventServerCounts(route.params.eventId);
+        const drinksResult = await serverCounts!;
         if (version !== loadVersion.current) return;
         const userIds = [...new Set([
           ...eventResult.people.flatMap((person) => person.user_id ? [person.user_id] : []),
@@ -275,14 +281,14 @@ function EventDetailsContent({ navigation, route }: Props) {
           ...drinksResult.map((row) => row.served_by),
         ])];
         const readProfiles = async () => {
-          const rows: Array<{ id: string; display_name: string; avatar_url: string | null }> = [];
-          for (let at = 0; at < userIds.length; at += 100) {
-            const { data, error } = await client.from('profiles').select('id,display_name,avatar_url').in('id', userIds.slice(at, at + 100));
+          const chunks: string[][] = [];
+          for (let at = 0; at < userIds.length; at += 100) chunks.push(userIds.slice(at, at + 100));
+          const pages = await Promise.all(chunks.map(async (ids) => {
+            const { data, error } = await client.from('profiles').select('id,display_name,avatar_url').in('id', ids);
             if (error) throw error;
-            if (version !== loadVersion.current) return rows;
-            rows.push(...(data ?? []));
-          }
-          return rows;
+            return (data ?? []) as Array<{ id: string; display_name: string; avatar_url: string | null }>;
+          }));
+          return pages.flat();
         };
         const profiles = await readProfiles();
         if (version !== loadVersion.current) return;
@@ -392,6 +398,8 @@ function EventDetailsContent({ navigation, route }: Props) {
     const client = supabase;
     const eventId = route.params.eventId;
     const reload = () => fullRefresh.schedule();
+    const focusedAt = Date.now();
+    let subscribedOnce = false;
     const stockRefresh = createCoalescedRefresh(async () => {
       try {
         const [rows, settings] = await Promise.all([getEventBar(eventId), getStockSettings(eventId)]);
@@ -401,20 +409,28 @@ function EventDetailsContent({ navigation, route }: Props) {
       } catch { /* Preserve the last stock snapshot until reconnect. */ }
     }, 350);
     void stockRefresh.run();
+    // A burst of uploads (several guests at once) is one read, not one per photo.
+    const photoRefresh = createCoalescedRefresh(async () => { try { const next = await getEventPhotos(eventId, 18); if (focused.current) setPhotos(next); } catch { /* Keep the photos already shown. */ } }, 500);
     const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') reload(); });
     const channel = client.channel(`event-live-${eventId}-${route.key}-${Math.random().toString(36).slice(2, 10)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'drink_requests', filter: `event_id=eq.${eventId}` }, () => queueRefresh.schedule())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_photos', filter: `event_id=eq.${eventId}` }, () => void getEventPhotos(eventId, 18).then(setPhotos).catch(() => undefined))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_photos', filter: `event_id=eq.${eventId}` }, () => photoRefresh.schedule())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_bar_items', filter: `event_id=eq.${eventId}` }, () => stockRefresh.schedule())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_stock_settings', filter: `event_id=eq.${eventId}` }, () => stockRefresh.schedule())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bartender_requests', filter: `event_id=eq.${eventId}` }, reload)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_people', filter: `event_id=eq.${eventId}` }, reload)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'event_drinks', filter: `event_id=eq.${eventId}` }, reload)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` }, reload)
-      .subscribe((status) => { if (status === 'SUBSCRIBED') reload(); });
+      .subscribe((status) => {
+        if (status !== 'SUBSCRIBED') return;
+        // The first time, the page was read moments ago (on focus): only the order queue is caught up, instead of
+        // loading the whole page a second time. A reconnect later on reloads everything it may have missed.
+        if (!subscribedOnce && Date.now() - focusedAt < 5_000) queueRefresh.schedule(); else reload();
+        subscribedOnce = true;
+      });
     // Recover missed queue messages while the socket reconnects after a network change.
     const poll = setInterval(() => { if (AppState.currentState === 'active') { queueRefresh.schedule(); fullRefresh.schedule(); } }, 30_000);
-    return () => { stockRefresh.cancelPending(); fullRefresh.cancelPending(); queueRefresh.cancelPending(); clearInterval(poll); foreground.remove(); void client.removeChannel(channel); };
+    return () => { stockRefresh.cancelPending(); photoRefresh.cancelPending(); fullRefresh.cancelPending(); queueRefresh.cancelPending(); clearInterval(poll); foreground.remove(); void client.removeChannel(channel); };
   }, [fullRefresh, queueRefresh, route.params.eventId, route.key]));
 
   /**

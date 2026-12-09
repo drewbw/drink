@@ -40,10 +40,10 @@ export function CrashPadHomeCards() {
         if (latest) {
           // Only announcements posted since this guest last opened the Stayover.
           const unread: Record<string, LatestAnnouncement> = {};
-          for (const post of Object.values(latest)) {
+          await Promise.all(Object.values(latest).map(async (post) => {
             const seen = await getAnnouncementsSeen(post.event_id, id);
             if (post.author_id !== id && (!seen || post.created_at > seen)) unread[post.event_id] = post;
-          }
+          }));
           if (active) setNews(unread);
         }
       })

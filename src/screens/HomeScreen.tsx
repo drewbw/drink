@@ -17,6 +17,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { CARD_PARALLAX, PAGER, SWIPE, SWIPE_RETURN_SPRING, cardOffset, homeUnderCard, momentsOffset, myBarOffset, swipeCommitsOnRelease, swipeTick, usePagerPan, type SidePage } from '../lib/homeSwipe';
 import { PagerPanel } from '../components/PagerPanel';
 import { lazyScreens } from '../navigation/lazyScreens';
+import { cachedRead } from '../lib/dataCache';
 import { getActivePanel, panelSwipeEnabled, showPanel, subscribeStrip } from '../lib/pagerStrip';
 import { useReducedMotion } from '../lib/motionPreferences';
 
@@ -158,15 +159,14 @@ function HomeContent({ navigation }: Props) {
   const load = useCallback(async () => {
     if (!supabase) return;
     try {
-      const [{ data }, { profile, error }] = await withTimeout(Promise.all([getSessionUser(), getMyProfile()]));
-      if (error) throw error;
+      const [{ data }, { profile }] = await withTimeout(Promise.all([getSessionUser(), cachedRead('home:profile', readMyProfile, HOME_FRESH_MS)]));
       if (!data.user) return;
       const fallback = data.user.user_metadata?.display_name as string | undefined ?? data.user.email?.split('@')[0];
       setFirstName((profile?.display_name || fallback || 'there').trim().split(/\s+/)[0]);
       setAvatarUrl(profile?.avatar_url ?? null);
       setNameReady(true);
       const userId = data.user.id;
-      void getProfileStats(userId).then((stats) => setVerifiedStats({ userId, events: stats.events, friends: stats.friends })).catch(() => undefined);
+      void cachedRead(`home:stats:${userId}`, () => getProfileStats(userId), HOME_FRESH_MS).then((stats) => setVerifiedStats({ userId, events: stats.events, friends: stats.friends })).catch(() => undefined);
     } catch { setLoadError(true); setNameReady(true); }
   }, []);
   // Never hold the greeting back for long: reveal with whatever name we have after 1.5s.
@@ -177,7 +177,7 @@ function HomeContent({ navigation }: Props) {
     try { const next = await withTimeout(getPendingBartenderRequests()); if (version === requestVersion.current) setRequests(next); } catch { if (version === requestVersion.current) setLoadError(true); }
   }, []);
   const loadActive = useCallback(async () => {
-    try { setActiveEvent((await withTimeout(getActiveEvents()))[0] ?? null); } catch { setLoadError(true); }
+    try { setActiveEvent((await withTimeout(cachedRead('home:active-events', getActiveEvents, HOME_FRESH_MS)))[0] ?? null); } catch { setLoadError(true); }
   }, []);
   useFocusEffect(useCallback(() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }, [load, loadActive, loadRequest]));
 
@@ -245,6 +245,10 @@ function HomeContent({ navigation }: Props) {
 // A swipe changes which panel is showing, which re-renders the strip and every PagerPanel. Memoised, a panel's own
 // screen only re-renders when its route does (the panel being left and the one arrived at), not all three each time.
 const HomePanel = memo(HomeContent);
+// Swiping Mix → Home → Moments and back refocuses Home each time, and each focus re-read your profile, stats and
+// events. Inside this window the last answer is reused; leaving Home for any other screen clears it (App.tsx).
+const HOME_FRESH_MS = 20_000;
+const readMyProfile = async () => { const result = await getMyProfile(); if (result.error) throw result.error; return result; };
 // Mix and Moments are loaded when their panel is first built (shortly after Home appears), not before Home's first
 // frame: Mix brings the whole recipe library with it.
 let MixPanel: MemoExoticComponent<typeof import('./MyBarScreen').MyBarScreen> | undefined;

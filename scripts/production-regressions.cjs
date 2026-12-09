@@ -413,6 +413,25 @@ async function test(name, run) {
     assert.equal(starts, 1);
     assert.equal((await module.restorePersistedSession()).expires_at, fresh.expires_at);
   });
+  await test('the read cache shares overlapping reads, reuses a fresh answer, and never keeps an invalidated one', async () => {
+    let now = 1_000;
+    const cache = sourceModule('src/lib/dataCache.ts', {}, { Date: { now: () => now } });
+    let reads = 0; let release;
+    const slow = () => { reads++; return new Promise((resolve) => { release = () => resolve(`value-${reads}`); }); };
+    const first = cache.cachedRead('home:a', slow, 20_000); const second = cache.cachedRead('home:a', slow, 20_000);
+    assert.equal(reads, 1, 'overlapping reads share one request');
+    release(); assert.equal(await first, 'value-1'); assert.equal(await second, 'value-1');
+    assert.equal(await cache.cachedRead('home:a', slow, 20_000), 'value-1'); assert.equal(reads, 1, 'a fresh answer is reused');
+    now += 20_001;
+    const stale = cache.cachedRead('home:a', slow, 20_000); assert.equal(reads, 2, 'a stale answer is read again');
+    cache.invalidateCached('home:'); release(); assert.equal(await stale, 'value-2');
+    const after = cache.cachedRead('home:a', slow, 20_000); assert.equal(reads, 3, 'an answer invalidated on its way is not kept');
+    release(); await after;
+    await assert.rejects(cache.cachedRead('home:b', async () => { throw new Error('offline'); }, 20_000), /offline/);
+    assert.equal(await cache.cachedRead('home:b', async () => 'recovered', 20_000), 'recovered', 'a failure is never cached');
+    cache.clearDataCache(); cache.cachedRead('home:a', slow, 20_000); assert.equal(reads, 4, 'an account change empties the cache');
+    release();
+  });
   await test('a late restore failure cannot blank an already authenticated app', async () => {
     const app = fs.readFileSync('App.tsx', 'utf8');
     assert.ok(app.includes('restoreEpoch === authEpoch.current && !sessionRef.current) setStartupError(true)'));
@@ -1608,14 +1627,15 @@ async function test(name, run) {
     const press = label => tree.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === label);
     await act(async () => press('Bourbon').props.onPress());
     quantity = 0;
-    await act(async () => refreshStock());
+    // Stock changes are gathered for 400 ms, so a burst of pours is one menu read.
+    await act(async () => { refreshStock(); await pause(450); });
     assert.equal(press('Bourbon, out of stock').props.disabled, true);
     assert.equal(press('Send order').props.disabled, true);
     assert.ok(press('Send order').findAllByType('Text').some(node => node.children.includes('Out of stock')));
     await act(async () => press('Send order').props.onPress());
     assert.equal(created, 0);
     quantity = 1;
-    await act(async () => refreshStock());
+    await act(async () => { refreshStock(); await pause(450); });
     assert.equal(press('Bourbon').props.accessibilityState.selected, true);
     assert.equal(press('Send order').props.disabled, false);
     await act(async () => tree.unmount());
