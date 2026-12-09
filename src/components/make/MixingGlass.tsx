@@ -1,6 +1,6 @@
 import { useId, useMemo } from 'react';
 import { Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
-import Reanimated, { useAnimatedProps, useDerivedValue, type SharedValue } from 'react-native-reanimated';
+import { stillComponent, useStillProps, useStillValue, type SharedValue } from './still';
 import { useReducedMotion } from '../../lib/motionPreferences';
 import type { Cocktail } from '../../lib/cocktails';
 import { glassFrame } from '../CocktailGlass';
@@ -14,8 +14,8 @@ import { dot, fx, kAt, mixHex, radiusAt, servingOf, type Target } from './Effect
  * the live values and the clock.
  */
 
-const AnimatedPath = Reanimated.createAnimatedComponent(Path);
-const AnimatedEllipse = Reanimated.createAnimatedComponent(Ellipse);
+const AnimatedPath = stillComponent(Path);
+const AnimatedEllipse = stillComponent(Ellipse);
 const PI = Math.PI, TAU = PI * 2;
 
 /**
@@ -200,9 +200,9 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
     return { disc, holes };
   }, []);
 
-  const pose = useDerivedValue(() => poseFor(live.enter.value, live.tilt.value, target.x, clearY, rimHalf));
+  const pose = useStillValue(() => poseFor(live.enter.value, live.tilt.value, target.x, clearY, rimHalf));
   /** The level line (world y) that holds the liquid's area, found by bisection: the surface stays flat as it tips. */
-  const liquid = useDerivedValue(() => {
+  const liquid = useStillValue(() => {
     const p = pose.value;
     const want = clamp(live.fill.value) * FULL_AREA;
     // Standing upright, the contents slosh: the surface tips (it can't while the glass is tipped to pour).
@@ -223,17 +223,17 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
     return { line, pts, pour, slope };
   });
 
-  const outline = useAnimatedProps(() => ({ d: poly(geo.outline, pose.value, true) }));
-  const interiorBack = useAnimatedProps(() => ({ d: poly(geo.rimInner, pose.value, true) }));
-  const rimFront = useAnimatedProps(() => ({ d: poly(geo.rimFront, pose.value, false) }));
-  const baseFront = useAnimatedProps(() => ({ d: poly(geo.baseFront, pose.value, false) }));
-  const floorFront = useAnimatedProps(() => ({ d: poly(geo.floorFront, pose.value, false) }));
-  const cuts = useAnimatedProps(() => ({ d: segs(geo.cuts, pose.value) }));
-  const cutsLight = useAnimatedProps(() => ({ d: segs(geo.cutsLight, pose.value) }));
-  const baseCuts = useAnimatedProps(() => ({ d: segs(geo.facetsBase, pose.value) }));
-  const streakL = useAnimatedProps(() => ({ d: `M${W(-OW * .74, RIM + 8, pose.value)}L${W(-OW * .74, -8, pose.value)}` }));
-  const streakR = useAnimatedProps(() => ({ d: `M${W(OW * .82, RIM + 10, pose.value)}L${W(OW * .82, -12, pose.value)}` }));
-  const fog = useAnimatedProps(() => ({ d: poly(geo.outline, pose.value, true), opacity: .14 * clamp(live.frost.value) }));
+  const outline = useStillProps(() => ({ d: poly(geo.outline, pose.value, true) }));
+  const interiorBack = useStillProps(() => ({ d: poly(geo.rimInner, pose.value, true) }));
+  const rimFront = useStillProps(() => ({ d: poly(geo.rimFront, pose.value, false) }));
+  const baseFront = useStillProps(() => ({ d: poly(geo.baseFront, pose.value, false) }));
+  const floorFront = useStillProps(() => ({ d: poly(geo.floorFront, pose.value, false) }));
+  const cuts = useStillProps(() => ({ d: segs(geo.cuts, pose.value) }));
+  const cutsLight = useStillProps(() => ({ d: segs(geo.cutsLight, pose.value) }));
+  const baseCuts = useStillProps(() => ({ d: segs(geo.facetsBase, pose.value) }));
+  const streakL = useStillProps(() => ({ d: `M${W(-OW * .74, RIM + 8, pose.value)}L${W(-OW * .74, -8, pose.value)}` }));
+  const streakR = useStillProps(() => ({ d: `M${W(OW * .82, RIM + 10, pose.value)}L${W(OW * .82, -12, pose.value)}` }));
+  const fog = useStillProps(() => ({ d: poly(geo.outline, pose.value, true), opacity: .14 * clamp(live.frost.value) }));
   const beadWave = (w: number) => {
     'worklet';
     return () => {
@@ -245,9 +245,9 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
     };
   };
   const b0 = beadWave(0), b1 = beadWave(1), b2 = beadWave(2);
-  const beads0 = useAnimatedProps(() => b0());
-  const beads1 = useAnimatedProps(() => b1());
-  const beads2 = useAnimatedProps(() => b2());
+  const beads0 = useStillProps(() => b0());
+  const beads1 = useStillProps(() => b1());
+  const beads2 = useStillProps(() => b2());
 
   const stirAmount = (sw: number) => { 'worklet'; return clamp(Math.abs(sw) / STIR_RATE); };
   // The surface: flat when still, a shallow vortex (higher at the wall, dipped in the middle) while stirring.
@@ -267,7 +267,7 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
     const cx = (minX + maxX) / 2;
     return { cx, cy: L.line + L.slope * (cx - p.ox) - vortex * .5, rx, ry: IW * KR * 1.1, vortex, slope: L.slope };
   };
-  const body = useAnimatedProps(() => {
+  const body = useStillProps(() => {
     const L = liquid.value, p = pose.value;
     if (L.pts.length === 0) return { d: NOTHING };
     let d = '';
@@ -277,7 +277,7 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
   // What was in the glass before this step's pours: drawn over the new mix and faded out as they land.
   const tintAt = live.tint?.at;
   const before = live.tint && live.tint.colours.length > 1 ? live.tint.colours[0] : null;
-  const bodyBefore = useAnimatedProps(() => {
+  const bodyBefore = useStillProps(() => {
     const L = liquid.value, p = pose.value, u = tintAt ? Math.max(0, Math.min(1, 1 - tintAt.value)) : 0;
     if (L.pts.length === 0 || u <= 0) return { d: NOTHING, opacity: 0 };
     let d = '';
@@ -285,19 +285,19 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
     return { d: `${d}Z`, opacity: u };
   });
   // The surface seen from above, tipped with the slosh.
-  const surface = useAnimatedProps(() => {
+  const surface = useStillProps(() => {
     const s = surfaceInfo();
     if (!s || s.rx < .5) return { d: NOTHING, opacity: 0 };
     let d = '';
     for (let i = 0; i <= 28; i++) { const a = (i / 28) * Math.PI * 2, c = Math.cos(a); d += `${i ? 'L' : 'M'}${fx(s.cx + s.rx * c)},${fx(s.cy + s.ry * Math.sin(a) + s.slope * s.rx * c)}`; }
     return { d: `${d}Z`, opacity: 1 };
   });
-  const dip = useAnimatedProps(() => {
+  const dip = useStillProps(() => {
     const s = surfaceInfo();
     if (!s || s.vortex < .3) return { cx: -999, cy: -999, rx: .5, ry: .5, opacity: 0 };
     return { cx: s.cx, cy: s.cy + s.vortex * .45, rx: s.rx * .55, ry: s.ry * .55, opacity: .55 * clamp(s.vortex / 5) };
   });
-  const swirlLines = useAnimatedProps(() => {
+  const swirlLines = useStillProps(() => {
     const s = surfaceInfo();
     if (!s || s.vortex < .3) return { d: NOTHING, opacity: 0 };
     const ph = reduced ? 0 : live.clock.value / 1000 * STIR_RATE * .6;
@@ -311,7 +311,7 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
     }
     return { d, opacity: .55 * clamp(s.vortex / 4) };
   });
-  const glint = useAnimatedProps(() => {
+  const glint = useStillProps(() => {
     const s = surfaceInfo();
     return s ? { cx: s.cx - s.rx * .35 - s.slope * s.rx * .6, cy: s.cy - s.ry * .3 - s.slope * s.rx * .35, rx: s.rx * .28, ry: s.ry * .3, opacity: .35 } : { cx: -999, cy: -999, rx: .5, ry: .5, opacity: 0 };
   });
@@ -353,9 +353,9 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
     };
   };
   const iceDryFn = icePart(0), iceWetFn = icePart(1), iceGlintFn = icePart(2);
-  const iceDry = useAnimatedProps(() => iceDryFn());
-  const iceWet = useAnimatedProps(() => iceWetFn());
-  const iceGlint = useAnimatedProps(() => iceGlintFn());
+  const iceDry = useStillProps(() => iceDryFn());
+  const iceWet = useStillProps(() => iceWetFn());
+  const iceGlint = useStillProps(() => iceGlintFn());
 
   // The spoon, only while upright.
   const spoon = () => {
@@ -366,33 +366,33 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
     const surf = s ? s.cy + s.ry * Math.sin(st.phase) * .6 : 1e4;
     return { g: spoonGeometry(st.bx, st.by, st.hx, st.hy, surf, st.phase, 1.6), st, show: st.amount > .01 && Math.abs(p.angle) < .05 };
   };
-  const spoonUpper = useAnimatedProps(() => { const s = spoon(); return { d: s.show ? s.g.upper : NOTHING }; });
-  const spoonTwist = useAnimatedProps(() => { const s = spoon(); return { d: s.show ? s.g.upper : NOTHING, strokeDashoffset: -s.st.phase * 1.6 }; });
-  const spoonLower = useAnimatedProps(() => { const s = spoon(); return { d: s.show ? s.g.lower : NOTHING }; });
-  const spoonBowl = useAnimatedProps(() => { const s = spoon(); return { d: s.show ? s.g.bowl : NOTHING }; });
-  const spoonKnob = useAnimatedProps(() => { const s = spoon(); return { d: s.show ? s.g.knob : NOTHING }; });
+  const spoonUpper = useStillProps(() => { const s = spoon(); return { d: s.show ? s.g.upper : NOTHING }; });
+  const spoonTwist = useStillProps(() => { const s = spoon(); return { d: s.show ? s.g.upper : NOTHING, strokeDashoffset: -s.st.phase * 1.6 }; });
+  const spoonLower = useStillProps(() => { const s = spoon(); return { d: s.show ? s.g.lower : NOTHING }; });
+  const spoonBowl = useStillProps(() => { const s = spoon(); return { d: s.show ? s.g.bowl : NOTHING }; });
+  const spoonKnob = useStillProps(() => { const s = spoon(); return { d: s.show ? s.g.knob : NOTHING }; });
 
   // The julep strainer: seated in the mouth, handle back over the rim, from tilt 0 to 0.12.
   const strainerOn = () => { 'worklet'; return easeOut(clamp(Math.max(live.lid.value, live.tilt.value / .12))); };
-  const strainerDisc = useAnimatedProps(() => {
+  const strainerDisc = useStillProps(() => {
     const on = strainerOn(), p = pose.value, lift = (1 - on) * -46;
     let d = '';
     for (let i = 0; i < strainer.disc.length; i += 2) d += `${i ? 'L' : 'M'}${W(strainer.disc[i], RIM + 4 + strainer.disc[i + 1] + lift, p)}`;
     return { d: on > .01 ? `${d}Z` : NOTHING, opacity: clamp(on * 3) };
   });
-  const strainerHoles = useAnimatedProps(() => {
+  const strainerHoles = useStillProps(() => {
     const on = strainerOn(), p = pose.value, lift = (1 - on) * -46;
     let d = '';
     if (on > .01) for (const [x, y] of strainer.holes) { const q = toWorld(x, RIM + 4 + y + lift, p); d += dot(q.x, q.y, .9); }
     return { d, opacity: clamp(on * 3) };
   });
-  const strainerHandle = useAnimatedProps(() => {
+  const strainerHandle = useStillProps(() => {
     const on = strainerOn(), p = pose.value, lift = (1 - on) * -46;
     return { d: on > .01 ? `M${W(-IW + 3, RIM + 3 + lift, p)}L${W(-IW - 10, RIM - 8 + lift, p)}L${W(-IW - 34, RIM - 30 + lift, p)}` : NOTHING, opacity: clamp(on * 3) };
   });
 
   // The stream: leaves the spout along the lip's direction and falls under gravity to the target's surface.
-  const stream = useAnimatedProps(() => {
+  const stream = useStillProps(() => {
     const L = liquid.value, p = pose.value;
     if (L.pour < .02) return { d: NOTHING };
     const sp = toWorld(SPOUT.x + 1, SPOUT.y, p);
@@ -412,7 +412,7 @@ export function MixingGlass({ live, colour, target, clearY = 92, rimHalf = 50 }:
     }
     return { d: `${left}${right}Z` };
   });
-  const shadow = useAnimatedProps(() => {
+  const shadow = useStillProps(() => {
     const p = pose.value, lifted = clamp((MY - p.oy) / 60);
     return { cx: p.ox, rx: OW * (1.15 + .3 * lifted), opacity: .9 * (1 - lifted) * clamp(live.enter.value * 2) };
   });
@@ -491,11 +491,11 @@ export function BarSpoonStir({ cocktail, swirl, clock, surfaceY }: { cocktail: C
     const surf = surfaceY.value + r * kAt(surfaceY.value, s.view) * Math.sin(st.phase) * .6;
     return { g: spoonGeometry(st.bx, st.by, st.hx, st.hy, surf, st.phase, 1.4), st, show: st.amount > .01 };
   };
-  const upper = useAnimatedProps(() => { const p = spoon(); return { d: p.show ? p.g.upper : NOTHING }; });
-  const twist = useAnimatedProps(() => { const p = spoon(); return { d: p.show ? p.g.upper : NOTHING, strokeDashoffset: -p.st.phase * 1.6 }; });
-  const lower = useAnimatedProps(() => { const p = spoon(); return { d: p.show ? p.g.lower : NOTHING }; });
-  const bowl = useAnimatedProps(() => { const p = spoon(); return { d: p.show ? p.g.bowl : NOTHING, opacity: Math.sin(p.st.phase) < 0 ? .55 : .8 }; });
-  const knob = useAnimatedProps(() => { const p = spoon(); return { d: p.show ? p.g.knob : NOTHING }; });
+  const upper = useStillProps(() => { const p = spoon(); return { d: p.show ? p.g.upper : NOTHING }; });
+  const twist = useStillProps(() => { const p = spoon(); return { d: p.show ? p.g.upper : NOTHING, strokeDashoffset: -p.st.phase * 1.6 }; });
+  const lower = useStillProps(() => { const p = spoon(); return { d: p.show ? p.g.lower : NOTHING }; });
+  const bowl = useStillProps(() => { const p = spoon(); return { d: p.show ? p.g.bowl : NOTHING, opacity: Math.sin(p.st.phase) < 0 ? .55 : .8 }; });
+  const knob = useStillProps(() => { const p = spoon(); return { d: p.show ? p.g.knob : NOTHING }; });
   const sunk = mixHex('#B9C0C5', s.liquid, .35);
   return <G>
     <Defs>

@@ -27,6 +27,52 @@ function liquidColour(tint: string) {
   return r > b + 18 ? '#E8D39A' : '#CFE0EA';
 }
 
+/** The liquid's top edge at height y, bowed by a (the slosh). */
+function surfaceD(y: number, a: number) {
+  'worklet';
+  return `M16 ${y} Q32 ${y - a} 48 ${y} T80 ${y} V132 H16 Z`;
+}
+
+/** The liquid while it fills or drains: its level, the slosh at its surface and the bubbles rising through it. */
+function MovingLiquid({ full, from, top, bottom, reduced, fill }: { full: boolean; from: boolean; top: number; bottom: number; reduced: boolean; fill: string }) {
+  const level = useSharedValue(from ? 1 : 0);
+  const slosh = useSharedValue(0);
+  const rise = useSharedValue(1);
+  // Mounted by the first change, so this plays straight away, and again on every change after it.
+  useEffect(() => {
+    if (reduced) { level.value = full ? 1 : 0; return; }
+    if (full) {
+      level.value = withTiming(1, { duration: 900, easing: Easing.out(Easing.cubic) });
+      slosh.value = withSequence(withTiming(1, { duration: 220, easing: Easing.out(Easing.quad) }), withSpring(0, { damping: 4, stiffness: 70, mass: .6 }));
+      rise.value = 0;
+      rise.value = withDelay(320, withTiming(1, { duration: 1300, easing: Easing.out(Easing.quad) }));
+    } else {
+      level.value = withTiming(0, { duration: 560, easing: Easing.in(Easing.quad) });
+      slosh.value = withSequence(withTiming(-.6, { duration: 160 }), withSpring(0, { damping: 6, stiffness: 90 }));
+    }
+  }, [full, level, reduced, rise, slosh]);
+
+  // The surface: a gentle wave whose height settles as the slosh dies down.
+  const surface = useAnimatedProps(() => {
+    const y = bottom - (bottom - top) * level.value;
+    const a = 5 * slosh.value;
+    return { d: surfaceD(y, a) };
+  });
+  // Three bubbles, each a little behind the last (always created in the same order, so hooks stay stable).
+  const bubble = (lag: number) => useAnimatedProps(() => {
+    const p = Math.min(1, Math.max(0, (rise.value - lag) / (1 - lag)));
+    const y = bottom - (bottom - top) * level.value;
+    return { cy: bottom - 6 - (bottom - 10 - y) * p, opacity: level.value > .3 && p > 0 && p < 1 ? Math.sin(p * Math.PI) * .75 : 0 };
+  });
+  const bubbleA = bubble(0), bubbleB = bubble(.18), bubbleC = bubble(.34);
+  return <>
+    <AnimatedPath animatedProps={surface} fill={fill} />
+    <AnimatedCircle animatedProps={bubbleA} cx={38} r={2.2} fill="#FFFFFF" />
+    <AnimatedCircle animatedProps={bubbleB} cx={55} r={1.6} fill="#FFFFFF" />
+    <AnimatedCircle animatedProps={bubbleC} cx={47} r={1.3} fill="#FFFFFF" />
+  </>;
+}
+
 /**
  * A bottle that holds real liquid. Adding it to your bar fills it from the bottom with a soft slosh at the surface
  * and a few bubbles rising through; taking it off drains it. Each change plays once (nothing loops), so a whole
@@ -45,37 +91,11 @@ export const LiquidBottle = memo(function LiquidBottle({ itemKey, tint, height =
   const bottom = 125;
   const liquid = liquidColour(tint);
 
-  const level = useSharedValue(full ? 1 : 0);
-  const slosh = useSharedValue(0);
-  const rise = useSharedValue(1);
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) { first.current = false; return; }
-    if (reduced) { level.value = full ? 1 : 0; return; }
-    if (full) {
-      level.value = withTiming(1, { duration: 900, easing: Easing.out(Easing.cubic) });
-      slosh.value = withSequence(withTiming(1, { duration: 220, easing: Easing.out(Easing.quad) }), withSpring(0, { damping: 4, stiffness: 70, mass: .6 }));
-      rise.value = 0;
-      rise.value = withDelay(320, withTiming(1, { duration: 1300, easing: Easing.out(Easing.quad) }));
-    } else {
-      level.value = withTiming(0, { duration: 560, easing: Easing.in(Easing.quad) });
-      slosh.value = withSequence(withTiming(-.6, { duration: 160 }), withSpring(0, { damping: 6, stiffness: 90 }));
-    }
-  }, [full, level, reduced, rise, slosh]);
-
-  // The surface: a gentle wave whose height settles as the slosh dies down.
-  const surface = useAnimatedProps(() => {
-    const y = bottom - (bottom - top) * level.value;
-    const a = 5 * slosh.value;
-    return { d: `M16 ${y} Q32 ${y - a} 48 ${y} T80 ${y} V132 H16 Z` };
-  });
-  // Three bubbles, each a little behind the last (always created in the same order, so hooks stay stable).
-  const bubble = (lag: number) => useAnimatedProps(() => {
-    const p = Math.min(1, Math.max(0, (rise.value - lag) / (1 - lag)));
-    const y = bottom - (bottom - top) * level.value;
-    return { cy: bottom - 6 - (bottom - 10 - y) * p, opacity: level.value > .3 && p > 0 && p < 1 ? Math.sin(p * Math.PI) * .75 : 0 };
-  });
-  const bubbleA = bubble(0), bubbleB = bubble(.18), bubbleC = bubble(.34);
+  // A bottle is a plain drawing until it is first filled or drained. Only then does it take on the moving liquid,
+  // starting from how it stood. A shelf of 160 bottles used to carry three shared values and four animated nodes each.
+  const stood = useRef(full);
+  const moved = useRef(false);
+  if (full !== stood.current) moved.current = true;
 
   const glass = `glass${id}`, fill = `fill${id}`, clip = `clip${id}`;
   return <Svg width={height * .72} height={height} viewBox="0 0 96 140" accessible={false}>
@@ -91,10 +111,9 @@ export const LiquidBottle = memo(function LiquidBottle({ itemKey, tint, height =
     <Ellipse cx="48" cy="130" rx="29" ry="4" fill="#25241E" opacity=".08" />
     <Path d={silhouette} fill={`url(#${glass})`} stroke={gin ? '#8FA98F' : '#BDBDB3'} strokeWidth=".9" />
     <G clipPath={`url(#${clip})`}>
-      <AnimatedPath animatedProps={surface} fill={`url(#${fill})`} />
-      <AnimatedCircle animatedProps={bubbleA} cx={38} r={2.2} fill="#FFFFFF" />
-      <AnimatedCircle animatedProps={bubbleB} cx={55} r={1.6} fill="#FFFFFF" />
-      <AnimatedCircle animatedProps={bubbleC} cx={47} r={1.3} fill="#FFFFFF" />
+      {moved.current
+        ? <MovingLiquid full={full} from={stood.current} top={top} bottom={bottom} reduced={reduced} fill={`url(#${fill})`} />
+        : <Path d={surfaceD(bottom - (bottom - top) * (full ? 1 : 0), 0)} fill={`url(#${fill})`} />}
       <Path d="M31 58V116" stroke="#FFFFFF" strokeWidth="4" strokeOpacity=".5" strokeLinecap="round" />
       <Path d="M65 62V114" stroke="#FFFFFF" strokeWidth="1" strokeOpacity=".5" />
     </G>

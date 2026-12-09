@@ -1,6 +1,6 @@
 import { useId, useMemo } from 'react';
 import { ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import Reanimated, { useAnimatedProps, type SharedValue } from 'react-native-reanimated';
+import { stillComponent, useStillProps, type SharedValue } from './still';
 import { useReducedMotion } from '../../lib/motionPreferences';
 import type { GlassFrame } from '../CocktailGlass';
 import { GLASS_X, SURFACE_Y } from './contract';
@@ -14,9 +14,9 @@ import { G as GRAVITY, clamp, easeInOut, easeOut, noise, rand, window01, NOTHING
  * With reduced motion they render nothing: the glass's own state values show the result.
  */
 
-const AnimatedPath = Reanimated.createAnimatedComponent(Path);
-const AnimatedEllipse = Reanimated.createAnimatedComponent(Ellipse);
-const AnimatedG = Reanimated.createAnimatedComponent(G);
+const AnimatedPath = stillComponent(Path);
+const AnimatedEllipse = stillComponent(Ellipse);
+const AnimatedG = stillComponent(G);
 
 const PI = Math.PI, TAU = PI * 2;
 
@@ -122,7 +122,7 @@ export function Muddle({ t, duration, target, juice = '#C9DE7A', mash = '#4F9A3C
     if (m.phase === 2) return { m, h, y: rest - 18 + ((rim - L * .55) - (rest - 18)) * (m.exit ?? 0) };
     return { m, h, y: rest - m.lift };
   };
-  const body = useAnimatedProps(() => {
+  const body = useStillProps(() => {
     const p = t.value / duration, { m, y } = headBottom(p);
     const lean = .05 + .02 * noise(t.value / 400, 3);
     const dx = Math.sin(lean), dy = -Math.cos(lean), nx = Math.cos(lean), ny = Math.sin(lean);
@@ -137,7 +137,7 @@ export function Muddle({ t, duration, target, juice = '#C9DE7A', mash = '#4F9A3C
     void m;
     return { d: `${left}${right}Z` };
   });
-  const grain = useAnimatedProps(() => {
+  const grain = useStillProps(() => {
     const p = t.value / duration, { m, y } = headBottom(p);
     const lean = .05 + .02 * noise(t.value / 400, 3);
     const dx = Math.sin(lean), dy = -Math.cos(lean), nx = Math.cos(lean), ny = Math.sin(lean);
@@ -155,7 +155,7 @@ export function Muddle({ t, duration, target, juice = '#C9DE7A', mash = '#4F9A3C
     d += ring(12, HEAD - .4) + ring(L - 8, 6.2);
     return { d };
   });
-  const shine = useAnimatedProps(() => {
+  const shine = useStillProps(() => {
     const p = t.value / duration, { y } = headBottom(p);
     const lean = .05 + .02 * noise(t.value / 400, 3);
     const dx = Math.sin(lean), dy = -Math.cos(lean), nx = Math.cos(lean), ny = Math.sin(lean);
@@ -188,14 +188,14 @@ export function Muddle({ t, duration, target, juice = '#C9DE7A', mash = '#4F9A3C
     };
   };
   const pieceFn = pieces(0), detailFn = pieces(1);
-  const mashProps = useAnimatedProps(() => pieceFn());
-  const mashDetail = useAnimatedProps(() => detailFn());
-  const poolProps = useAnimatedProps(() => {
+  const mashProps = useStillProps(() => pieceFn());
+  const mashDetail = useStillProps(() => detailFn());
+  const poolProps = useStillProps(() => {
     const p = t.value / duration, { m } = headBottom(p);
     const rx = floorHalf * (.3 + .62 * m.crushed), ry = Math.max(1, rx * kAt(floor, view));
     return { cx, cy: floor - 1.5, rx, ry: ry + 1.5 * m.crushed, opacity: .25 + .45 * m.crushed };
   });
-  const drops = useAnimatedProps(() => {
+  const drops = useStillProps(() => {
     const p = t.value / duration, { m, h } = headBottom(p);
     let d = '';
     for (let k = 0; k < MUDDLE_PRESSES; k++) {
@@ -215,7 +215,7 @@ export function Muddle({ t, duration, target, juice = '#C9DE7A', mash = '#4F9A3C
     }
     return { d };
   });
-  const bits = useAnimatedProps(() => {
+  const bits = useStillProps(() => {
     let d = '';
     for (let k = 0; k < MUDDLE_PRESSES; k++) {
       const age = t.value / 1000 - muddleImpact(k, duration);
@@ -229,8 +229,8 @@ export function Muddle({ t, duration, target, juice = '#C9DE7A', mash = '#4F9A3C
     }
     return { d };
   });
-  const fade = useAnimatedProps(() => ({ opacity: clamp((1 - t.value / duration) / .05) }));
-  const poolFade = useAnimatedProps(() => ({ opacity: clamp((1 - t.value / duration) / .12) }));
+  const fade = useStillProps(() => ({ opacity: clamp((1 - t.value / duration) / .05) }));
+  const poolFade = useStillProps(() => ({ opacity: clamp((1 - t.value / duration) / .12) }));
   if (reduced) return null;
   const streak = `M${fx(cx - halfWidth * .8)},${fx(rim + 10)}L${fx(cx - floorHalf * .8)},${fx(floor - 12)}`;
   const muddler = <>
@@ -275,7 +275,7 @@ export function Chill({ t, duration, frame }: EffectProps & { frame: GlassFrame 
   const id = useIds();
   const s = useServing(frame);
   const puffs = useMemo(() => Array.from({ length: 15 }, (_, i) => ({ i, rimPuff: i % 3 === 0, side: i % 2 ? 1 : -1, start: rand(i * 3 + 7) * 2.2, h: rand(i * 5 + 2) })), []);
-  const glints = useAnimatedProps(() => {
+  const glints = useStillProps(() => {
     const p = t.value / duration;
     let d = '';
     for (let j = 0; j < 7; j++) {
@@ -300,7 +300,7 @@ export function Chill({ t, duration, frame }: EffectProps & { frame: GlassFrame 
 }
 
 function MistPuff({ t, duration, s, puff, fill }: EffectProps & { s: Serving; puff: { i: number; rimPuff: boolean; side: number; start: number; h: number }; fill: string }) {
-  const props = useAnimatedProps(() => {
+  const props = useStillProps(() => {
     const sec = t.value / 1000, life = 2.1, period = 2.2;
     const local = sec - puff.start * .5;
     if (local < 0) return { cx: -999, cy: -999, rx: .5, ry: .5, opacity: 0 }; // never radius 0: Android can't build a radial gradient over nothing
@@ -367,17 +367,17 @@ export function RimSalt({ t, duration, frame, sugar = false, fruit = 'lime' }: E
     };
   };
   const rindFn = wedgePart(0), pithFn = wedgePart(1), fleshFn = wedgePart(2);
-  const rind = useAnimatedProps(() => rindFn(t.value / duration));
-  const pith = useAnimatedProps(() => pithFn(t.value / duration));
-  const flesh = useAnimatedProps(() => fleshFn(t.value / duration));
-  const wet = useAnimatedProps(() => {
+  const rind = useStillProps(() => rindFn(t.value / duration));
+  const pith = useStillProps(() => pithFn(t.value / duration));
+  const flesh = useStillProps(() => fleshFn(t.value / duration));
+  const wet = useStillProps(() => {
     const p = t.value / duration, a1 = wedgeAngle(p);
     let d = '';
     const n = Math.max(1, Math.round(a1 / TAU * 48));
     for (let i = 0; i <= n; i++) { const q = rimPoint(a1 * i / n); d += `${i ? 'L' : 'M'}${fx(q.x)},${fx(q.y - .6)}`; }
     return { d: a1 > .02 ? d : NOTHING, opacity: .75 * (1 - window01(p, .85, 1)) };
   });
-  const salt = useAnimatedProps(() => {
+  const salt = useStillProps(() => {
     const p = t.value / duration, sec = t.value / 1000;
     let d = '';
     const N = 80;
@@ -496,9 +496,9 @@ export function Express({ t, duration, frame, fruit = 'orange', finish = 'drop',
     return () => { 'worklet'; const p = t.value / duration, w = pose(p, t.value / 1000); return { d: peelBand(w.x, w.y, w.rot, w.bend, LEN * ((w as { len?: number }).len ?? 1), TH, layer), opacity: w.o }; };
   };
   const zFn = shape(0), pFn = shape(1), eFn = shape(2);
-  const zest = useAnimatedProps(() => zFn());
-  const pithP = useAnimatedProps(() => pFn());
-  const edge = useAnimatedProps(() => eFn());
+  const zest = useStillProps(() => zFn());
+  const pithP = useStillProps(() => pFn());
+  const edge = useStillProps(() => eFn());
   const mist = (bright: boolean) => {
     'worklet';
     return () => {
@@ -525,14 +525,14 @@ export function Express({ t, duration, frame, fruit = 'orange', finish = 'drop',
     };
   };
   const oilFn = mist(false), glintFn = mist(true);
-  const oil = useAnimatedProps(() => oilFn());
-  const glint = useAnimatedProps(() => glintFn());
-  const haze = useAnimatedProps(() => {
+  const oil = useStillProps(() => oilFn());
+  const glint = useStillProps(() => glintFn());
+  const haze = useStillProps(() => {
     const age = t.value / 1000 - SPRAY * duration / 1000;
     const u = clamp(age / .45);
     return { cx: s.cx + 6, cy: s.rim - 22 + 26 * easeOut(u), rx: 8 + 34 * easeOut(u), ry: 5 + 18 * easeOut(u), opacity: age < 0 ? 0 : .45 * (1 - u) };
   });
-  const sheen = useAnimatedProps(() => {
+  const sheen = useStillProps(() => {
     const age = t.value / 1000 - SPRAY * duration / 1000;
     let d = '';
     if (age > .15) {
@@ -600,7 +600,7 @@ export function Dust({ t, duration, frame, spice = 'nutmeg', surfaceY }: EffectP
     for (let k = 0; k < 3; k++) { const at = .2 + k * .2, sec = (p - at) * duration / 1000; if (sec > 0) y += 4 * Math.exp(-sec * 9) * Math.sin(Math.min(PI, sec * 40)) + (sec < .04 ? 0 : 0); }
     return y;
   };
-  const tool = useAnimatedProps(() => {
+  const tool = useStillProps(() => {
     const p = t.value / duration, e = enter(p);
     if (sieve) {
       const y = top + tap(p) + e.dy, x = s.cx + e.dx;
@@ -612,14 +612,14 @@ export function Dust({ t, duration, frame, spice = 'nutmeg', surfaceY }: EffectP
     const P = (a: number, b: number) => `${fx(gx0 + e.dx + ux * a + vx * b)},${fx(gy0 + e.dy + uy * a + vy * b)}`;
     return { d: `M${P(0, -4.5)}L${P(n, -4.5)}Q${P(n + 4, 0)} ${P(n, 4.5)}L${P(0, 4.5)}Z` };
   });
-  const toolHandle = useAnimatedProps(() => {
+  const toolHandle = useStillProps(() => {
     const p = t.value / duration, e = enter(p);
     if (sieve) return { d: NOTHING };
     const n = Math.hypot(gx1 - gx0, gy1 - gy0), ux = (gx1 - gx0) / n, uy = (gy1 - gy0) / n, vx = -uy, vy = ux;
     const P = (a: number, b: number) => `${fx(gx0 + e.dx + ux * a + vx * b)},${fx(gy0 + e.dy + uy * a + vy * b)}`;
     return { d: `M${P(-2, -5)}L${P(-34, -4)}Q${P(-40, 0)} ${P(-34, 4)}L${P(-2, 5)}Z` };
   });
-  const holes = useAnimatedProps(() => {
+  const holes = useStillProps(() => {
     const p = t.value / duration, e = enter(p);
     let d = '';
     if (sieve) {
@@ -635,7 +635,7 @@ export function Dust({ t, duration, frame, spice = 'nutmeg', surfaceY }: EffectP
     }
     return { d };
   });
-  const nut = useAnimatedProps(() => {
+  const nut = useStillProps(() => {
     const p = t.value / duration, e = enter(p), g = grate(p);
     if (sieve) {
       const y = top + tap(p) + e.dy, x = s.cx + e.dx;
@@ -654,7 +654,7 @@ export function Dust({ t, duration, frame, spice = 'nutmeg', surfaceY }: EffectP
     return { d: `M${fx(cx - 7.5)},${fx(cy)}a7.5,6 0 1,0 15,0a7.5,6 0 1,0 -15,0` };
   });
   const N = 110;
-  const powder = useAnimatedProps(() => {
+  const powder = useStillProps(() => {
     const p = t.value / duration, sec = t.value / 1000;
     let d = '';
     const n = Math.hypot(gx1 - gx0, gy1 - gy0), ux = (gx1 - gx0) / n, uy = (gy1 - gy0) / n;
@@ -758,12 +758,12 @@ export function Flame({ t, duration, frame, mode = 'peel', fruit = 'orange', sur
     if (mode === 'surface') return p < .3 ? flare : 0;
     return p < .8 ? flare : 1 - clamp((p - .8) / .04);
   };
-  const stick = useAnimatedProps(() => {
+  const stick = useStillProps(() => {
     const p = t.value / duration, m = matchPose(p);
     const a = .9, L = 46;
     return { d: `M${fx(m.x)},${fx(m.y)}L${fx(m.x + Math.cos(a) * L)},${fx(m.y + Math.sin(a) * L)}`, opacity: m.o };
   });
-  const head = useAnimatedProps(() => {
+  const head = useStillProps(() => {
     const p = t.value / duration, m = matchPose(p);
     return { cx: m.x, cy: m.y, rx: 2.8, ry: 2.2, opacity: m.o, fill: p > .13 ? '#2A1A14' : '#B3392B' };
   });
@@ -807,10 +807,10 @@ export function Flame({ t, duration, frame, mode = 'peel', fruit = 'orange', sur
     };
   };
   const outerFn = flameLayer(0), innerFn = flameLayer(1), blueFn = flameLayer(2);
-  const outer = useAnimatedProps(() => outerFn());
-  const inner = useAnimatedProps(() => innerFn());
-  const blue = useAnimatedProps(() => blueFn());
-  const glow = useAnimatedProps(() => {
+  const outer = useStillProps(() => outerFn());
+  const inner = useStillProps(() => innerFn());
+  const blue = useStillProps(() => blueFn());
+  const glow = useStillProps(() => {
     const p = t.value / duration, sec = t.value / 1000, m = matchPose(p);
     const age = sec - FLASH * duration / 1000;
     const flash = mode === 'peel' && age > 0 ? Math.exp(-age * 5) * clamp(age / .05) : 0;
@@ -821,7 +821,7 @@ export function Flame({ t, duration, frame, mode = 'peel', fruit = 'orange', sur
     const r = 18 * f + 60 * flash + rs * 1.2 * surfOn;
     return { cx: x, cy: y, rx: Math.max(.5, r), ry: Math.max(.4, r * .8), opacity: Math.min(.75, .35 * f + .7 * flash + .4 * surfOn) * (1 + .1 * noise(sec * 10, 3)) };
   });
-  const sparks = useAnimatedProps(() => {
+  const sparks = useStillProps(() => {
     const sec = t.value / 1000, p = t.value / duration;
     let d = '';
     const bursts = mode === 'peel' ? [[.12, peelAt.x + 28, peelAt.y + 46, 8], [FLASH, peelAt.x - 26, peelAt.y + 16, 22]] : [[.12, s.cx + rs * .5 + 50, surf + 26, 8], [.22, s.cx + rs * .5, surf - 4, 10]];
@@ -840,7 +840,7 @@ export function Flame({ t, duration, frame, mode = 'peel', fruit = 'orange', sur
     void p;
     return { d };
   });
-  const smoke = useAnimatedProps(() => {
+  const smoke = useStillProps(() => {
     const p = t.value / duration, sec = t.value / 1000;
     const out = mode === 'peel' ? .8 : .86, age = (p - out) * duration / 1000;
     if (age < 0 || age > 1.6) return { d: NOTHING, opacity: 0 };
@@ -856,7 +856,7 @@ export function Flame({ t, duration, frame, mode = 'peel', fruit = 'orange', sur
     }
     return { d, opacity: .45 * Math.sin(PI * clamp(age / 1.6)) };
   });
-  const peel = useAnimatedProps(() => {
+  const peel = useStillProps(() => {
     const p = t.value / duration, sec = t.value / 1000;
     if (mode === 'surface') return { d: NOTHING, opacity: 0 };
     const enter = easeOut(window01(p, 0, .12)), leave = easeInOut(window01(p, .82, .96));
@@ -866,7 +866,7 @@ export function Flame({ t, duration, frame, mode = 'peel', fruit = 'orange', sur
     // Skin facing the flame and the drink: rotated so the skin side faces down-left.
     return { d: peelBand(x, y, .55, 2 + 7 * squeeze, 34, 7, 0), opacity: 1 - window01(p, .9, .96) };
   });
-  const peelPith = useAnimatedProps(() => {
+  const peelPith = useStillProps(() => {
     const p = t.value / duration, sec = t.value / 1000;
     if (mode === 'surface') return { d: NOTHING, opacity: 0 };
     const enter = easeOut(window01(p, 0, .12)), leave = easeInOut(window01(p, .82, .96));
@@ -919,7 +919,7 @@ export function Swizzle({ t, duration, frame, surfaceY }: EffectProps & { frame:
     const speed = spinning * Math.abs(Math.cos(TAU * 3.2 * sec));
     return { y: y + off, rot, speed, spinning };
   };
-  const stick = useAnimatedProps(() => {
+  const stick = useStillProps(() => {
     const p = t.value / duration, w = pose(p, t.value / 1000);
     return { d: `M${fx(s.cx)},${fx(w.y)}L${fx(s.cx)},${fx(w.y - L)}` };
   });
@@ -941,9 +941,9 @@ export function Swizzle({ t, duration, frame, surfaceY }: EffectProps & { frame:
     };
   };
   const sharpFn = prongs(0), blurFn = prongs(1);
-  const sharp = useAnimatedProps(() => sharpFn());
-  const blurred = useAnimatedProps(() => blurFn());
-  const bark = useAnimatedProps(() => {
+  const sharp = useStillProps(() => sharpFn());
+  const blurred = useStillProps(() => blurFn());
+  const bark = useStillProps(() => {
     const sec = t.value / 1000, p = t.value / duration, w = pose(p, sec);
     let d = '';
     for (let i = 0; i < 9; i++) {
@@ -953,7 +953,7 @@ export function Swizzle({ t, duration, frame, surfaceY }: EffectProps & { frame:
     }
     return { d };
   });
-  const chips = useAnimatedProps(() => {
+  const chips = useStillProps(() => {
     const sec = t.value / 1000, p = t.value / duration, w = pose(p, sec);
     let d = '';
     if (w.spinning < .2) return { d };
@@ -967,7 +967,7 @@ export function Swizzle({ t, duration, frame, surfaceY }: EffectProps & { frame:
     }
     return { d };
   });
-  const glints = useAnimatedProps(() => {
+  const glints = useStillProps(() => {
     const p = t.value / duration;
     let d = '';
     for (let j = 0; j < 8; j++) {
@@ -978,7 +978,7 @@ export function Swizzle({ t, duration, frame, surfaceY }: EffectProps & { frame:
     }
     return { d };
   });
-  const fade = useAnimatedProps(() => ({ opacity: clamp(t.value / (duration * .04)) }));
+  const fade = useStillProps(() => ({ opacity: clamp(t.value / (duration * .04)) }));
   if (reduced) return null;
   return <AnimatedG animatedProps={fade}>
     <AnimatedPath animatedProps={blurred} stroke="#9A6A3C" strokeWidth={2.4} strokeLinecap="round" />
@@ -1023,7 +1023,7 @@ export function Rinse({ t, duration, frame, colour = '#B8D88A' }: EffectProps & 
     return `${fx(px + ux * c - uy * sn)},${fx(py + ux * sn + uy * c + dy)}`;
   };
   const amountAt = (p: number) => { 'worklet'; return window01(p, .05, .17) * (1 - easeInOut(window01(p, .76, .86))); };
-  const pool = useAnimatedProps(() => {
+  const pool = useStillProps(() => {
     const p = t.value / duration, sec = t.value / 1000;
     const pose = rinsePose(t.value, duration), a = pose.angle * PI / 180;
     const amount = amountAt(p);
@@ -1048,7 +1048,7 @@ export function Rinse({ t, duration, frame, colour = '#B8D88A' }: EffectProps & 
     }
     return { d: `${top}${bottom}Z` };
   });
-  const film = useAnimatedProps(() => {
+  const film = useStillProps(() => {
     const p = t.value / duration;
     const pose = rinsePose(t.value, duration), a = pose.angle * PI / 180;
     const coat = window01(p, .24, .6);
@@ -1061,7 +1061,7 @@ export function Rinse({ t, duration, frame, colour = '#B8D88A' }: EffectProps & 
     }
     return { d, opacity: .5 * coat };
   });
-  const drips = useAnimatedProps(() => {
+  const drips = useStillProps(() => {
     const p = t.value / duration;
     const pose = rinsePose(t.value, duration), a = pose.angle * PI / 180;
     let d = '';
@@ -1074,7 +1074,7 @@ export function Rinse({ t, duration, frame, colour = '#B8D88A' }: EffectProps & 
     }
     return { d };
   });
-  const streams = useAnimatedProps(() => {
+  const streams = useStillProps(() => {
     const p = t.value / duration, sec = t.value / 1000;
     let d = '';
     // The splash going in, from a bottle neck above: the stream's head falls, its tail follows when the pour stops.
@@ -1144,7 +1144,7 @@ export function Steam({ t, duration, frame, surfaceY, strength = 1 }: EffectProp
 }
 
 function Wisp({ t, duration, x, offset, seed, surf, strength, stroke }: EffectProps & { x: number; offset: number; seed: number; surf: number; strength: number; stroke: string }) {
-  const props = useAnimatedProps(() => {
+  const props = useStillProps(() => {
     const sec = t.value / 1000, period = 2.6, age = (sec + offset) % period, u = age / period;
     const env = clamp(t.value / (duration * .2)) * clamp((1 - t.value / duration) / .1) * strength;
     const tail = Math.max(0, (u - .45) / .55) * 80, head = Math.min(90, 22 + u * 110);
@@ -1183,7 +1183,7 @@ export function CutPeel({ t, duration, fruit = 'orange' }: EffectProps & { fruit
     // Rolled in along the bench (lit from the same side throughout, so it slides rather than spins).
     return { x: CUT_X + 40 * roll, y: cy + CUT_R, rot: 0, sx: 1, sy: 1, op: clamp(p / .06) * (1 - window01(p, .86, .97)) };
   };
-  const bare = useAnimatedProps(() => {
+  const bare = useStillProps(() => {
     const p = t.value / duration, u = stroke(p);
     if (u <= .01) return { d: NOTHING, opacity: 0 };
     const a1 = A0 + (A1 - A0) * u;
@@ -1228,9 +1228,9 @@ export function CutPeel({ t, duration, fruit = 'orange' }: EffectProps & { fruit
     };
   };
   const zFn = strip(0), pFn = strip(1);
-  const zest = useAnimatedProps(() => zFn());
-  const pith = useAnimatedProps(() => pFn());
-  const peeler = useAnimatedProps(() => {
+  const zest = useStillProps(() => zFn());
+  const pith = useStillProps(() => pFn());
+  const peeler = useStillProps(() => {
     const p = t.value / duration;
     const show = window01(p, .12, .2) * (1 - window01(p, .64, .72));
     if (show <= 0) return { d: NOTHING, opacity: 0 };
@@ -1302,9 +1302,9 @@ export function Squeeze({ t, duration, flow, fruit = 'lime', target }: EffectPro
     };
   };
   const rFn = dome(0), fFn = dome(1);
-  const rind = useAnimatedProps(() => rFn());
-  const face = useAnimatedProps(() => fFn());
-  const drops = useAnimatedProps(() => {
+  const rind = useStillProps(() => rFn());
+  const face = useStillProps(() => fFn());
+  const drops = useStillProps(() => {
     const ms = t.value;
     let d = '';
     const fall = (y0: number) => Math.sqrt(2 * Math.max(1, target.y - y0) / GRAVITY) * 1000;
@@ -1326,14 +1326,14 @@ export function Squeeze({ t, duration, flow, fruit = 'lime', target }: EffectPro
     }
     return { d: d || NOTHING };
   });
-  const level = useAnimatedProps(() => {
+  const level = useStillProps(() => {
     // The jigger filling.
     const u = clamp((t.value - f0 - 300) / Math.max(1, f1 - f0));
     if (!target.jigger || u <= .02) return { d: NOTHING, opacity: 0 };
     const x = target.x, base = SURFACE_Y - 16, h = 13 * u, w0 = 2.6, w1 = 2.6 + 6.4 * h / 16;
     return { d: `M${fx(x - w0)},${fx(base)}L${fx(x + w0)},${fx(base)}L${fx(x + w1)},${fx(base - h)}L${fx(x - w1)},${fx(base - h)}Z`, opacity: 1 };
   });
-  const jiggerO = useAnimatedProps(() => ({ opacity: clamp(t.value / 250) * (1 - window01(t.value, duration - 200, duration)) }));
+  const jiggerO = useStillProps(() => ({ opacity: clamp(t.value / 250) * (1 - window01(t.value, duration - 200, duration)) }));
   if (reduced) return null;
   const jx = target.x, jb = SURFACE_Y;
   return <G>

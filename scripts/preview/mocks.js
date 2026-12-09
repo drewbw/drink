@@ -5,6 +5,8 @@ const React = require('react');
 const nativeProps = (p) => {
   let props = p.animatedProps ? (({ animatedProps, ...rest }) => ({ ...rest, ...animatedProps }))(p) : p;
   if (props.matrix && props.matrix.length === 6) props = (({ matrix, ...rest }) => ({ ...rest, transform: `matrix(${Array.from(matrix).join(' ')})` }))(props);
+  // The make stage's stills pass a group's matrix as a six-number transform (see components/make/still).
+  if (Array.isArray(props.transform) && props.transform.length === 6 && typeof props.transform[0] === 'number') props = { ...props, transform: `matrix(${props.transform.join(' ')})` };
   return props;
 };
 const host = (tag) => { const C = React.forwardRef((props, ref) => React.createElement(tag, nativeProps(props))); C.displayName = tag; return C; };

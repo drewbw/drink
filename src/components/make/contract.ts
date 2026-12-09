@@ -1,4 +1,4 @@
-import type { SharedValue } from 'react-native-reanimated';
+import type { SharedValue } from './still';
 
 /**
  * The guided "Let's make it" stage: the shared contract between the step reader, the glass, the tools and the

@@ -1,5 +1,5 @@
-import { memo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -31,8 +31,14 @@ export function BarShelfScreen({ navigation }: Props) {
   const [scanning, setScanning] = useState(false);
   const card = (Math.min(width, 640) - MY_BAR_GUTTER * 2 - GAP * (COLUMNS - 1)) / COLUMNS;
   const term = query.trim().toLocaleLowerCase();
-  const shelves = MY_BAR_SHELVES.map((shelf) => ({ ...shelf, items: term ? shelf.items.filter((item) => item.name.toLocaleLowerCase().includes(term)) : shelf.items }))
-    .filter((shelf) => shelf.items.length);
+  const shelves = useMemo(() => MY_BAR_SHELVES.map((shelf) => ({ ...shelf, items: term ? shelf.items.filter((item) => item.name.toLocaleLowerCase().includes(term)) : shelf.items }))
+    .filter((shelf) => shelf.items.length), [term]);
+  const renderShelf = useCallback(({ item: shelf }: { item: Shelf }) => <View style={s.shelf}>
+    <Text accessibilityRole="header" style={s.shelfTitle}>{shelf.title}</Text>
+    <View style={s.grid}>
+      {shelf.items.map((item) => <ShelfCard key={item.key} item={item} on={bar.has(item.key)} size={card} />)}
+    </View>
+  </View>, [bar, card]);
   const more = () => Alert.alert('My bar', undefined, [
     { text: 'Add the basics', onPress: () => setInMyBar(STARTER_BAR, true) },
     ...(bar.size ? [{ text: 'Clear my bar', style: 'destructive' as const, onPress: () => Alert.alert('Clear your bar?', 'Everything comes off your shelf. Saved and made drinks stay.', [
@@ -42,7 +48,11 @@ export function BarShelfScreen({ navigation }: Props) {
   ]);
 
   return <View style={s.screen}>
-    <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={s.content}>
+    {/* One shelf at a time: the whole bar is about 160 cards, and drawing them all before the page showed made it slow to open. */}
+    <FlatList data={shelves} keyExtractor={shelfKey} renderItem={renderShelf} extraData={bar}
+      keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={s.content}
+      initialNumToRender={2} maxToRenderPerBatch={1} windowSize={7}
+      ListHeaderComponent={<>
       <MyBarHeader title="My bar" onBack={() => navigation.goBack()} right={<HeaderIcon name="ellipsis-horizontal" label="More" onPress={more} />} />
 
       {/* Scan with AI: Platinum. Everyone else sees it, quietly locked, with the diamond. */}
@@ -59,17 +69,13 @@ export function BarShelfScreen({ navigation }: Props) {
         <TextInput value={query} onChangeText={setQuery} placeholder="Search" placeholderTextColor={colors.faint} selectionColor={colors.ink} style={s.searchInput} returnKeyType="search" accessibilityLabel="Search your bar" />
         {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8} onPress={() => setQuery('')}><Ionicons name="close-circle" size={17} color={colors.faint} /></Pressable> : null}
       </View>
-
-      {shelves.map((shelf) => <View key={shelf.title} style={s.shelf}>
-        <Text accessibilityRole="header" style={s.shelfTitle}>{shelf.title}</Text>
-        <View style={s.grid}>
-          {shelf.items.map((item) => <ShelfCard key={item.key} item={item} on={bar.has(item.key)} size={card} />)}
-        </View>
-      </View>)}
-    </ScrollView>
+      </>} />
     <ScanCamera visible={scanning} onClose={() => setScanning(false)} />
   </View>;
 }
+
+type Shelf = { title: string; items: BarShelfItem[] };
+const shelfKey = (shelf: Shelf) => shelf.title;
 
 const ShelfCard = memo(function ShelfCard({ item, on, size }: { item: BarShelfItem; on: boolean; size: number }) {
   const bottle = isLiquidBottle(item.key);

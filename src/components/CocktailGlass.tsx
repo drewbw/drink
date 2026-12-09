@@ -1,11 +1,12 @@
 import { memo, useEffect, useId, useMemo } from 'react';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import Reanimated, { cancelAnimation, Easing, useAnimatedProps, useDerivedValue, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
+import Reanimated, { cancelAnimation, Easing, useAnimatedProps, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useReducedMotion } from '../lib/motionPreferences';
 import type { Cocktail, DrinkLook } from '../lib/cocktails';
 import { scenesFor } from '../lib/makeScenes';
 import type { GlassLive } from './make/contract';
 import { drop, G as GRAVITY, noise, particle, plunge, ring, SL, spring, NOTHING } from './make/physics';
+import { stillComponent, useStillProps, useStillValue } from './make/still';
 
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 const AnimatedPath = Reanimated.createAnimatedComponent(Path);
@@ -270,8 +271,11 @@ export type GlassFrame = {
   drops: number[];
 };
 /** The glass's geometry and features for a recipe, for the make stage: tools, pours and garnish line up with it. */
+const FRAMES = new WeakMap<Cocktail, GlassFrame>();
 export function glassFrame(cocktail: Cocktail): GlassFrame {
-  return frameFor(specFor(cocktail));
+  let frame = FRAMES.get(cocktail);
+  if (!frame) { frame = frameFor(specFor(cocktail)); FRAMES.set(cocktail, frame); }
+  return frame;
 }
 
 /** A garnish piece as the live glass starts to show it, so the make stage can carry the real thing to that spot. */
@@ -597,16 +601,49 @@ function cubePath(px: number, py: number, rot: number, s: number, part: 'outer' 
   return `M${at(h - s * .14, h - s * .4)}L${at(h - s * .14, h - s * .2)}`;
 }
 
-function CubePart({ motion, wave, cube, part, ...paint }: { motion: SharedValue<number>; wave: Wave; cube: Cube; part: 'outer' | 'inner' | 'glint' | 'wetGlint' | 'shade' } & Paint) {
-  const props = useAnimatedProps(() => {
-    const pose = cubePose(cube, wave, motion.value * Math.PI * 2);
-    return { d: cubePath(pose.x, pose.y, pose.rot, cube.s, part) };
-  });
+/**
+ * The 0..1 clock a live glass's moving parts follow, or null for a still glass. A still glass (every card in a feed)
+ * draws those parts once as plain shapes, where they sit at the clock's start: no animated node is made for them.
+ */
+type Motion = SharedValue<number> | null;
+type Moving<P> = { motion: Motion; at: (m: number) => P };
+function LivePathPart({ motion, at, ...paint }: { motion: SharedValue<number>; at: (m: number) => { d: string } } & Paint) {
+  const props = useAnimatedProps(() => at(motion.value));
   return <AnimatedPath animatedProps={props} {...paint} />;
+}
+function MovingPath({ motion, at, ...paint }: Moving<{ d: string }> & Paint) {
+  return motion ? <LivePathPart motion={motion} at={at} {...paint} /> : <Path {...at(0)} {...paint} />;
+}
+type CirclePaint = Omit<React.ComponentProps<typeof Circle>, 'cx' | 'cy' | 'opacity'>;
+type CircleAt = { cx: number; cy: number; opacity: number };
+function LiveCirclePart({ motion, at, ...paint }: { motion: SharedValue<number>; at: (m: number) => CircleAt } & CirclePaint) {
+  const props = useAnimatedProps(() => at(motion.value));
+  return <AnimatedCircle animatedProps={props} {...paint} />;
+}
+function MovingCircle({ motion, at, ...paint }: Moving<CircleAt> & CirclePaint) {
+  return motion ? <LiveCirclePart motion={motion} at={at} {...paint} /> : <Circle {...at(0)} {...paint} />;
+}
+type EllipsePaint = Omit<React.ComponentProps<typeof Ellipse>, 'cx' | 'cy' | 'rx' | 'opacity'>;
+type EllipseAt = { cx: number; cy: number; rx: number; opacity: number };
+function LiveEllipsePart({ motion, at, ...paint }: { motion: SharedValue<number>; at: (m: number) => EllipseAt } & EllipsePaint) {
+  const props = useAnimatedProps(() => at(motion.value));
+  return <AnimatedEllipse animatedProps={props} {...paint} />;
+}
+function MovingEllipse({ motion, at, ...paint }: Moving<EllipseAt> & EllipsePaint) {
+  return motion ? <LiveEllipsePart motion={motion} at={at} {...paint} /> : <Ellipse {...at(0)} {...paint} />;
+}
+
+function CubePart({ motion, wave, cube, part, ...paint }: { motion: Motion; wave: Wave; cube: Cube; part: 'outer' | 'inner' | 'glint' | 'wetGlint' | 'shade' } & Paint) {
+  const at = (m: number) => {
+    'worklet';
+    const pose = cubePose(cube, wave, m * Math.PI * 2);
+    return { d: cubePath(pose.x, pose.y, pose.rot, cube.s, part) };
+  };
+  return <MovingPath motion={motion} at={at} {...paint} />;
 }
 
 /** A floating ice cube: crisp above the surface, faint where it's under the drink. */
-function IceCube({ motion, wave, cube, wet, fill, faint }: { motion: SharedValue<number>; wave: Wave; cube: Cube; wet: boolean; fill: string; faint?: boolean }) {
+function IceCube({ motion, wave, cube, wet, fill, faint }: { motion: Motion; wave: Wave; cube: Cube; wet: boolean; fill: string; faint?: boolean }) {
   const at = { motion, wave, cube };
   if (wet) return <G>
     <CubePart {...at} part="outer" fill="#FFFFFF" fillOpacity={faint ? .07 : .13} stroke="#FFFFFF" strokeOpacity={faint ? .16 : .3} strokeWidth={.8} />
@@ -719,13 +756,14 @@ function RosemarySprig({ x, y, scale = 1 }: { x: number; y: number; scale?: numb
 }
 
 /** A dusting of spice (nutmeg, cinnamon, cocoa) floating on the drink and riding its slosh. */
-function SurfaceDust({ motion, wave, colour }: { motion: SharedValue<number>; wave: Wave; colour: string }) {
+function SurfaceDust({ motion, wave, colour }: { motion: Motion; wave: Wave; colour: string }) {
   const specks = useMemo(() => Array.from({ length: 40 }, (_, i) => {
     const a = rand(i * 3 + 300) * TAU, d = Math.sqrt(rand(i * 5 + 301)) * .62;
     return [Math.cos(a) * d, Math.sin(a) * d, .45 + rand(i * 7 + 302) * .7];
   }), []);
-  const props = useAnimatedProps(() => {
-    const ph = motion.value * Math.PI * 2;
+  const at = (m: number) => {
+    'worklet';
+    const ph = m * Math.PI * 2;
     let d = '';
     for (let i = 0; i < specks.length; i++) {
       const [u, v, size] = specks[i];
@@ -734,8 +772,8 @@ function SurfaceDust({ motion, wave, colour }: { motion: SharedValue<number>; wa
       d += `M${(x - size).toFixed(1)},${y.toFixed(1)}a${size.toFixed(2)},${(size * .7).toFixed(2)} 0 1,0 ${(size * 2).toFixed(2)},0a${size.toFixed(2)},${(size * .7).toFixed(2)} 0 1,0 ${(-size * 2).toFixed(2)},0`;
     }
     return { d };
-  });
-  return <AnimatedPath animatedProps={props} fill={colour} opacity={.85} />;
+  };
+  return <MovingPath motion={motion} at={at} fill={colour} opacity={.85} />;
 }
 
 /** Whipped cream piled up out of the glass: soft swirls and a peak, with sauce, sprinkles or a cherry if it has them. */
@@ -823,19 +861,21 @@ function Bean({ x, y, rot }: { x: number; y: number; rot: number }) {
   </G>;
 }
 
-function Bubble({ motion, x, top, bottom, size, offset, speed }: { motion: SharedValue<number>; x: number; top: number; bottom: number; size: number; offset: number; speed: number }) {
-  const props = useAnimatedProps(() => {
-    const p = (motion.value * speed + offset) % 1;
+function Bubble({ motion, x, top, bottom, size, offset, speed }: { motion: Motion; x: number; top: number; bottom: number; size: number; offset: number; speed: number }) {
+  const at = (m: number) => {
+    'worklet';
+    const p = (m * speed + offset) % 1;
     return { cy: bottom - p * (bottom - top), cx: x + Math.sin(p * 14 + offset * 9) * 1.1, opacity: p < .1 ? p * 8 : p > .9 ? (1 - p) * 8 : .8 };
-  });
-  return <AnimatedCircle animatedProps={props} r={size} fill="#FFFFFF" fillOpacity={.35} stroke="#FFFFFF" strokeWidth={.6} />;
+  };
+  return <MovingCircle motion={motion} at={at} r={size} fill="#FFFFFF" fillOpacity={.35} stroke="#FFFFFF" strokeWidth={.6} />;
 }
 
 
 /** The body of the drink, its top edge following the moving surface. */
-function LiquidBody({ motion, wave, bottom, ...paint }: { motion: SharedValue<number>; wave: Wave; bottom: string } & Paint) {
-  const props = useAnimatedProps(() => {
-    const ph = motion.value * Math.PI * 2;
+function LiquidBody({ motion, wave, bottom, ...paint }: { motion: Motion; wave: Wave; bottom: string } & Paint) {
+  const at = (m: number) => {
+    'worklet';
+    const ph = m * Math.PI * 2;
     let d = bottom;
     for (let i = 0; i <= 24; i++) {
       const a = (i / 24) * Math.PI;
@@ -843,14 +883,15 @@ function LiquidBody({ motion, wave, bottom, ...paint }: { motion: SharedValue<nu
       d += `L${(CX + wave.rx * Math.cos(a)).toFixed(1)},${y.toFixed(1)}`;
     }
     return { d: `${d}Z` };
-  });
-  return <AnimatedPath animatedProps={props} {...paint} />;
+  };
+  return <MovingPath motion={motion} at={at} {...paint} />;
 }
 
 /** The top of the drink: a gentle side-to-side slosh with a ripple running round it. */
-function LiquidSurface({ motion, wave, ...paint }: { motion: SharedValue<number>; wave: Wave } & Paint) {
-  const props = useAnimatedProps(() => {
-    const ph = motion.value * Math.PI * 2;
+function LiquidSurface({ motion, wave, ...paint }: { motion: Motion; wave: Wave } & Paint) {
+  const at = (m: number) => {
+    'worklet';
+    const ph = m * Math.PI * 2;
     let d = '';
     for (let i = 0; i <= 48; i++) {
       const a = (i / 48) * Math.PI * 2;
@@ -858,14 +899,15 @@ function LiquidSurface({ motion, wave, ...paint }: { motion: SharedValue<number>
       d += `${i ? 'L' : 'M'}${(CX + wave.rx * Math.cos(a)).toFixed(1)},${y.toFixed(1)}`;
     }
     return { d: `${d}Z` };
-  });
-  return <AnimatedPath animatedProps={props} {...paint} />;
+  };
+  return <MovingPath motion={motion} at={at} {...paint} />;
 }
 
 /** Light bending through the moving drink: soft bright ribbons that sway as the surface moves. */
-function Caustics({ motion, wave, floor, width, opacity }: { motion: SharedValue<number>; wave: Wave; floor: number; width: number; opacity: number }) {
-  const props = useAnimatedProps(() => {
-    const ph = motion.value * Math.PI * 2;
+function Caustics({ motion, wave, floor, width, opacity }: { motion: Motion; wave: Wave; floor: number; width: number; opacity: number }) {
+  const at = (m: number) => {
+    'worklet';
+    const ph = m * Math.PI * 2;
     let d = '';
     for (let line = 0; line < 3; line++) {
       const x0 = CX + wave.rx * (-.52 + line * .5) + Math.sin(ph + line * 2.1) * wave.rx * .13;
@@ -876,27 +918,29 @@ function Caustics({ motion, wave, floor, width, opacity }: { motion: SharedValue
       }
     }
     return { d };
-  });
-  return <AnimatedPath animatedProps={props} stroke="#FFFFFF" strokeWidth={width} strokeOpacity={opacity} strokeLinecap="round" strokeLinejoin="round" fill="none" />;
+  };
+  return <MovingPath motion={motion} at={at} stroke="#FFFFFF" strokeWidth={width} strokeOpacity={opacity} strokeLinecap="round" strokeLinejoin="round" fill="none" />;
 }
 
 /** The window reflection on the surface, drifting and shimmering with the slosh. */
-function SurfaceGlint({ motion, wave }: { motion: SharedValue<number>; wave: Wave }) {
-  const props = useAnimatedProps(() => {
-    const ph = motion.value * Math.PI * 2;
+function SurfaceGlint({ motion, wave }: { motion: Motion; wave: Wave }) {
+  const at = (m: number) => {
+    'worklet';
+    const ph = m * Math.PI * 2;
     return {
       cx: CX - wave.rx * .35 + slosh(ph) * wave.rx * .14,
       cy: wave.level - wave.ry * .3 - wave.tilt * .35 * slosh(ph),
       rx: wave.rx * (.28 + .06 * Math.sin(ph * 2)),
       opacity: .3 + .15 * Math.sin(ph * 2 + 1),
     };
-  });
-  return <AnimatedEllipse animatedProps={props} ry={wave.ry * .28} fill="#FFFFFF" />;
+  };
+  return <MovingEllipse motion={motion} at={at} ry={wave.ry * .28} fill="#FFFFFF" />;
 }
 
-function Steam({ motion, x, top, seed, stroke }: { motion: SharedValue<number>; x: number; top: number; seed: number; stroke: string }) {
-  const props = useAnimatedProps(() => {
-    const phase = motion.value * Math.PI * 2;
+function Steam({ motion, x, top, seed, stroke }: { motion: Motion; x: number; top: number; seed: number; stroke: string }) {
+  const at = (m: number) => {
+    'worklet';
+    const phase = m * Math.PI * 2;
     let d = '';
     for (let j = 0; j <= 12; j++) {
       const t = j / 12;
@@ -904,19 +948,32 @@ function Steam({ motion, x, top, seed, stroke }: { motion: SharedValue<number>; 
       d += `${j === 0 ? 'M' : 'L'}${px.toFixed(1)},${(top - t * 48).toFixed(1)}`;
     }
     return { d };
-  });
-  return <AnimatedPath animatedProps={props} stroke={stroke} strokeWidth={5} strokeLinecap="round" fill="none" opacity={.75} />;
+  };
+  return <MovingPath motion={motion} at={at} stroke={stroke} strokeWidth={5} strokeLinecap="round" fill="none" opacity={.75} />;
+}
+
+/** A recipe's glass: its spec, its shapes and its layer bands. Recipes are fixed, so each is worked out once. */
+const DRAWINGS = new WeakMap<Cocktail, { s: Spec; g: ReturnType<typeof build>; bands: ReturnType<typeof layerStops> }>();
+function drawingOf(cocktail: Cocktail) {
+  let drawing = DRAWINGS.get(cocktail);
+  if (!drawing) {
+    const s = specFor(cocktail);
+    drawing = { s, g: build(s), bands: layerStops(s, frameFor(s).surfaceAt) };
+    DRAWINGS.set(cocktail, drawing);
+  }
+  return drawing;
 }
 
 /** The finished drink, still or gently alive (`live`). */
 function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cocktail; height?: number; live?: boolean }) {
   const raw = useId().replace(/:/g, '');
   const reduced = useReducedMotion();
-  const s = useMemo(() => specFor(cocktail), [cocktail]);
-  const g = useMemo(() => build(s), [s]);
-  const bands = useMemo(() => layerStops(s, frameFor(s).surfaceAt), [s]);
+  // Worked out once per recipe and kept: a feed mounts the same glasses again and again as it scrolls.
+  const { s, g, bands } = drawingOf(cocktail);
   const motion = useSharedValue(0);
   const animate = live && !reduced;
+  // Only a live glass hands its parts the clock; a still one draws them once as plain shapes (see Motion).
+  const moving = animate ? motion : null;
   useEffect(() => {
     if (!animate) return;
     motion.value = 0;
@@ -962,7 +1019,7 @@ function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cockta
   })) : [];
 
   const submerged = <>
-    {cubes.map((cube, i) => <IceCube key={i} motion={motion} wave={g.wave} cube={cube} wet fill={url('ice')} faint={s.alpha >= 1} />)}
+    {cubes.map((cube, i) => <IceCube key={i} motion={moving} wave={g.wave} cube={cube} wet fill={url('ice')} faint={s.alpha >= 1} />)}
     {g.wetPebbles ? <Path d={g.wetPebbles} fill="#FFFFFF" fillOpacity={.16} stroke="#FFFFFF" strokeOpacity={.3} strokeWidth={.6} /> : null}
     {s.chunks ? <>
       <Citrus x={CX - 20} y={floor - 14} r={11} fruit="lime" rot={30} half />
@@ -999,7 +1056,7 @@ function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cockta
   </>;
 
   const dry = <>
-    {s.foam ? null : cubes.map((cube, i) => <IceCube key={i} motion={motion} wave={g.wave} cube={cube} wet={false} fill={url('ice')} />)}
+    {s.foam ? null : cubes.map((cube, i) => <IceCube key={i} motion={moving} wave={g.wave} cube={cube} wet={false} fill={url('ice')} />)}
     {celery ? <G>
       <Path d={celeryPath} stroke="#86B04B" strokeWidth={13} strokeLinecap="round" fill="none" />
       <Path d={celeryPath} stroke="#B7D77C" strokeWidth={10} strokeLinecap="round" fill="none" />
@@ -1126,10 +1183,10 @@ function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cockta
       <Path d={g.outer} fill="none" stroke="#CFCBC2" strokeWidth={.8} />
       <Ellipse cx={CX} cy={rim} rx={r(rim)} ry={r(rim) * ky(rim)} fill="#E8E5DE" />
       <G clipPath={url('mouth')}>
-        <LiquidSurface motion={motion} wave={g.wave} fill={s.foam && !look.art ? s.foam.surface : url('surf')} />
-        {look.art ? <LatteArt cx={CX} cy={level} rx={g.rxL} ry={g.ryL} kind={look.art} /> : <SurfaceGlint motion={motion} wave={g.wave} />}
+        <LiquidSurface motion={moving} wave={g.wave} fill={s.foam && !look.art ? s.foam.surface : url('surf')} />
+        {look.art ? <LatteArt cx={CX} cy={level} rx={g.rxL} ry={g.ryL} kind={look.art} /> : <SurfaceGlint motion={moving} wave={g.wave} />}
         {look.marshmallows ? <Marshmallows cx={CX} cy={level} rx={g.rxL} ry={g.ryL} /> : null}
-        {s.garnish.filter((item) => item.kind === 'dust').map((item, i) => <SurfaceDust key={i} motion={motion} wave={g.wave} colour={item.colour ?? '#8A5A34'} />)}
+        {s.garnish.filter((item) => item.kind === 'dust').map((item, i) => <SurfaceDust key={i} motion={moving} wave={g.wave} colour={item.colour ?? '#8A5A34'} />)}
       </G>
       <Ellipse cx={CX} cy={rim} rx={ro(rim) - 2} ry={(ro(rim) - 2) * ky(rim)} fill="none" stroke="#FFFFFF" strokeWidth={3.6} />
       <Path d={g.rimFront} stroke="#E1DED6" strokeWidth={1} fill="none" />
@@ -1153,10 +1210,10 @@ function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cockta
       </> : null}
       <Ellipse cx={CX} cy={rim} rx={r(rim)} ry={r(rim) * k(rim)} fill="#4A1E0B" />
       <G clipPath={url('mouth')}>
-        <LiquidSurface motion={motion} wave={g.wave} fill={url('surf')} />
-        <SurfaceGlint motion={motion} wave={g.wave} />
+        <LiquidSurface motion={moving} wave={g.wave} fill={url('surf')} />
+        <SurfaceGlint motion={moving} wave={g.wave} />
       </G>
-      <G clipPath={url('mouthTall')}>{cubes.map((cube, i) => <IceCube key={i} motion={motion} wave={g.wave} cube={cube} wet={false} fill={url('ice')} />)}</G>
+      <G clipPath={url('mouthTall')}>{cubes.map((cube, i) => <IceCube key={i} motion={moving} wave={g.wave} cube={cube} wet={false} fill={url('ice')} />)}</G>
       <Ellipse cx={CX} cy={rim} rx={ro(rim) - 1.6} ry={(ro(rim) - 1.6) * k(rim)} fill="none" stroke="#F3B988" strokeWidth={3.4} />
       <Path d={g.rimFront} stroke="#FFE7CC" strokeWidth={1.2} strokeOpacity={.9} fill="none" />
       {g.streaks.map((item, i) => <Path key={i} d={item.d} stroke="#FFFFFF" strokeWidth={item.w} strokeOpacity={item.o} strokeLinecap="round" fill="none" />)}
@@ -1167,22 +1224,22 @@ function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cockta
 
       {/* The drink, seen through the glass: shaded body, depth, layers, and everything in it. */}
       <G clipPath={url('below')}>
-        <LiquidBody motion={motion} wave={g.wave} bottom={g.bodyBottom} fill={url(s.layers ? 'layers' : 'liq')} opacity={s.alpha} />
-        {s.layers ? <LiquidBody motion={motion} wave={g.wave} bottom={g.bodyBottom} fill={url('shadeH')} opacity={s.alpha} /> : null}
-        <LiquidBody motion={motion} wave={g.wave} bottom={g.bodyBottom} fill={url('depth')} />
-        {s.under ? <LiquidBody motion={motion} wave={g.wave} bottom={g.bodyBottom} fill={url('under')} /> : null}
-        {s.over ? <LiquidBody motion={motion} wave={g.wave} bottom={g.bodyBottom} fill={url('over')} /> : null}
+        <LiquidBody motion={moving} wave={g.wave} bottom={g.bodyBottom} fill={url(s.layers ? 'layers' : 'liq')} opacity={s.alpha} />
+        {s.layers ? <LiquidBody motion={moving} wave={g.wave} bottom={g.bodyBottom} fill={url('shadeH')} opacity={s.alpha} /> : null}
+        <LiquidBody motion={moving} wave={g.wave} bottom={g.bodyBottom} fill={url('depth')} />
+        {s.under ? <LiquidBody motion={moving} wave={g.wave} bottom={g.bodyBottom} fill={url('under')} /> : null}
+        {s.over ? <LiquidBody motion={moving} wave={g.wave} bottom={g.bodyBottom} fill={url('over')} /> : null}
         {submerged}
-        <LiquidBody motion={motion} wave={g.wave} bottom={g.bodyBottom} fill={s.layers ? url('layers') : liquid} opacity={s.veil} />
+        <LiquidBody motion={moving} wave={g.wave} bottom={g.bodyBottom} fill={s.layers ? url('layers') : liquid} opacity={s.veil} />
         {s.foam ? null : <>
-          <Caustics motion={motion} wave={g.wave} floor={floor} width={10} opacity={s.alpha >= 1 ? .07 : .12} />
-          <Caustics motion={motion} wave={g.wave} floor={floor} width={2.2} opacity={s.alpha >= 1 ? .12 : .18} />
+          <Caustics motion={moving} wave={g.wave} floor={floor} width={10} opacity={s.alpha >= 1 ? .07 : .12} />
+          <Caustics motion={moving} wave={g.wave} floor={floor} width={2.2} opacity={s.alpha >= 1 ? .12 : .18} />
         </>}
         {g.bubbles ? <Path d={g.bubbles} fill="#FFFFFF" fillOpacity={.3} stroke="#FFFFFF" strokeOpacity={.85} strokeWidth={.5} /> : null}
-        {liveBubbles.map((bubble, i) => <Bubble key={i} motion={motion} x={bubble.x} top={level + 3} bottom={floor - 4} size={bubble.size} offset={bubble.offset} speed={bubble.speed} />)}
+        {liveBubbles.map((bubble, i) => <Bubble key={i} motion={moving} x={bubble.x} top={level + 3} bottom={floor - 4} size={bubble.size} offset={bubble.offset} speed={bubble.speed} />)}
         {s.foam ? <Rect x={0} y={level - 30} width={W} height={30 + s.foam.thick} fill={url('foam')} /> : null}
       </G>
-      <LiquidBody motion={motion} wave={g.wave} bottom={g.bodyBottom} fill="none" stroke={darken(liquid, .15)} strokeOpacity={.22} strokeWidth={1} />
+      <LiquidBody motion={moving} wave={g.wave} bottom={g.bodyBottom} fill="none" stroke={darken(liquid, .15)} strokeOpacity={.22} strokeWidth={1} />
       {g.tumbler ? <>
         <Path d={g.baseBlock} fill={liquid} opacity={.12} />
         <Path d={g.baseBlock} fill="#FFFFFF" opacity={.28} />
@@ -1190,13 +1247,13 @@ function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cockta
       </> : null}
 
       {/* The top of the drink. */}
-      <LiquidSurface motion={motion} wave={g.wave} fill={s.foam && !look.art ? s.foam.surface : url('surf')} />
+      <LiquidSurface motion={moving} wave={g.wave} fill={s.foam && !look.art ? s.foam.surface : url('surf')} />
       {s.foam && !look.art ? <Path d={Array.from({ length: 14 }, (_, i) => circle(CX + (rand(i * 3 + 70) - .5) * g.rxL * 1.6, level + (rand(i * 5 + 71) - .5) * g.ryL * 1.4, .6 + rand(i + 72) * .9)).join('')} fill={s.foam.dots} opacity={.6} />
-        : <SurfaceGlint motion={motion} wave={g.wave} />}
-      <LiquidSurface motion={motion} wave={g.wave} fill="none" stroke={s.foam ? '#FFFFFF' : lighten(liquid, .55)} strokeOpacity={.75} strokeWidth={1.1} />
+        : <SurfaceGlint motion={moving} wave={g.wave} />}
+      <LiquidSurface motion={moving} wave={g.wave} fill="none" stroke={s.foam ? '#FFFFFF' : lighten(liquid, .55)} strokeOpacity={.75} strokeWidth={1.1} />
       {look.art ? <LatteArt cx={CX} cy={level} rx={g.rxL} ry={g.ryL} kind={look.art} /> : null}
       {look.marshmallows ? <Marshmallows cx={CX} cy={level} rx={g.rxL} ry={g.ryL} /> : null}
-      {s.garnish.filter((item) => item.kind === 'dust').map((item, i) => <SurfaceDust key={i} motion={motion} wave={g.wave} colour={item.colour ?? '#8A5A34'} />)}
+      {s.garnish.filter((item) => item.kind === 'dust').map((item, i) => <SurfaceDust key={i} motion={moving} wave={g.wave} colour={item.colour ?? '#8A5A34'} />)}
       {look.scoop ? <Scoop cx={CX - 4} cy={level - 6} r={Math.min(22, g.rxL * .5)} colour={look.scoop} /> : null}
       {s.bitters ? [[-12, .5], [0, -1], [12, .8]].map(([dx, dy], i) => <Ellipse key={i} cx={CX + dx} cy={level + dy} rx={2.8} ry={1.4} fill="#7A2E16" opacity={.85} />) : null}
       {s.garnish.some((item) => item.kind === 'beans') ? <>
@@ -1287,7 +1344,7 @@ function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cockta
       <Path d={`M${P(CX - r(rim) * .72, rim - 1)}m0,-5q0,5 5,5q-5,0 -5,5q0,-5 -5,-5q5,0 5,-5z`} fill="#FFFFFF" />
     </> : null}
 
-    {s.hot ? [[-18, 0], [0, 2.1], [17, 4.2]].map(([dx, seed], i) => <Steam key={i} motion={motion} x={CX + dx} top={rim - 6} seed={seed} stroke={url('steam')} />) : null}
+    {s.hot ? [[-18, 0], [0, 2.1], [17, 4.2]].map(([dx, seed], i) => <Steam key={i} motion={moving} x={CX + dx} top={rim - 6} seed={seed} stroke={url('steam')} />) : null}
   </Svg>;
 }
 
@@ -1297,9 +1354,9 @@ function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cockta
 // and the stage clock, so the UI thread can animate it and a preview can render any single moment.
 // Progress values (ice, garnish, muddled) are played as physical time: see ICE_TIME and GARNISH_TIME.
 
-const AnimatedG = Reanimated.createAnimatedComponent(G);
-/** The preview harness renders without Reanimated: there a group's matrix is written as an SVG transform. */
-const PREVIEW = (AnimatedG as unknown) === (G as unknown);
+// The staged glass is drawn as a still (see make/still): worked out once per step, with no animated nodes.
+const AnimatedG = stillComponent(G);
+const StagePath = stillComponent(Path);
 /** Seconds of physics that the ice going in (0..1) plays; drive `ice` linearly over about this long. */
 const ICE_TIME = 2.6;
 /** Seconds of physics that the garnish going on (0..1) plays. */
@@ -1601,20 +1658,18 @@ function poseProps(p: Pose) {
   const a = c * p.sx, b = s * p.sx, cc = -s * p.sy, d = c * p.sy;
   const e = p.ox + p.x - (a * p.ox + cc * p.oy), f2 = p.oy + p.y - (b * p.ox + d * p.oy);
   const m = [a, b, cc, d, e, f2];
-  const out: { opacity: number; matrix?: number[]; transform?: string } = { opacity: p.op };
-  if (PREVIEW) out.transform = `matrix(${m.map((n) => n.toFixed(4)).join(' ')})`; else out.matrix = m;
-  return out;
+  return { opacity: p.op, matrix: m };
 }
 function Move({ pose, children }: { pose: () => Pose; children: React.ReactNode }) {
-  const props = useAnimatedProps(() => poseProps(pose()));
+  const props = useStillProps(() => poseProps(pose()));
   return <AnimatedG animatedProps={props}>{children}</AnimatedG>;
 }
 function LivePath({ d, op, ...paint }: { d: string | (() => string); op?: () => number } & Paint) {
-  const props = useAnimatedProps(() => {
+  const props = useStillProps(() => {
     const path = typeof d === 'string' ? d : d();
     return op ? { d: path, opacity: Math.max(0, Math.min(1, op())) } : { d: path };
   });
-  return <AnimatedPath animatedProps={props} {...paint} />;
+  return <StagePath animatedProps={props} {...paint} />;
 }
 
 /**
@@ -1772,10 +1827,10 @@ function StagedGlass({ cocktail, height = 240, stage }: { cocktail: Cocktail; he
   const st = useMemo(() => buildStage(s, cocktail, reduced), [s, cocktail, reduced]);
   const sg = st.sg;
   const v = stage;
-  const surf = useDerivedValue(() => surfaceNow(v, sg));
-  const cubesLive = useDerivedValue(() => cubesNow(v, sg, surf.value));
+  const surf = useStillValue(() => surfaceNow(v, sg));
+  const cubesLive = useStillValue(() => cubesNow(v, sg, surf.value));
   const { pebbles, cling: clingAt, rise: riseAt, grains: grainAt, shades: shadeAt } = st;
-  const pebblesLive = useDerivedValue(() => pebblesNow(v, pebbles, reduced));
+  const pebblesLive = useStillValue(() => pebblesNow(v, pebbles, reduced));
 
   const id = (name: string) => `${name}${raw}`;
   const url = (name: string) => `url(#${id(name)})`;
@@ -1818,7 +1873,7 @@ function StagedGlass({ cocktail, height = 240, stage }: { cocktail: Cocktail; he
 
   // ----- worklets read by the paths -----
   const on = () => { 'worklet'; return surf.value.on; };
-  const bodyNow = useDerivedValue(() => bodyD(surf.value));
+  const bodyNow = useStillValue(() => bodyD(surf.value));
   const body = () => { 'worklet'; return bodyNow.value; };
   // The front half of a flat interface between two bands, at height y.
   const seamArc = (y: number, rightToLeft: boolean) => {

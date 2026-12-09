@@ -1,9 +1,7 @@
-import { Component, useEffect, useId, useMemo, type ErrorInfo, type ReactNode } from 'react';
+import { Component, memo, useId, useMemo, type ErrorInfo, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import Svg, { ClipPath, Defs, Ellipse, G, Path, Rect } from 'react-native-svg';
-import Reanimated, {
-  useAnimatedStyle, useDerivedValue, useFrameCallback, useSharedValue, type SharedValue,
-} from 'react-native-reanimated';
+import { useStillValue, type SharedValue } from './still';
 import * as Haptics from 'expo-haptics';
 import type { Cocktail } from '../../lib/cocktails';
 import { doneState, scenesFor } from '../../lib/makeScenes';
@@ -1031,7 +1029,7 @@ export const HEADROOM = 110;
 /** One effect, on its own clock (ms since it started). */
 function Effect({ spec, t, frame, surfaceY, kind }: { spec: FxSpec; t: SharedValue<number>; frame: GlassFrame; surfaceY: number; kind?: ToolKind | null }) {
   const s = spec.s;
-  const local = useDerivedValue(() => t.value - s);
+  const local = useStillValue(() => t.value - s);
   const target = useMemo<Target>(() => {
     if (spec.kind !== 'muddle' || !spec.inTool) return glassTarget(frame);
     if (spec.inTool === 'mixingGlass') return mixingGlassTarget();
@@ -1074,7 +1072,7 @@ function Effect({ spec, t, frame, surfaceY, kind }: { spec: FxSpec; t: SharedVal
 /** A step's pours, on their own clock. */
 function Pours({ phase, t, target }: { phase: PourPhase; t: SharedValue<number>; target: PourTarget }) {
   const s = phase.s;
-  const local = useDerivedValue(() => t.value - s);
+  const local = useStillValue(() => t.value - s);
   return <PourAction pours={phase.pours} t={local} duration={phase.len} target={target} />;
 }
 
@@ -1119,7 +1117,7 @@ function stillAt(still: Still, sinceMs: number, surfaceAt: (fill: number) => num
   return { ...still.base, fill, gTint: still.tint0 + (still.tint1 - still.tint0) * a, surf: surfaceAt(fill) };
 }
 
-export function StageFrame({ cocktail, plan, clock, height }: { cocktail: Cocktail; plan: StagePlan; clock: SharedValue<number>; height: number; t?: SharedValue<number> }) {
+export const StageFrame = memo(function StageFrame({ cocktail, plan, clock, height }: { cocktail: Cocktail; plan: StagePlan; clock: SharedValue<number>; height: number; t?: SharedValue<number> }) {
   const frame = useMemo(() => glassFrame(cocktail), [cocktail]);
   const reduced = useReducedMotion();
   // Where the drink's surface is drawn (foreshortened in an opaque mug or cup): pours land on it, effects play on it.
@@ -1128,30 +1126,30 @@ export function StageFrame({ cocktail, plan, clock, height }: { cocktail: Cockta
   // still arrived), and its level and colour settle in.
   const still = useMemo(() => stillOf(plan, surfaceAt), [plan, surfaceAt]);
   const key = plan.key;
-  const t = useDerivedValue(() => key);
-  const frozen = useDerivedValue(() => key + 4000);
-  const st = useDerivedValue(() => stillAt(still, reduced ? 1e7 : clock.value, surfaceAt));
+  const t = useStillValue(() => key);
+  const frozen = useStillValue(() => key + 4000);
+  const st = useStillValue(() => stillAt(still, reduced ? 1e7 : clock.value, surfaceAt));
   const glass: GlassLive = {
-    fill: useDerivedValue(() => st.value.fill), ice: useDerivedValue(() => st.value.ice), rim: useDerivedValue(() => st.value.rim),
-    garnish: useDerivedValue(() => st.value.garnish), foam: useDerivedValue(() => st.value.foam), under: useDerivedValue(() => st.value.under),
-    over: useDerivedValue(() => st.value.over), fizz: useDerivedValue(() => st.value.fizz), frost: useDerivedValue(() => st.value.frost),
-    muddled: useDerivedValue(() => st.value.muddled), heat: useDerivedValue(() => st.value.heat),
-    agitation: useDerivedValue(() => st.value.agitation), swirl: useDerivedValue(() => st.value.swirl), clock,
-    tint: { colours: plan.gTint.colours, at: useDerivedValue(() => st.value.gTint) },
-    mix: { colours: plan.plumes.map((q) => q.colour), kinds: plan.plumes.map((q) => q.kind), alpha: plan.plumes.map((q) => q.alpha), at: useDerivedValue(() => st.value.pl) },
+    fill: useStillValue(() => st.value.fill), ice: useStillValue(() => st.value.ice), rim: useStillValue(() => st.value.rim),
+    garnish: useStillValue(() => st.value.garnish), foam: useStillValue(() => st.value.foam), under: useStillValue(() => st.value.under),
+    over: useStillValue(() => st.value.over), fizz: useStillValue(() => st.value.fizz), frost: useStillValue(() => st.value.frost),
+    muddled: useStillValue(() => st.value.muddled), heat: useStillValue(() => st.value.heat),
+    agitation: useStillValue(() => st.value.agitation), swirl: useStillValue(() => st.value.swirl), clock,
+    tint: { colours: plan.gTint.colours, at: useStillValue(() => st.value.gTint) },
+    mix: { colours: plan.plumes.map((q) => q.colour), kinds: plan.plumes.map((q) => q.kind), alpha: plan.plumes.map((q) => q.alpha), at: useStillValue(() => st.value.pl) },
     // The sloshing physics, once per frame for everything that rides the surface.
-    slosh: useDerivedValue(() => glassSlosh(plan.slosh, clock.value, st.value.fill)),
+    slosh: useStillValue(() => glassSlosh(plan.slosh, clock.value, st.value.fill)),
   };
   const tool: ToolLive = {
-    fill: useDerivedValue(() => st.value.tFill), ice: useDerivedValue(() => st.value.tIce), muddled: useDerivedValue(() => st.value.tMuddled),
-    frost: useDerivedValue(() => st.value.tFrost), enter: useDerivedValue(() => st.value.enter), energy: useDerivedValue(() => st.value.energy),
-    tilt: useDerivedValue(() => st.value.tilt), lid: useDerivedValue(() => st.value.lid), swirl: useDerivedValue(() => st.value.tSwirl), clock: frozen,
-    tint: { colours: plan.tTint.colours, at: useDerivedValue(() => st.value.tTint) },
-    slosh: useDerivedValue(() => toolSlosh(plan.slosh, clock.value)),
+    fill: useStillValue(() => st.value.tFill), ice: useStillValue(() => st.value.tIce), muddled: useStillValue(() => st.value.tMuddled),
+    frost: useStillValue(() => st.value.tFrost), enter: useStillValue(() => st.value.enter), energy: useStillValue(() => st.value.energy),
+    tilt: useStillValue(() => st.value.tilt), lid: useStillValue(() => st.value.lid), swirl: useStillValue(() => st.value.tSwirl), clock: frozen,
+    tint: { colours: plan.tTint.colours, at: useStillValue(() => st.value.tTint) },
+    slosh: useStillValue(() => toolSlosh(plan.slosh, clock.value)),
   };
-  const spoon = useDerivedValue(() => st.value.spoon);
-  const surfaceY = useDerivedValue(() => st.value.surf);
-  const toolSurfaceY = useDerivedValue(() => st.value.tSurf);
+  const spoon = useStillValue(() => st.value.spoon);
+  const surfaceY = useStillValue(() => st.value.surf);
+  const toolSurfaceY = useStillValue(() => st.value.tSurf);
 
   const scale = height / STAGE_H, width = STAGE_W * scale;
   const glassPour = useMemo(() => ({ x: GLASS_X + 100, top: frame.rim, surfaceY, halfWidth: frame.radiusAt(frame.rim), floor: frame.seenAt(0) }), [frame, surfaceY]);
@@ -1165,10 +1163,10 @@ export function StageFrame({ cocktail, plan, clock, height }: { cocktail: Cockta
   // A still surface for the effects that play over a settled drink (an empty, warmed glass steams from its rim).
   const restSurface = plan.to.glass.fill > .02 ? frame.seenAt(plan.to.glass.fill) : frame.rim + 4;
 
-  const pose = useAnimatedStyle(() => {
-    const p = glassPose(plan, t.value);
+  const pose = useMemo(() => {
+    const p = glassPose(plan, key);
     return { transform: [{ translateY: p.dy * scale }, { rotate: `${p.angle}deg` }, { scale: p.scale }] };
-  });
+  }, [plan, key, scale]);
 
   // The serving glass's outer half width at its rim (its walls are a few units thick).
   const rimHalf = frame.radiusAt(frame.rim) + 4;
@@ -1194,9 +1192,9 @@ export function StageFrame({ cocktail, plan, clock, height }: { cocktail: Cockta
       {/* Bottles pouring into the tool pass behind the serving glass, not across it. */}
       {toolPour ? plan.toolPours.map((ph, i) => ph.hidden ? null : <Pours key={`${plan.index}tp${i}`} phase={ph} t={t} target={toolPour} />) : null}
     </Svg>
-    <Reanimated.View nativeID="makeGlass" style={[{ position: 'absolute', left: GLASS_X * scale, top: 0, width: 200 * scale, height, transformOrigin: [100 * scale, 244 * scale, 0] }, pose]}>
+    <View nativeID="makeGlass" style={[{ position: 'absolute', left: GLASS_X * scale, top: 0, width: 200 * scale, height, transformOrigin: [100 * scale, 244 * scale, 0] }, pose]}>
       <CocktailGlass cocktail={cocktail} height={height} stage={glass} />
-    </Reanimated.View>
+    </View>
     <Svg width={width} height={height + HEADROOM * scale} viewBox={`0 ${-HEADROOM} ${STAGE_W} ${STAGE_H + HEADROOM}`} style={{ position: 'absolute', left: 0, top: -HEADROOM * scale }}>
       {frame.opaque ? <>
         <Defs><ClipPath id={mouthId}>
@@ -1210,43 +1208,31 @@ export function StageFrame({ cocktail, plan, clock, height }: { cocktail: Cockta
       {front.map((spec, i) => <Effect key={`${plan.index}f${i}`} spec={spec} t={t} frame={frame} surfaceY={restSurface} kind={kind} />)}
     </Svg>
   </View>;
-}
+});
+
+/** Every step is shown settled: the drink at the level and colour the step leaves it, nothing still moving. */
+const SETTLED: SharedValue<number> = { value: 1e7 };
 
 /**
- * The animated stage for the guided "Let's make it" mode. `step` runs 0..method.length (method.length = done). Moving
- * on a step plays it from where the last one ended; going back replays the earlier step; jumping snaps to the end of
- * the step; tapping the stage replays the current step. `active` pauses the stage while it's off screen.
+ * The stage for the guided "Let's make it" mode: one still per step. `step` runs 0..method.length (method.length =
+ * done). Each still is drawn once when its step is shown; nothing runs per frame. `active` is accepted for callers
+ * that pause the stage off screen, and has nothing left to pause.
  */
-export function MakeStage({ cocktail, step, height, active = true }: { cocktail: Cocktail; step: number; height: number; active?: boolean }) {
-  const reduced = useReducedMotion();
+export function MakeStage({ cocktail, step, height }: { cocktail: Cocktail; step: number; height: number; active?: boolean }) {
   const plans = useMemo(() => planStage(cocktail), [cocktail]);
   const index = Math.max(0, Math.min(plans.length - 1, Math.round(step)));
   const plan = plans[index] ?? plans[plans.length - 1];
-
-  // Each step is a still; the liquid in it keeps moving on the stage clock, counted from when the still arrived.
-  const clock = useSharedValue(0);
-  const arrived = useSharedValue(0);
-  const gen = useSharedValue(-1);
-  // Until the new still's arrival has been recorded, read it as just arrived, so a frame never mixes two steps.
-  const since = useDerivedValue(() => (gen.value === index ? Math.max(0, clock.value - arrived.value) : 0));
-  useEffect(() => {
-    arrived.value = clock.value;
-    gen.value = index;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, plans]);
-
-  const ticker = useFrameCallback((info) => { clock.value = info.timeSinceFirstFrame; }, false);
-  useEffect(() => { ticker.setActive(active && !reduced); }, [ticker, active, reduced]);
-
   const tap = () => { void Haptics.selectionAsync().catch(() => undefined); };
   const scale = height / STAGE_H;
+  // No plan (a recipe with nothing to show): the caller's fallback draws the finished drink.
+  if (!plan) throw new Error(`No make stage for ${cocktail.key}`);
   return <Pressable onPress={tap} accessible accessibilityRole="image" accessibilityLabel={plan.label}
     style={{ width: STAGE_W * scale, height }}>
-    <StageFrame cocktail={cocktail} plan={plan} clock={since} height={height} />
+    <StageFrame cocktail={cocktail} plan={plan} clock={SETTLED} height={height} />
   </Pressable>;
 }
 
-/** If the animated stage ever fails, the guided mode carries on with the still drink instead of taking the screen down. */
+/** If a step's drawing ever fails, the guided mode carries on with the finished drink instead of taking the screen down. */
 export class SafeMakeStage extends Component<{ cocktail: Cocktail; step: number; height: number; active?: boolean }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }

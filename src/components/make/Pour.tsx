@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react';
 import { G, Path } from 'react-native-svg';
-import Reanimated, { useAnimatedProps, useDerivedValue, type SharedValue } from 'react-native-reanimated';
+import { stillComponent, useStillProps, useStillValue, type SharedValue } from './still';
 import { useReducedMotion } from '../../lib/motionPreferences';
 import type { Pour } from './contract';
 import { clamp, easeInOut, easeOut, G as GRAVITY, noise, particle, rand, window01, NOTHING } from './physics';
@@ -17,7 +17,7 @@ import { clamp, easeInOut, easeOut, G as GRAVITY, noise, particle, rand, window0
  * horizontal line found by area), so you see it run into the neck before it pours.
  */
 
-const AnimatedPath = Reanimated.createAnimatedComponent(Path);
+const AnimatedPath = stillComponent(Path);
 const DEG = Math.PI / 180;
 const EMPTY = NOTHING;
 /** Typical fall time from spout to surface, used by pourFlow so the glass fills as the stream arrives. */
@@ -368,7 +368,7 @@ function poseAt(t: number, s: Slot, aim: Aim, shape: { lip: [number, number]; co
 // ---------- vessel art ----------
 type VesselPose = { ox: number; oy: number; th: number; level: number; slope: number; on: number; squeeze: number };
 function VesselArt({ shape, pose, liquid }: { shape: Shape; pose: SharedValue<VesselPose>; liquid: string }) {
-  const paths = useDerivedValue(() => {
+  const paths = useStillValue(() => {
     const p = pose.value;
     if (!p.on) return { body: EMPTY, liquid: EMPTY, meniscus: EMPTY, shade: EMPTY, base: EMPTY, glints: EMPTY, thin: EMPTY, handle: EMPTY, bulb: EMPTY, parts: [] as string[] };
     const c = Math.cos(p.th), s = Math.sin(p.th);
@@ -431,7 +431,7 @@ function VesselArt({ shape, pose, liquid }: { shape: Shape; pose: SharedValue<Ve
 type Frame = Record<string, unknown>;
 /** A path whose d (and optionally opacity) comes from a derived frame. */
 function Live({ frame, k, o, ...paint }: { frame: SharedValue<Frame> | SharedValue<any>; k: string; o?: string } & Omit<React.ComponentProps<typeof Path>, 'd'>) {
-  const props = useAnimatedProps(() => {
+  const props = useStillProps(() => {
     const f = frame.value as Frame;
     // Native props must never be undefined or NaN (Android's SVG views crash on them): a missing opacity hides the part.
     const op = f[o ?? ''];
@@ -440,7 +440,7 @@ function Live({ frame, k, o, ...paint }: { frame: SharedValue<Frame> | SharedVal
   return <AnimatedPath animatedProps={props} {...paint} />;
 }
 function LivePart({ frame, i, part }: { frame: SharedValue<any>; i: number; part: Part }) {
-  const props = useAnimatedProps(() => ({ d: (frame.value.parts as string[])[i] ?? EMPTY }));
+  const props = useStillProps(() => ({ d: (frame.value.parts as string[])[i] ?? EMPTY }));
   return <AnimatedPath animatedProps={props} fill={part.fill} stroke={part.stroke} strokeWidth={part.width ?? 0} strokeLinecap="round" strokeLinejoin="round" />;
 }
 
@@ -468,7 +468,7 @@ function StreamPour({ pour, slot, t, target, index }: Props) {
   const seed = index * 7.3 + 1;
   const spoon = style === 'spoon';
 
-  const frame = useDerivedValue(() => {
+  const frame = useStillValue(() => {
     const now = t.value;
     const surface = surfaceY.value;
     const off = { on: 0 };
@@ -681,7 +681,7 @@ function StreamPour({ pour, slot, t, target, index }: Props) {
     return out;
   });
 
-  const vessel = useDerivedValue(() => frame.value.v as VesselPose);
+  const vessel = useStillValue(() => frame.value.v as VesselPose);
   return <G>
     {spoon ? <Live frame={frame} k="lens" o="lensO" fill={colour} /> : null}
     {cfgHasSlick(style) ? <Live frame={frame} k="slick" o="slickO" fill={colour} /> : null}
@@ -729,7 +729,7 @@ function DashPour({ pour, slot, t, target, index }: Props) {
   // Into the tool, near the stage's left edge, the dasher is held almost upside down so it stays on stage.
   const steepDash = !!target.mirror && !dropper;
 
-  const frame = useDerivedValue(() => {
+  const frame = useStillValue(() => {
     const now = t.value, surface = surfaceY.value;
     if (now < slot.start || now > slot.end + 900) return { v: { ox: 0, oy: 0, th: 0, level: 0, slope: 0, on: 0, squeeze: 0 } } as Frame;
     const ix = tx + hw * (dropper ? .08 : .1), iy = surface;
@@ -809,7 +809,7 @@ function DashPour({ pour, slot, t, target, index }: Props) {
     out.bits = bits || EMPTY;
     return out;
   });
-  const vessel = useDerivedValue(() => frame.value.v as VesselPose);
+  const vessel = useStillValue(() => frame.value.v as VesselPose);
   return <G>
     {Array.from({ length: n }, (_, j) => <Live key={j} frame={frame} k={`r${j}`} o={`o${j}`} fill="none" stroke="#FFFFFF" strokeWidth={1} />)}
     <Live frame={frame} k="bits" fill={lighten(colour, .15)} stroke="#FFFFFF" strokeOpacity={.5} strokeWidth={.35} />

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -75,6 +76,8 @@ export function CocktailScreen({ navigation, route }: Props) {
   const { bar, saved } = useMyBar();
   const community = useCocktailRatings().ratings[route.params.key];
   const [making, setMaking] = useState(false);
+  // The hero's liquid only moves while this page is the one showing (not under another recipe, or behind the guide).
+  const focused = useIsFocused();
   const [rated, setRated] = useState<number | null>(null);
   // Switching to another version of the drink starts its rating fresh.
   useEffect(() => { setRated(null); }, [route.params.key]);
@@ -103,7 +106,7 @@ export function CocktailScreen({ navigation, route }: Props) {
       {/* The drink, big and floating, on its own colour. */}
       <LinearGradient colors={[wash(tint, .55), wash(tint, .24), colors.canvas]} locations={[0, .62, 1]} style={[s.hero, { paddingTop: insets.top + 50 }]}>
         <Reanimated.View entering={reduced ? undefined : FadeIn.duration(500)} style={s.glass}>
-          <CocktailGlass cocktail={cocktail} height={262} live />
+          <CocktailGlass cocktail={cocktail} height={262} live={focused && !making} />
         </Reanimated.View>
         <Text accessibilityRole="header" style={s.name}>{cocktail.name}</Text>
         <View style={s.chips}>
@@ -380,7 +383,7 @@ function MakeMode({ cocktail, visible, onClose, onRate }: { cocktail: Cocktail; 
 
       {/* The stage is wider than it is tall: it takes the art area's height unless the screen is too narrow for it. Its
           tools and bottles reach up into the space above, so it sits beneath the top bar. */}
-      <View style={s.makeArt}><SafeMakeStage cocktail={cocktail} step={index} active={visible} height={Math.min(ART_H, (width - GUTTER * 2) * STAGE_H / STAGE_W)} /></View>
+      <View style={s.makeArt}><SafeMakeStage key={cocktail.key} cocktail={cocktail} step={index} active={visible} height={Math.min(ART_H, (width - GUTTER * 2) * STAGE_H / STAGE_W)} /></View>
 
       {/* Long steps take a smaller size to fit above the buttons; anything still too long scrolls instead of running under them. */}
       <View style={s.makeBody} onLayout={(event) => setRoom(event.nativeEvent.layout.height)}>

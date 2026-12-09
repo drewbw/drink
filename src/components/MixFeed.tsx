@@ -145,7 +145,7 @@ export const FeedRailView = memo(function FeedRailView({ rail, onOpen, onMore }:
     <SectionHead title={rail.title} action="See all" actionLabel={`See all: ${rail.title}`} onAction={onMore} />
     <FlatList horizontal data={rail.items} keyExtractor={railKey} renderItem={renderItem} ItemSeparatorComponent={RailGap}
       showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={CARD + CARD_GAP} contentContainerStyle={s.rail}
-      initialNumToRender={4} maxToRenderPerBatch={3} windowSize={5} />
+      initialNumToRender={3} maxToRenderPerBatch={2} windowSize={3} />
   </View>;
 });
 

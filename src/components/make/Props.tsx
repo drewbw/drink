@@ -1,6 +1,6 @@
 import { useId, useMemo, type ReactNode } from 'react';
 import { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import Reanimated, { useAnimatedProps, type SharedValue } from 'react-native-reanimated';
+import { stillComponent, useStillProps, type SharedValue } from './still';
 import { useReducedMotion } from '../../lib/motionPreferences';
 import type { GarnishSpot } from '../CocktailGlass';
 import { GLASS_X, SURFACE_Y } from './contract';
@@ -16,10 +16,8 @@ import { clamp, easeInOut, easeOut, rand, window01, NOTHING } from './physics';
  * garnish is prepared; it's free once the bottles have gone.
  */
 
-const AnimatedG = Reanimated.createAnimatedComponent(G);
-const AnimatedPath = Reanimated.createAnimatedComponent(Path);
-/** The preview harness renders without Reanimated: there a group's matrix is written as an SVG transform. */
-const PREVIEW = (AnimatedG as unknown) === (G as unknown);
+const AnimatedG = stillComponent(G);
+const AnimatedPath = stillComponent(Path);
 const PI = Math.PI;
 const f1 = (n: number) => Math.round(n * 10) / 10;
 const wf = (n: number) => { 'worklet'; return Math.round(n * 10) / 10; };
@@ -32,13 +30,11 @@ function poseProps(p: Pose) {
   const sx = Math.abs(p.sx) < .02 ? .02 : p.sx, sy = Math.abs(p.sy) < .02 ? .02 : p.sy;
   const m = [c * sx, s * sx, -s * sy, c * sy, p.x, p.y];
   const op = Math.max(0, Math.min(1, p.op));
-  const out: { opacity: number; matrix?: number[]; transform?: string } = { opacity: op };
-  if (PREVIEW) out.transform = `matrix(${m.map((n) => n.toFixed(4)).join(' ')})`; else out.matrix = m;
-  return out;
+  return { opacity: op, matrix: m };
 }
 /** One object: its art (drawn around 0,0) placed by a pose worklet. */
 function Mover({ pose, children }: { pose: () => Pose; children: ReactNode }) {
-  const props = useAnimatedProps(() => poseProps(pose()));
+  const props = useStillProps(() => poseProps(pose()));
   return <AnimatedG animatedProps={props}>{children}</AnimatedG>;
 }
 function useIds() { const raw = useId().replace(/[^a-zA-Z0-9]/g, ''); return (name: string) => `${name}${raw}`; }
@@ -700,7 +696,7 @@ function SlapPrep({ it, t, id, toRot }: { it: PrepItem; t: SharedValue<number>; 
   };
   // The aroma: a puff of fine droplets and scent bursting out at the slap, drifting up as it fades.
   const tc = p0 + contact * L;
-  const puff = useAnimatedProps(() => {
+  const puff = useStillProps(() => {
     const age = (t.value - tc) / 1000;
     if (age <= 0 || age > 1.1) return { d: NOTHING, opacity: 0 };
     let d = '';
@@ -742,7 +738,7 @@ const scoop = () => {
   return { x: x + side * (30 + 70 * (1 - inU) + 80 * outU), y: top - 34 - 40 * (1 - inU) - 50 * outU, rot: side * (-78 * tip + 6), sx: side, sy: 1, op: inU * (1 - outU) };
 };
 // The cubes still heaped in the scoop: fewer as they pour out.
-const heap = useAnimatedProps(() => {
+const heap = useStillProps(() => {
   const ms = t.value, left = 1 - clamp((ms - a0) / Math.max(1, a1 - a0));
   if (left <= .02) return { d: NOTHING };
   let d = '';
@@ -837,7 +833,7 @@ export function EggCrack({ t, duration, x, top, flow }: { t: SharedValue<number>
     return { x: hx + side * (3 + 9 * open) - 50 * leave, y: hy - 4 * open - 70 * leave, rot: side * (10 + 50 * open) + (side === 1 ? 180 : 0), sx: 1, sy: 1, op: 1 - window01(ms, f1e + 500, f1e + 650) };
   };
   // The white: a viscous rope from the shells to the tin, thinning as it runs out, with a glossy highlight.
-  const white = useAnimatedProps(() => {
+  const white = useStillProps(() => {
     const ms = t.value;
     if (ms < f0 || ms > f1e + 450) return { d: NOTHING, opacity: 0 };
     const head = Math.min(1, (ms - f0) / 260), tail = clamp((ms - f1e) / 450);

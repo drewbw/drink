@@ -1,6 +1,6 @@
 import { memo, useId, useMemo, type ComponentType, type ReactNode } from 'react';
 import { ClipPath, Defs, Ellipse, G, type GProps, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import Reanimated, { useAnimatedProps, useDerivedValue, type SharedValue } from 'react-native-reanimated';
+import { stillComponent, useStillProps, useStillValue, type SharedValue } from './still';
 import { useReducedMotion } from '../../lib/motionPreferences';
 import { SURFACE_Y, type ToolLive } from './contract';
 import { clamp, drop, easeInOut, easeOut, G as GRAVITY, noise, rand, rimClearance, streamPoint, window01, NOTHING } from './physics';
@@ -13,9 +13,9 @@ import { clamp, drop, easeInOut, easeOut, G as GRAVITY, noise, rand, rimClearanc
  */
 
 // G takes its transform natively as `matrix` [a, b, c, d, e, f]; animating it moves a whole drawing in one prop.
-const AnimatedG = Reanimated.createAnimatedComponent(G as unknown as ComponentType<GProps & { matrix?: number[]; children?: ReactNode }>);
-const AnimatedPath = Reanimated.createAnimatedComponent(Path);
-const AnimatedEllipse = Reanimated.createAnimatedComponent(Ellipse);
+const AnimatedG = stillComponent(G as unknown as ComponentType<GProps & { matrix?: number[]; children?: ReactNode }>);
+const AnimatedPath = stillComponent(Path);
+const AnimatedEllipse = stillComponent(Ellipse);
 
 const PI = Math.PI, TAU = PI * 2;
 /** Where a tool stands on the stage (base centre). */
@@ -580,36 +580,36 @@ export const Shaker = memo(function Shaker({ live, colour, target, rim = 92, rim
   const tintAt = live.tint?.at;
   const tx = target.x, ty = target.y;
 
-  const frame = useDerivedValue(() => shakerFrame(
+  const frame = useStillValue(() => shakerFrame(
     live.fill.value, live.ice.value, live.muddled.value, live.energy.value, live.tilt.value, live.lid.value, live.enter.value, live.frost.value,
     live.clock.value, tx, ty.value, rim, reduced, rimHalf, live.slosh ? live.slosh.value[0] : 0, live.slosh ? live.slosh.value[2] : 0,
   ));
-  const pose = useAnimatedProps(() => ({ matrix: frame.value.m }));
-  const tin = useAnimatedProps(() => ({ matrix: frame.value.tinM, opacity: frame.value.tinO }));
-  const strainer = useAnimatedProps(() => ({ matrix: frame.value.strM, opacity: frame.value.strO }));
-  const liquid = useAnimatedProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO }));
-  const liquidVeil = useAnimatedProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO }));
-  const liquidBefore = useAnimatedProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO * (tintAt ? clamp(1 - tintAt.value) : 0) }));
-  const surfaceBefore = useAnimatedProps(() => ({ d: frame.value.surface || NOTHING, opacity: frame.value.surfaceO * (tintAt ? clamp(1 - tintAt.value) : 0) }));
-  const cloud = useAnimatedProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO * frame.value.aer * .34 }));
-  const surface = useAnimatedProps(() => ({ d: frame.value.surface || NOTHING, opacity: frame.value.surfaceO }));
-  const surfaceLine = useAnimatedProps(() => ({ d: frame.value.surface || NOTHING, opacity: frame.value.surfaceO * .8 }));
-  const froth = useAnimatedProps(() => ({ d: frame.value.froth || NOTHING, opacity: frame.value.aer }));
-  const film = useAnimatedProps(() => ({ opacity: frame.value.film * .22 }));
-  const cubes = useAnimatedProps(() => ({ d: frame.value.cubes || NOTHING }));
-  const cubeShade = useAnimatedProps(() => ({ d: frame.value.cubes || NOTHING }));
-  const cubeInner = useAnimatedProps(() => ({ d: frame.value.cubeInner || NOTHING }));
-  const cubeGlint = useAnimatedProps(() => ({ d: frame.value.cubeGlint || NOTHING }));
-  const spray = useAnimatedProps(() => ({ d: frame.value.spray || NOTHING, opacity: frame.value.sprayO }));
-  const muddled = useAnimatedProps(() => ({ opacity: frame.value.muddledO }));
-  const stream = useAnimatedProps(() => ({ d: frame.value.stream || NOTHING, opacity: frame.value.streamO }));
-  const streamHi = useAnimatedProps(() => ({ d: frame.value.streamHi || NOTHING, opacity: frame.value.streamO * .55 }));
-  const splash = useAnimatedProps(() => ({ d: frame.value.splash || NOTHING, opacity: frame.value.streamO }));
-  const shadow = useAnimatedProps(() => ({ cx: frame.value.shadowX, rx: Math.max(.5, frame.value.shadowRx), opacity: frame.value.shadowO }));
-  const frostGlass = useAnimatedProps(() => ({ opacity: clamp(live.frost.value) * .55 }));
+  const pose = useStillProps(() => ({ matrix: frame.value.m }));
+  const tin = useStillProps(() => ({ matrix: frame.value.tinM, opacity: frame.value.tinO }));
+  const strainer = useStillProps(() => ({ matrix: frame.value.strM, opacity: frame.value.strO }));
+  const liquid = useStillProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO }));
+  const liquidVeil = useStillProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO }));
+  const liquidBefore = useStillProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO * (tintAt ? clamp(1 - tintAt.value) : 0) }));
+  const surfaceBefore = useStillProps(() => ({ d: frame.value.surface || NOTHING, opacity: frame.value.surfaceO * (tintAt ? clamp(1 - tintAt.value) : 0) }));
+  const cloud = useStillProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO * frame.value.aer * .34 }));
+  const surface = useStillProps(() => ({ d: frame.value.surface || NOTHING, opacity: frame.value.surfaceO }));
+  const surfaceLine = useStillProps(() => ({ d: frame.value.surface || NOTHING, opacity: frame.value.surfaceO * .8 }));
+  const froth = useStillProps(() => ({ d: frame.value.froth || NOTHING, opacity: frame.value.aer }));
+  const film = useStillProps(() => ({ opacity: frame.value.film * .22 }));
+  const cubes = useStillProps(() => ({ d: frame.value.cubes || NOTHING }));
+  const cubeShade = useStillProps(() => ({ d: frame.value.cubes || NOTHING }));
+  const cubeInner = useStillProps(() => ({ d: frame.value.cubeInner || NOTHING }));
+  const cubeGlint = useStillProps(() => ({ d: frame.value.cubeGlint || NOTHING }));
+  const spray = useStillProps(() => ({ d: frame.value.spray || NOTHING, opacity: frame.value.sprayO }));
+  const muddled = useStillProps(() => ({ opacity: frame.value.muddledO }));
+  const stream = useStillProps(() => ({ d: frame.value.stream || NOTHING, opacity: frame.value.streamO }));
+  const streamHi = useStillProps(() => ({ d: frame.value.streamHi || NOTHING, opacity: frame.value.streamO * .55 }));
+  const splash = useStillProps(() => ({ d: frame.value.splash || NOTHING, opacity: frame.value.streamO }));
+  const shadow = useStillProps(() => ({ cx: frame.value.shadowX, rx: Math.max(.5, frame.value.shadowRx), opacity: frame.value.shadowO }));
+  const frostGlass = useStillProps(() => ({ opacity: clamp(live.frost.value) * .55 }));
   const bands = [0, 1, 2, 3, 4].map((k) =>
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    useAnimatedProps(() => ({ opacity: clamp(live.frost.value * 1.9 - k * .22) })));
+    useStillProps(() => ({ opacity: clamp(live.frost.value * 1.9 - k * .22) })));
 
   return <G>
     <Defs>
@@ -930,30 +930,30 @@ export const Blender = memo(function Blender({ live, colour, target, rim = 92, r
   const tintAt = live.tint?.at;
   const tx = target.x, ty = target.y;
 
-  const frame = useDerivedValue(() => blenderFrame(
+  const frame = useStillValue(() => blenderFrame(
     live.fill.value, live.ice.value, live.frost.value, live.energy.value, live.tilt.value, live.lid.value, live.enter.value,
     live.clock.value, tx, ty.value, rim, reduced, rimHalf, live.slosh ? live.slosh.value[0] : 0, live.slosh ? live.slosh.value[2] : 0,
   ));
-  const pose = useAnimatedProps(() => ({ matrix: frame.value.m }));
-  const jar = useAnimatedProps(() => ({ matrix: frame.value.jarM }));
-  const lid = useAnimatedProps(() => ({ matrix: frame.value.lidM, opacity: frame.value.lidO }));
-  const liquid = useAnimatedProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO }));
-  const veil = useAnimatedProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO }));
-  const liquidBefore = useAnimatedProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO * (tintAt ? clamp(1 - tintAt.value) : 0) }));
-  const slush = useAnimatedProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO * frame.value.slushO }));
-  const crystals = useAnimatedProps(() => ({ d: frame.value.crystals || NOTHING, opacity: frame.value.slushO * .7 }));
-  const surface = useAnimatedProps(() => ({ d: frame.value.surface || NOTHING, opacity: frame.value.surfaceO }));
-  const swirl = useAnimatedProps(() => ({ d: frame.value.swirl || NOTHING, opacity: frame.value.swirlO }));
-  const back = useAnimatedProps(() => ({ d: frame.value.chunksBack || NOTHING }));
-  const front = useAnimatedProps(() => ({ d: frame.value.chunksFront || NOTHING }));
-  const glint = useAnimatedProps(() => ({ d: frame.value.chunkGlint || NOTHING }));
-  const blades = useAnimatedProps(() => ({ d: frame.value.blades, opacity: 1 - frame.value.blur * .8 }));
-  const blur = useAnimatedProps(() => ({ opacity: frame.value.blur * .55 }));
-  const led = useAnimatedProps(() => ({ opacity: frame.value.led }));
-  const stream = useAnimatedProps(() => ({ d: frame.value.stream || NOTHING, opacity: frame.value.streamO }));
-  const streamHi = useAnimatedProps(() => ({ d: frame.value.streamHi || NOTHING, opacity: frame.value.streamO * .4 }));
-  const splash = useAnimatedProps(() => ({ d: frame.value.splash || NOTHING, opacity: frame.value.streamO }));
-  const fog = useAnimatedProps(() => ({ opacity: clamp(live.frost.value) * .6 }));
+  const pose = useStillProps(() => ({ matrix: frame.value.m }));
+  const jar = useStillProps(() => ({ matrix: frame.value.jarM }));
+  const lid = useStillProps(() => ({ matrix: frame.value.lidM, opacity: frame.value.lidO }));
+  const liquid = useStillProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO }));
+  const veil = useStillProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO }));
+  const liquidBefore = useStillProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO * (tintAt ? clamp(1 - tintAt.value) : 0) }));
+  const slush = useStillProps(() => ({ d: frame.value.liquid || NOTHING, opacity: frame.value.liquidO * frame.value.slushO }));
+  const crystals = useStillProps(() => ({ d: frame.value.crystals || NOTHING, opacity: frame.value.slushO * .7 }));
+  const surface = useStillProps(() => ({ d: frame.value.surface || NOTHING, opacity: frame.value.surfaceO }));
+  const swirl = useStillProps(() => ({ d: frame.value.swirl || NOTHING, opacity: frame.value.swirlO }));
+  const back = useStillProps(() => ({ d: frame.value.chunksBack || NOTHING }));
+  const front = useStillProps(() => ({ d: frame.value.chunksFront || NOTHING }));
+  const glint = useStillProps(() => ({ d: frame.value.chunkGlint || NOTHING }));
+  const blades = useStillProps(() => ({ d: frame.value.blades, opacity: 1 - frame.value.blur * .8 }));
+  const blur = useStillProps(() => ({ opacity: frame.value.blur * .55 }));
+  const led = useStillProps(() => ({ opacity: frame.value.led }));
+  const stream = useStillProps(() => ({ d: frame.value.stream || NOTHING, opacity: frame.value.streamO }));
+  const streamHi = useStillProps(() => ({ d: frame.value.streamHi || NOTHING, opacity: frame.value.streamO * .4 }));
+  const splash = useStillProps(() => ({ d: frame.value.splash || NOTHING, opacity: frame.value.streamO }));
+  const fog = useStillProps(() => ({ opacity: clamp(live.frost.value) * .6 }));
 
   // Blended drinks pour thick and opaque.
   const pourFill = c.slush;

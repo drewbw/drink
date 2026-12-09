@@ -143,9 +143,9 @@ export function MyBarScreen({ navigation }: Props) {
         ListHeaderComponent={header}
         onViewableItemsChanged={onViewable}
         viewabilityConfig={VIEWABILITY}
-        initialNumToRender={6}
-        maxToRenderPerBatch={4}
-        windowSize={7}
+        initialNumToRender={3}
+        maxToRenderPerBatch={2}
+        windowSize={5}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.muted} colors={[colors.ink]} />}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
