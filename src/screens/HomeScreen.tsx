@@ -1,6 +1,6 @@
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { SantaHat, isChristmasSeason, santaHatOn } from '../components/SantaHat';
-import { SantaSleigh } from '../components/SantaSleigh';
+import { SantaSleigh, SLEIGH_ROOM } from '../components/SantaSleigh';
 import { HomeUpdateBanner } from '../components/HomeUpdateBanner';
 import { NavSlider, pointNavSlider } from '../components/NavSlider';
 import { AppAlert as Alert } from '../lib/dialogs';
@@ -26,7 +26,7 @@ import { HomePriorityAlerts } from '../components/HomePriorityAlerts';
 import { MotionSurface } from '../components/MotionSurface';
 import { CrashPadHomeCards } from '../components/CrashPadHomeCard';
 import { LiveEventCard } from '../components/LiveEventCard';
-import { RecapHomeCard } from '../components/RecapHomeCard';
+import { RECAP_CARD_HEIGHT, RECAP_CARD_SLIM, RecapHomeCard } from '../components/RecapHomeCard';
 import { recapYear } from '../lib/recap';
 import { HomeMarketChip } from '../components/HomeMarketChip';
 import { getActiveEvents, type DrinkEvent } from '../lib/events';
@@ -157,13 +157,24 @@ function HomeContent({ navigation }: Props) {
   const [recap, setRecap] = useState(() => recapYear());
   const openRecap = useCallback(() => navigation.navigate('Recap'), [navigation]);
   const [salutation] = useMemo(() => greeting(new Date().getHours()), []);
-  // The greeting stays centred while the floating cards fit in the space beneath it. When they would reach it
-  // (a live event on top of the recap card, say), the greeting rises to sit just above them instead.
+  // The greeting never moves, so the floating cards fit themselves into the space beneath it. When they would
+  // reach it (a live event on top of the recap card, say), the recap card goes slim, then the sleigh stays away.
   const [areaHeight, setAreaHeight] = useState(0);
   const [greetingHeight, setGreetingHeight] = useState(0);
-  const [stackHeight, setStackHeight] = useState(0);
-  const lift = greetingHeight > 0 && stackHeight + 16 > (areaHeight - greetingHeight) / 2;
+  const [fullStack, setFullStack] = useState(0);
+  const [fit, setFit] = useState(0);
+  const fitRef = useRef(0);
+  fitRef.current = fit;
   const festive = useMemo(() => isChristmasSeason(), []);
+  // What the stack would take at full size, from what it takes now, and the first fit that clears the greeting.
+  const slimSaves = recap ? RECAP_CARD_HEIGHT - RECAP_CARD_SLIM : 0;
+  const sleighSaves = festive ? SLEIGH_ROOM : 0;
+  const measureStack = (height: number) => setFullStack(height + (fitRef.current >= 1 ? slimSaves : 0) + (fitRef.current >= 2 ? sleighSaves : 0));
+  useEffect(() => {
+    if (!greetingHeight || !fullStack) return;
+    const room = (areaHeight - greetingHeight) / 2 - 10;
+    setFit(fullStack <= room ? 0 : fullStack - slimSaves <= room ? 1 : 2);
+  }, [areaHeight, greetingHeight, fullStack, slimSaves, sleighSaves]);
   const titleSize = Math.min(48, Math.max(28, 48 * (width - 48) / 342));
   // The Santa hat sits on the greeting's first letter, sized and placed from that letter's shape.
   const hat = santaHatOn(salutation[0] ?? 'G', titleSize, Math.ceil(titleSize * 1.2));
@@ -229,7 +240,7 @@ function HomeContent({ navigation }: Props) {
     <HomeUpdateBanner />
 
     {loadError ? <SpringPressable onPress={() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }} style={{ paddingVertical: 14 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }}>Couldn’t refresh everything. Tap to retry.</Text></SpringPressable> : null}
-    <View onLayout={(e) => setAreaHeight(e.nativeEvent.layout.height)} style={[styles.welcomeArea, lift && { justifyContent: 'flex-end', paddingBottom: stackHeight + 16 }]}>
+    <View onLayout={(e) => setAreaHeight(e.nativeEvent.layout.height)} style={styles.welcomeArea}>
       <View onLayout={(e) => setGreetingHeight(e.nativeEvent.layout.height)}>
       {/* The greeting glides to its new centre when a live event or alert arrives, instead of jumping. */}
       <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80} style={styles.dateRow}><Text style={styles.date}>{today.toUpperCase()}</Text><HomeMarketChip member={platinumMember} onPress={() => navigation.navigate('PriceMarket')} /></Entrance><View><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} />{festive && nameReady ? <Entrance delay={1_250} distance={10} style={{ position: 'absolute', left: hat.left, top: hat.top }}><SantaHat size={hat.size} style={{ position: 'relative' }} /></Entrance> : null}</View></MotionSurface>
@@ -241,14 +252,14 @@ function HomeContent({ navigation }: Props) {
           above Join an event, over the space under the greeting. It takes no room in the layout, so the greeting
           always sits exactly where it does on a plain Home screen. It is layered above the buttons, so the sleigh's
           present falls in front of them (it never takes their taps: only its cards are pressable). */}
-      <View onLayout={(e) => setStackHeight(e.nativeEvent.layout.height)} pointerEvents="box-none" style={styles.floating}>
+      <View onLayout={(e) => measureStack(e.nativeEvent.layout.height)} pointerEvents="box-none" style={styles.floating}>
         {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
           <LiveEventCard event={activeEvent} onPress={() => navigation.navigate('EventDetails', { eventId: activeEvent.id })} />
         </Entrance> : null}
         <CrashPadHomeCards />
-        {/* The sleigh's present falls past the recap card (its 132pt and margins) and in front of Join and Create. */}
-        {festive ? <SantaSleigh dropBelow={recap ? 132 + 4 : 0} /> : null}
-        {recap ? <Entrance delay={240} distance={20} style={styles.recapWrap}><RecapHomeCard year={recap} navigation={navigation} onPress={openRecap} /></Entrance> : null}
+        {/* The sleigh's present falls past the recap card (its height and margins) and in front of Join and Create. */}
+        {festive && fit < 2 ? <SantaSleigh dropBelow={recap ? (fit ? RECAP_CARD_SLIM : RECAP_CARD_HEIGHT) + 4 : 0} /> : null}
+        {recap ? <Entrance delay={240} distance={20} style={styles.recapWrap}><RecapHomeCard year={recap} slim={fit >= 1} navigation={navigation} onPress={openRecap} /></Entrance> : null}
       </View>
       <Entrance fade={false} delay={260} distance={22} style={styles.actions}>
         <EventButton dark icon="enter-outline" label="Join an event" onPress={() => navigation.navigate('JoinEvent')} />

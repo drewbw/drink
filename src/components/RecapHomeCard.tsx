@@ -19,13 +19,16 @@ import { fonts } from '../theme';
 const HEAT = require('../../assets/recap/card-heat.png') as number;
 // The .99 opacity makes Android clip the web view to the card's rounded corners.
 const STAGE = { style: { flex: 1, backgroundColor: 'transparent', opacity: .99 }, scrollEnabled: false, bounces: false, overScrollMode: 'never' as const };
+/** The card's height, and its slim form's, for when Home has little room under the greeting. */
+export const RECAP_CARD_HEIGHT = 132;
+export const RECAP_CARD_SLIM = 72;
 type Focus = { isFocused: () => boolean; addListener: (event: 'focus' | 'blur', listener: () => void) => () => void };
 
 /**
  * Home's way into the recap, there from 16 December until it expires: the story's charcoal, wide type and the live
  * Heatwave. The live heat comes in a beat after Home has settled and moves only while Home is on screen.
  */
-export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onPress }: { year: number; navigation: Focus; onPress: () => void }) {
+export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onPress, slim = false }: { year: number; navigation: Focus; onPress: () => void; slim?: boolean }) {
   const reduced = useReducedMotion();
   const [fontsReady] = useFonts({ Unbounded_800ExtraBold });
   // Read ahead of the tap, so the story opens with its numbers already there.
@@ -51,7 +54,7 @@ export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onP
   const [live, setLive] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setLive(true), 700); return () => clearTimeout(timer); }, []);
 
-  return <SpringPressable accessibilityRole="button" accessibilityLabel={`Your ${year} drink2 recap. Your year in drinks.`} onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); onPress(); }} style={styles.card}>
+  return <SpringPressable accessibilityRole="button" accessibilityLabel={`Your ${year} drink2 recap. Your year in drinks.`} onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); onPress(); }} style={[styles.card, slim && styles.cardSlim]}>
     <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, heat, { opacity: lit ? 1 : 0 }]}>
       <Image source={HEAT} contentFit="cover" contentPosition="right" transition={400} onLoad={() => setLit(true)} style={StyleSheet.absoluteFill} />
     </Reanimated.View>
@@ -59,14 +62,17 @@ export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onP
     <LinearGradient pointerEvents="none" colors={[`${RECAP_INK}F2`, `${RECAP_INK}99`, `${RECAP_INK}00`]} locations={[0, .55, 1]} start={{ x: 0, y: .5 }} end={{ x: 1, y: .5 }} style={styles.veil} />
     <View style={styles.copy}>
       <Text style={styles.kicker}>YOUR {year} RECAP</Text>
-      <Text numberOfLines={2} style={[styles.title, fontsReady && styles.titleWide]}>{'Your year\nin drinks'}</Text>
+      <Text numberOfLines={slim ? 1 : 2} adjustsFontSizeToFit={slim} style={[styles.title, fontsReady && styles.titleWide, slim && styles.titleSlim]}>{slim ? 'Your year in drinks' : 'Your year\nin drinks'}</Text>
     </View>
-    <View style={styles.go}><Ionicons name="play" size={16} color={RECAP_INK} style={styles.play} /></View>
+    <View style={[styles.go, slim && styles.goSlim]}><Ionicons name="play" size={slim ? 14 : 16} color={RECAP_INK} style={styles.play} /></View>
   </SpringPressable>;
 });
 
 const styles = StyleSheet.create({
-  card: { height: 132, borderRadius: 22, overflow: 'hidden', backgroundColor: RECAP_INK, paddingLeft: 20, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  card: { height: RECAP_CARD_HEIGHT, borderRadius: 22, overflow: 'hidden', backgroundColor: RECAP_INK, paddingLeft: 20, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  cardSlim: { height: RECAP_CARD_SLIM, borderRadius: 20 },
+  titleSlim: { fontSize: 15, lineHeight: 21, marginTop: 3 },
+  goSlim: { width: 36, height: 36, borderRadius: 18 },
   veil: { position: 'absolute', left: 0, top: 0, bottom: 0, width: '80%' },
   copy: { flex: 1, minWidth: 0 },
   kicker: { color: '#FFFFFFB3', fontFamily: fonts.bold, fontSize: 10, lineHeight: 14, letterSpacing: 1.4 },

@@ -31,6 +31,8 @@ import { CHRISTMAS_RED } from './SantaHat';
 const AnimatedPath = Reanimated.createAnimatedComponent(Path);
 
 const HEIGHT = 120;
+/** The room the sleigh takes in Home's card stack (its lane and margin). */
+export const SLEIGH_ROOM = HEIGHT + 2;
 const SPEED = 112; // pt/s across the sky
 const STRIDE_HZ = 2.25;
 const PAUSE = 1.7; // seconds of empty sky between passes
