@@ -143,6 +143,19 @@ export async function deleteMoment(id: string) {
   }
 }
 
+/**
+ * A local copy of a moment's media, for resharing it as a new draft. The caller owns the file (the camera's
+ * draft flow takes it over), so it is not deleted here.
+ */
+export async function momentLocalCopy(post: Moment) {
+  const { data, error } = await client().storage.from('moments').createSignedUrl(post.media_path, 60);
+  if (error || !data?.signedUrl) throw new Error('This moment is no longer available.');
+  const extension = /\.([a-z0-9]{1,5})$/i.exec(post.media_path)?.[1] ?? (post.kind === 'video' ? 'mp4' : 'jpg');
+  const file = new File(Paths.cache, `reshare-${post.id}-${Date.now()}.${extension}`);
+  await withTimeout(File.downloadFileAsync(data.signedUrl, file, { idempotent: true }), 60_000);
+  return { uri: file.uri, kind: post.kind, mimeType: post.kind === 'video' ? `video/${extension === 'mov' ? 'quicktime' : 'mp4'}` : `image/${extension === 'png' ? 'png' : 'jpeg'}` };
+}
+
 export async function downloadMoment(post: Moment) {
   if (Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) < 33)) {
     const permission = await MediaLibrary.requestPermissionsAsync(true, []);

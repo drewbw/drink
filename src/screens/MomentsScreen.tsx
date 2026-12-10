@@ -30,7 +30,7 @@ import { getFriends, type FriendProfile } from '../lib/friends';
 import { markMomentActivityRead } from '../lib/activity';
 import { getSessionUser, supabase } from '../lib/supabase';
 import { MomentCaptionSheet } from '../components/MomentCaptionSheet';
-import { deleteMoment, downloadMoment, subscribeMomentChanges, getMomentSettings, getMomentSummary, getMoments, markMomentSeen, reactToMoment, reportMoment, setMomentRelation, updateMomentCaption, type Moment, type MomentFeedMode, type MomentSettings, type MomentSummary } from '../lib/moments';
+import { deleteMoment, downloadMoment, momentLocalCopy, subscribeMomentChanges, getMomentSettings, getMomentSummary, getMoments, markMomentSeen, reactToMoment, reportMoment, setMomentRelation, updateMomentCaption, type Moment, type MomentFeedMode, type MomentSettings, type MomentSummary } from '../lib/moments';
 import { mergeRecentEmoji } from '../lib/momentDesign';
 import { getMomentPolls, voteMomentPoll, type MomentPoll } from '../lib/momentPolls';
 import { compactCount, getMomentCommentCounts } from '../lib/momentComments';
@@ -41,6 +41,8 @@ import { getMomentStickers, type MomentSticker } from '../lib/momentStickers';
 import { syncMomentWidget } from '../lib/momentWidget';
 import { groupMomentStories, storyStart } from '../lib/momentStories';
 import { MOMENT_DEMO, demoMoments, isDemoMoment } from '../lib/momentDemo';
+import { dismissMemories, getMomentMemories, memoriesDismissed, type MomentMemory } from '../lib/momentMemories';
+import { MomentMemoriesBanner, MomentMemoriesViewer } from '../components/MomentMemories';
 import { colors, fonts } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 
@@ -92,11 +94,18 @@ export function MomentsScreen({ navigation, route }: Props) {
     }).catch(() => { missing.forEach((id) => pollsAsked.current.delete(id)); });
   }, [posts]);
   const votePoll = useCallback((post: Moment, choice: number) => {
-    // Your pick shows at once; the results pour in when the server answers.
-    setPolls((current) => current[post.id] ? { ...current, [post.id]: { ...current[post.id], my_vote: choice } } : current);
+    // Your pick shows at once (a changed vote moves its count over too); the server's results replace it.
+    let before: MomentPoll | undefined;
+    setPolls((current) => {
+      const poll = current[post.id];
+      if (!poll) return current;
+      before = poll;
+      const counts = poll.counts && poll.my_vote != null ? poll.counts.map((count, index) => count + (index === choice ? 1 : 0) - (index === poll.my_vote ? 1 : 0)) : poll.counts;
+      return { ...current, [post.id]: { ...poll, my_vote: choice, counts } };
+    });
     void voteMomentPoll(post.id, choice).then((poll) => { if (poll) setPolls((current) => ({ ...current, [post.id]: poll })); })
       .catch((error: unknown) => {
-        setPolls((current) => current[post.id] ? { ...current, [post.id]: { ...current[post.id], my_vote: null } } : current);
+        setPolls((current) => current[post.id] && before ? { ...current, [post.id]: before } : current);
         Alert.alert('Couldn’t vote', errorText(error));
       });
   }, []);
@@ -211,7 +220,12 @@ export function MomentsScreen({ navigation, route }: Props) {
     }
     previousStride.current = height ? pageStride : 0;
   }, [height, pageStride]);
-  const modalOpen = Boolean(activity || options || emojiPost || settingsOpen || captionPost || commentsPost);
+  // "On this night": memories from this night in past months and years, and the full-screen viewer for them.
+  const [memories, setMemories] = useState<MomentMemory[]>([]);
+  const [memoryStart, setMemoryStart] = useState<number | null>(null);
+  const memoryOwner = useRef<string | null>(null);
+  const [resharing, setResharing] = useState(false);
+  const modalOpen = Boolean(activity || options || emojiPost || settingsOpen || captionPost || commentsPost || memoryStart != null);
   useFocusEffect(useCallback(() => {
     if (!archivePost || modalOpen) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => { setArchivePostId(null); return true; });
@@ -261,6 +275,30 @@ export function MomentsScreen({ navigation, route }: Props) {
     if (results[2].status === 'fulfilled') setFriends(results[2].value);
   }, []);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; loadVersion.current++; }; }, []);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const owner = (await getSessionUser()).data.user?.id;
+      if (!owner || !live || await memoriesDismissed(owner)) return;
+      memoryOwner.current = owner;
+      const found = await getMomentMemories(owner);
+      if (live && mounted.current) setMemories(found);
+    })().catch(() => undefined);
+    return () => { live = false; };
+  }, []);
+  // Reshare: a fresh local copy of the moment opens in the camera's draft, ready to caption and send.
+  const reshare = useCallback(async (post: Moment) => {
+    if (resharing) return;
+    setResharing(true);
+    try {
+      const shared = await momentLocalCopy(post);
+      if (!mounted.current) return;
+      setOptions(null); setMemoryStart(null);
+      preserveOnFocus.current = true;
+      navigation.navigate('MomentCamera', { shared });
+    } catch (error) { Alert.alert('Couldn’t reshare', errorText(error)); }
+    finally { if (mounted.current) setResharing(false); }
+  }, [navigation, resharing]);
   useFocusEffect(useCallback(() => {
     const intent = `${route.params?.postId ?? ''}:${route.params?.refreshKey ?? ''}`;
     const newIntent = handledIntent.current !== intent;
@@ -490,6 +528,8 @@ export function MomentsScreen({ navigation, route }: Props) {
         <Pressable accessibilityRole="button" accessibilityLabel="Add moment" onPress={() => navigation.navigate('MomentCamera')} style={s.icon}><Ionicons name="add" size={28} color={immersive ? '#FFFFFF' : colors.ink} /></Pressable>
       </View>
     </View>
+    {mode === 'feed' && memories.length && focused ? <MomentMemoriesBanner memories={memories} headerHeight={headerHeight} onOpen={setMemoryStart} onDismiss={() => { setMemories([]); if (memoryOwner.current) void dismissMemories(memoryOwner.current); }} /> : null}
+    <MomentMemoriesViewer memories={memories} start={memoryStart} onClose={() => setMemoryStart(null)} onReshare={(post) => void reshare(post)} resharing={resharing} />
     {archivePost ? <Pressable accessibilityRole="button" accessibilityLabel="Back to archive" onPress={() => setArchivePostId(null)} style={[s.archiveBack, { top: headerHeight + 8 + (archivePost.kind === 'video' ? 52 : 0) }]}><Ionicons name="arrow-back" size={22} color="#FFFFFF" /></Pressable> : null}
     {burst ? <MomentReactionBurst key={burst.id} id={burst.id} emoji={burst.emoji} origin={burst.origin} heroAt={burst.heroAt} onFinished={finishBurst} /> : null}
     <ModalPresence>{activity ? <MomentActivitySheet post={activity} close={() => setActivity(null)} /> : null}</ModalPresence>
@@ -502,6 +542,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     <ModalPresence>{emojiPost ?<MomentEmojiPicker close={() => setEmojiPost(null)} onPick={(value) => { void react(emojiPost, value); setEmojiPost(null); }} /> : null}</ModalPresence>
     <ModalPresence>{options ? <MomentSheet title="Moment" close={() => setOptions(null)}>
       <Option icon="grid-outline" title="Your moments archive" disabled={actionBusy} onPress={() => { setOptions(null); selectMode('library'); }} />
+      {!isDemoMoment(options.id) ? <Option icon="repeat-outline" title={resharing ? 'Opening…' : options.is_mine ? 'Reshare' : `Reshare ${options.author_name.split(' ')[0]}’s moment`} disabled={actionBusy || resharing} onPress={() => void reshare(options)} /> : null}
       <Option icon="download-outline" title="Save to photos" disabled={actionBusy} onPress={() => { setActionBusy(true); void downloadMoment(options).then(() => { setOptions(null); Alert.alert('Saved', 'This moment is in your photos.'); }).catch((error) => Alert.alert('Couldn’t save', errorText(error))).finally(() => setActionBusy(false)); }} />
       {options.is_mine ? <><Option icon="create-outline" title="Edit caption" disabled={actionBusy} onPress={() => { setCaptionPost(options); setOptions(null); }} /><Option icon="eye-outline" title="Views & reactions" disabled={actionBusy} onPress={() => { setActivity(options); setOptions(null); }} /><Option icon="trash-outline" title="Delete moment" disabled={actionBusy} onPress={() => remove(options)} /></> : <>
         <Option icon="notifications-off-outline" title="Mute notifications" disabled={actionBusy} onPress={() => void setRelation(options, { muted: true })} />

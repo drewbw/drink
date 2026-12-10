@@ -4,7 +4,7 @@ import { MomentFilmPhoto } from '../components/MomentFilmPhoto';
 import { MomentUploadProgress } from '../components/MomentUploadProgress';
 import { DraftPollLayer, PollEditor, StickerStage } from '../components/MomentPollSticker';
 import { DraftStickerLayer, StickerPicker, TextStickerEditor, nextStickerStyle, type StickerChoice } from '../components/MomentStickers';
-import { MAX_STICKERS, newStickerId, timeStickerValue, type MomentSticker } from '../lib/momentStickers';
+import { MAX_STICKERS, designKind, newStickerId, timeStickerValue, type MomentSticker } from '../lib/momentStickers';
 import { setNavigationBarContrast } from '../lib/systemBars';
 import { captureRef } from 'react-native-view-shot';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -136,7 +136,7 @@ export function MomentCameraScreen({ navigation, route }: Props) {
     if (choice.kind === 'poll') setPollEditing(true);
     else if (choice.kind === 'text') setTextEditing({ id: null });
     else if (choice.kind === 'time') addSticker({ kind: 'time', value: timeStickerValue(), style: 'light' });
-    else if (choice.kind === 'label') addSticker({ kind: 'label', value: choice.value, style: 'sunset' });
+    else if (choice.kind === 'label') addSticker({ kind: 'label', value: choice.value, style: choice.style });
     else addSticker({ kind: 'emoji', value: choice.value, style: '' });
   };
   useEffect(() => { setDraftAspect(draft?.width && draft?.height ? draft.width / draft.height : null); }, [draft?.id, draft?.uri, draft?.width, draft?.height]);
@@ -456,8 +456,8 @@ export function MomentCameraScreen({ navigation, route }: Props) {
       onDragging={setPollDragging}
       onRemove={() => setStickers((items) => items.filter((item) => item.id !== sticker.id))}
       onTap={() => {
-        if (sticker.kind === 'text') setTextEditing({ id: sticker.id });
-        else if (sticker.kind !== 'emoji') setStickers((items) => items.map((item) => item.id === sticker.id ? { ...item, style: nextStickerStyle(item) } : item));
+        if (sticker.kind === 'text' || sticker.kind === 'label') setTextEditing({ id: sticker.id });
+        else if (sticker.kind === 'time') setStickers((items) => items.map((item) => item.id === sticker.id ? { ...item, style: nextStickerStyle(item) } : item));
       }}
       sticker={sticker}
     />)}
@@ -480,8 +480,9 @@ export function MomentCameraScreen({ navigation, route }: Props) {
       onCancel={() => setTextEditing(null)}
       onDone={(value, style) => {
         const id = textEditing.id;
-        if (id) setStickers((items) => items.map((item) => item.id === id ? { ...item, value, style } : item));
-        else addSticker({ kind: 'text', value, style });
+        const kind = designKind(style);
+        if (id) setStickers((items) => items.map((item) => item.id === id ? { ...item, kind, value, style } : item));
+        else addSticker({ kind, value, style });
         setTextEditing(null);
       }}
     /> : null}

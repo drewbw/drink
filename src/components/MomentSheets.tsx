@@ -45,13 +45,30 @@ export function MomentAudience({ friends, settings, selected, audience = 'friend
   const allowed = selected.filter((id) => ids.has(id));
   const filtered = available.filter((friend) => `${friend.display_name} ${friend.handle}`.toLocaleLowerCase().includes(term.trim().toLocaleLowerCase()));
   const all = available.length > 0 && allowed.length === available.length;
-  const save = async () => {
-    if (saving || savingRef.current || !circleName.trim() || !allowed.length) return;
+  // A circle is "on" when the picked friends are exactly its members (ignoring anyone no longer a friend).
+  const membersOf = (circle: { members: string[] }) => circle.members.filter((id) => ids.has(id));
+  const matches = (circle: { members: string[] }) => { const members = membersOf(circle); return members.length === allowed.length && members.every((id) => allowed.includes(id)); };
+  // The circle last tapped: once its picks are changed, it offers to save the change back into it.
+  const [editing, setEditing] = useState<string | null>(() => (allowed.length ? settings.circles.find(matches)?.name ?? null : null));
+  const edited = editing ? settings.circles.find((circle) => circle.name === editing) : undefined;
+  const changed = Boolean(edited && allowed.length && !matches(edited));
+  const store = async (name: string) => {
+    if (savingRef.current || !name || !allowed.length) return;
     savingRef.current = true;
     setSaving(true);
-    try { onSettings(await saveMomentCircle(circleName.trim(), allowed)); setNaming(false); setCircleName(''); }
+    try { onSettings(await saveMomentCircle(name, allowed)); setNaming(false); setCircleName(''); setEditing(name.slice(0, 30)); Keyboard.dismiss(); }
     catch (error) { Alert.alert('Couldn’t save circle', errorText(error)); }
     finally { savingRef.current = false; setSaving(false); }
+  };
+  const save = () => {
+    const name = circleName.trim();
+    if (!name || !allowed.length) return;
+    // Same name replaces that circle on the server: ask rather than overwrite it by accident.
+    if (settings.circles.some((circle) => circle.name === name.slice(0, 30)) && name.slice(0, 30) !== editing) {
+      Alert.alert('Replace circle?', `You already have a circle called ${name}.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Replace', onPress: () => void store(name) }]);
+      return;
+    }
+    void store(name);
   };
   return <MomentSheet title="Share with" close={close} scroll={false}>
     <View style={s.audienceModes}>
@@ -61,11 +78,18 @@ export function MomentAudience({ friends, settings, selected, audience = 'friend
     {audience === 'everyone' ? <><Text style={s.body}>Visible to everyone on drink2 for 7 days.</Text><Pressable accessibilityRole="button" onPress={done} style={s.primary}><Text style={s.primaryText}>Done</Text><Ionicons name="checkmark" size={18} color="#FFFFFF" /></Pressable></> : <>
     <FlatList data={filtered} keyExtractor={(friend) => friend.profile_id} style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 6 }} ListHeaderComponent={<>
     <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} style={s.circles} contentContainerStyle={{ gap: 8 }}>
-      <Pressable accessibilityRole="button" onPress={() => onSelected(all ? [] : available.map((friend) => friend.profile_id))} style={[s.chip, all && s.chipActive]}><Text style={[s.chipText, all && s.chipTextActive]}>All friends</Text></Pressable>
-      {settings.circles.map((circle) => <Pressable key={circle.name} accessibilityRole="button" accessibilityLabel={`Select ${circle.name} circle. Long press to delete.`} onPress={() => onSelected(circle.members.filter((id) => ids.has(id)))} onLongPress={() => Alert.alert('Delete circle?', circle.name, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void deleteMomentCircle(circle.name).then(onSettings).catch((error) => Alert.alert('Couldn’t delete circle', errorText(error))); } }])} style={s.chip}><Text style={s.chipText}>{circle.name}</Text></Pressable>)}
+      <Pressable accessibilityRole="button" accessibilityState={{ selected: all }} onPress={() => { setEditing(null); onSelected(all ? [] : available.map((friend) => friend.profile_id)); }} style={[s.chip, all && s.chipActive]}><Text style={[s.chipText, all && s.chipTextActive]}>All friends</Text></Pressable>
+      {settings.circles.map((circle) => {
+        const on = allowed.length > 0 && matches(circle);
+        return <Pressable key={circle.name} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`Select ${circle.name} circle. Long press to delete.`} onPress={() => { setEditing(circle.name); onSelected(membersOf(circle)); }} onLongPress={() => Alert.alert('Delete circle?', circle.name, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { if (editing === circle.name) setEditing(null); void deleteMomentCircle(circle.name).then(onSettings).catch((error) => Alert.alert('Couldn’t delete circle', errorText(error))); } }])} style={[s.chip, on && s.chipActive]}><Text style={[s.chipText, on && s.chipTextActive]}>{circle.name} · {membersOf(circle).length}</Text></Pressable>;
+      })}
       <Pressable accessibilityRole="button" onPress={() => setNaming((value) => !value)} style={s.chip}><Text style={s.chipText}>+ Save circle</Text></Pressable>
     </ScrollView>
-    {naming ? <View style={s.inline}><TextInput accessibilityLabel="Circle name" value={circleName} onChangeText={setCircleName} placeholder="Name this circle" maxLength={30} style={[s.input, { flex: 1 }]} /><Pressable accessibilityRole="button" disabled={saving || !circleName.trim() || !allowed.length} onPress={() => void save()} style={s.icon}>{saving ? <ActivityIndicator color={colors.ink} /> : <Ionicons name="checkmark" size={23} color={colors.ink} />}</Pressable></View> : null}
+    {changed && edited && !naming ? <Pressable accessibilityRole="button" accessibilityLabel={`Update ${edited.name} circle with these ${allowed.length} friends`} disabled={saving} onPress={() => void store(edited.name)} style={[s.inline, s.update]}>
+      {saving ? <ActivityIndicator color={colors.ink} /> : <Ionicons name="sync-outline" size={18} color={colors.ink} />}
+      <Text numberOfLines={1} style={[s.chipText, { flex: 1 }]}>Update “{edited.name}” to these {allowed.length}</Text>
+    </Pressable> : null}
+    {naming ? <View style={s.inline}><TextInput accessibilityLabel="Circle name" autoFocus value={circleName} onChangeText={setCircleName} onSubmitEditing={save} returnKeyType="done" submitBehavior="submit" placeholder={allowed.length ? `Name these ${allowed.length} friends` : 'Pick friends below first'} maxLength={30} style={[s.input, { flex: 1 }]} /><Pressable accessibilityRole="button" accessibilityLabel="Save circle" disabled={saving || !circleName.trim() || !allowed.length} onPress={save} style={[s.icon, (!circleName.trim() || !allowed.length) && { opacity: .3 }]}>{saving ? <ActivityIndicator color={colors.ink} /> : <Ionicons name="checkmark" size={23} color={colors.ink} />}</Pressable></View> : null}
     <TextInput accessibilityLabel="Search friends" placeholder="Find a friend" value={term} onChangeText={setTerm} style={s.input} autoCorrect={false} />
     </>} renderItem={({ item }) => {
       const chosen = allowed.includes(item.profile_id);
@@ -133,7 +157,7 @@ const s = StyleSheet.create({
   handle: { alignSelf: 'center', width: 32, height: 4, backgroundColor: '#DDDDDA', borderRadius: 2, marginTop: 10, marginBottom: 8 }, heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
   title: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 25, letterSpacing: -1 }, icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   body: { fontFamily: fonts.regular, fontSize: 12, color: colors.muted, lineHeight: 19, marginBottom: 12 }, input: { minHeight: 46, borderRadius: 14, paddingHorizontal: 14, backgroundColor: '#F4F4F1', fontFamily: fonts.medium, fontSize: 13, color: colors.ink, marginBottom: 10 },
-  circles: { flexGrow: 0, marginBottom: 14 }, chip: { paddingHorizontal: 14, paddingVertical: 12, borderRadius: 24, backgroundColor: '#F4F4F1' }, chipActive: { backgroundColor: colors.ink }, chipText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 13 }, chipTextActive: { color: '#FFFFFF' },
+  circles: { flexGrow: 0, marginBottom: 14 }, update: { minHeight: 46, borderRadius: 14, paddingHorizontal: 14, marginBottom: 10, backgroundColor: '#F4F4F1' }, chip: { paddingHorizontal: 14, paddingVertical: 12, borderRadius: 24, backgroundColor: '#F4F4F1' }, chipActive: { backgroundColor: colors.ink }, chipText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 13 }, chipTextActive: { color: '#FFFFFF' },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 }, name: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink }, meta: { fontFamily: fonts.regular, fontSize: 12, color: colors.muted, marginTop: 3 },
   reaction: { fontSize: 23, lineHeight: 32 },
   checkbox: { width: 24, height: 24, borderRadius: 12, borderWidth: 1, borderColor: '#D5D5D0', alignItems: 'center', justifyContent: 'center' }, checked: { backgroundColor: colors.ink, borderColor: colors.ink }, 

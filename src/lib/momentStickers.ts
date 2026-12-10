@@ -11,29 +11,55 @@ export type MomentSticker = { id: string; kind: StickerKind; value: string; styl
 export const MAX_STICKERS = 20;
 export const STICKER_TEXT_MAX = 80;
 
-/** Ready-made drink2 labels. */
-export const DRINK_LABELS = ['CHEERS 🥂', 'LAST ROUND', 'BAR’S OPEN', 'ON ME 🍸', 'HYDRATE 💧', 'PARTY MODE', 'BIG NIGHT', 'NEXT ROUND?'];
-export const STICKER_EMOJI = [
-  '🍸', '🍹', '🍺', '🍻', '🥂', '🍷', '🥃', '🍾', '🧉', '☕', '🧊', '🍋',
-  '🎉', '🎊', '🪩', '🎶', '🎤', '🔥', '✨', '💫', '⭐', '🌙', '☀️', '🌈',
-  '😂', '🥳', '😎', '🤩', '😍', '🥹', '😴', '🤪', '👀', '🙌', '👏', '🫶',
-  '❤️', '💜', '💙', '💚', '💛', '🧡', '💯', '🚀', '📸', '🎈', '🍕', '🌮',
+/** Ready-made drink2 labels, each shown in the tray in its own design (any design can be picked after). */
+export const DRINK_LABELS: { value: string; style: string }[] = [
+  { value: 'CHEERS 🥂', style: 'sunset' }, { value: 'LAST ROUND', style: 'stamp' }, { value: 'BAR’S OPEN', style: 'neonsign' },
+  { value: 'ON ME 🍸', style: 'gold' }, { value: 'HYDRATE 💧', style: 'ocean' }, { value: 'PARTY MODE', style: 'retro' },
+  { value: 'BIG NIGHT', style: 'ink' }, { value: 'NEXT ROUND?', style: 'bubble' }, { value: 'ADMIT ONE', style: 'ticket' },
+  { value: 'main character energy', style: 'marker' }, { value: 'pre-drinks', style: 'tape' }, { value: 'HAPPY HOUR', style: 'heat' },
+  { value: 'SAY CHEESE', style: 'lime' }, { value: 'VIP', style: 'chrome' }, { value: 'out out', style: 'serif' },
+  { value: 'dear diary…', style: 'type' }, { value: 'SQUAD', style: 'berry' }, { value: 'DANCE FLOOR', style: 'outline' },
+  { value: 'ONE MORE SONG', style: 'lilac' }, { value: 'DESIGNATED DRIVER 🚗', style: 'mint' }, { value: '10/10', style: 'stamp' },
+  { value: 'SUNSET SZN', style: 'heat' }, { value: 'TABLE FOR 6', style: 'ticket' }, { value: 'mood', style: 'glass' },
 ];
-/** Styles each kind cycles through when tapped (time, label) or picks from (text). */
+/** Emoji by section, as the tray lists them. */
+export const STICKER_EMOJI_SECTIONS: { title: string; items: string[] }[] = [
+  { title: 'Drinks', items: ['🍸', '🍹', '🍺', '🍻', '🥂', '🍷', '🥃', '🍾', '🧉', '🍶', '🧋', '☕', '🥤', '🧃', '🍵', '🧊', '🍋', '🍒', '🍓', '🍑', '🥥', '🍍', '🫒', '🌿'] },
+  { title: 'Party', items: ['🎉', '🎊', '🪩', '🎶', '🎵', '🎤', '🎧', '🎸', '🥁', '🎈', '🎁', '🎂', '🍰', '🧁', '🎆', '🎇', '✨', '💫', '⭐', '🌟', '🔥', '💥', '🎯', '🎳'] },
+  { title: 'Faces', items: ['😂', '🤣', '🥳', '😎', '🤩', '😍', '🥰', '😘', '🥹', '😭', '😴', '🤪', '😜', '🤭', '🫣', '😏', '🤯', '🥴', '😵‍💫', '🤠', '😇', '👻', '💀', '🤡'] },
+  { title: 'Love', items: ['❤️', '🩷', '🧡', '💛', '💚', '💙', '🩵', '💜', '🖤', '🤍', '💖', '💘', '💝', '💕', '💞', '💓', '❤️‍🔥', '💋', '🫶', '😻', '🌹', '💐', '🌸', '🌷'] },
+  { title: 'Night', items: ['🌙', '🌛', '🌜', '🌝', '🌚', '⭐', '🌃', '🌆', '🌇', '🏙️', '🌌', '🌠', '🪐', '☀️', '🌅', '🌈', '☁️', '⛈️', '❄️', '🌊', '🏖️', '🏝️', '⛱️', '🏔️'] },
+  { title: 'Food', items: ['🍕', '🌮', '🌯', '🍔', '🍟', '🌭', '🥨', '🍿', '🧀', '🥑', '🍣', '🍜', '🥟', '🍩', '🍪', '🍫', '🍦', '🍉', '🍌', '🥐', '🥞', '🍳', '🥗', '🍝'] },
+  { title: 'Hands', items: ['🙌', '👏', '🤘', '🤙', '✌️', '🤞', '👌', '👍', '👎', '👋', '🫡', '💪', '🙏', '🫵', '☝️', '👀', '👑', '💎', '💸', '💯', '✅', '❌', '⚡', '🚀'] },
+  { title: 'Fun', items: ['🐶', '🐱', '🦄', '🐸', '🐵', '🦋', '🐝', '🦩', '🐙', '🦖', '🍄', '🌵', '🎲', '🃏', '🎮', '🕹️', '📸', '🎬', '📍', '🚕', '✈️', '🏆', '🥇', '🧿'] },
+];
+export const STICKER_EMOJI = STICKER_EMOJI_SECTIONS.flatMap((section) => section.items);
+
+/** Text and label designs (one list: any text can wear any of them; the kind is the design's). */
+export const TEXT_DESIGNS = ['pill', 'ink', 'clear', 'neon'] as const;
+export const LABEL_DESIGNS = ['sunset', 'ocean', 'lime', 'ink', 'gold', 'berry', 'heat', 'chrome', 'marker', 'tape', 'stamp', 'ticket', 'bubble', 'neonsign', 'retro', 'type', 'serif', 'outline', 'glass', 'mint', 'lilac'] as const;
+/** A design name shared by both lists ('ink') means the text one when typed, the label one when tapped in the tray. */
+export const designKind = (style: string): 'text' | 'label' => (TEXT_DESIGNS as readonly string[]).includes(style) ? 'text' : 'label';
+
+/** Styles each kind cycles through when tapped (time) or picks from (text, label). */
 export const STICKER_STYLES: Record<StickerKind, string[]> = {
   emoji: [''],
-  time: ['light', 'dark', 'glass'],
-  text: ['pill', 'ink', 'clear', 'neon'],
-  label: ['sunset', 'ocean', 'lime', 'ink'],
+  time: ['light', 'dark', 'glass', 'digital', 'stamp', 'big', 'pink'],
+  text: [...TEXT_DESIGNS],
+  label: [...LABEL_DESIGNS],
 };
 
 export const newStickerId = () => Math.random().toString(36).slice(2, 10);
 
-/** "9:41 PM · Sat", in the phone's own time format. */
+/**
+ * "9:41 PM · Sat · 2026-12-11", in the phone's own time format. The date rides along as a third part so the film
+ * date-stamp style can show it; versions that only read the first two parts still show time and day.
+ */
 export function timeStickerValue(date = new Date()) {
   const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const day = date.toLocaleDateString([], { weekday: 'short' });
-  return `${time} · ${day}`;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${time} · ${day} · ${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 async function stickerAction<T>(operation: string, payload: Record<string, unknown>): Promise<T> {

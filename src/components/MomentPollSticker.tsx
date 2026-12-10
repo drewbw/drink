@@ -46,7 +46,7 @@ type StickerProps = {
   options: string[];
   style: PollStyle;
   width: number;
-  /** Results per option, or null while you haven't voted (plain options you can tap). */
+  /** Results per option, or null while you haven't voted. Voters can tap another option to change their vote. */
   counts?: number[] | null;
   myVote?: number | null;
   total?: number;
@@ -82,8 +82,8 @@ export function PollSticker({ question, options, style, width, counts, myVote, t
     </>}</PollHeader>
     <View style={s.options}>
       {options.map((option, index) => <PollOption
-        chosen={myVote === index} count={showing ? counts![index] : null} delay={index * 60} disabled={!onVote || showing || myVote != null}
-        key={index} label={option || `Option ${index + 1}`} onPress={() => { tapHaptic(); onVote?.(index); }}
+        chosen={myVote === index} count={showing ? counts![index] : null} delay={index * 60} disabled={!onVote}
+        key={index} label={option || `Option ${index + 1}`} onPress={() => { if (myVote === index) return; tapHaptic(); onVote?.(index); }}
         share={showing ? counts![index] / most : null} theme={theme}
       />)}
     </View>
@@ -91,7 +91,7 @@ export function PollSticker({ question, options, style, width, counts, myVote, t
       {onOpenVoters ? <Pressable accessibilityRole="button" hitSlop={6} onPress={onOpenVoters} style={s.footerTap}>
         <Text style={[s.footerText, { color: theme.accent }]}>View votes{sum ? ` · ${sum}` : ''}</Text>
       </Pressable> : <Text style={[s.footerText, { color: showing ? theme.muted : theme.accent }]}>
-        {showing ? `${total ?? sum} ${(total ?? sum) === 1 ? 'vote' : 'votes'}` : 'Tap to vote'}
+        {showing ? `${total ?? sum} ${(total ?? sum) === 1 ? 'vote' : 'votes'}${onVote && myVote != null ? ' · tap to change' : ''}` : 'Tap to vote'}
       </Text>}
     </View> : <View style={s.endSpace} />}
   </View>;
@@ -366,7 +366,7 @@ export function DraftPollLayer({ poll, box, onChange, onEdit, onRemove, onDraggi
 }) {
   const { width: screenWidth } = useWindowDimensions();
   return <TransformLayer
-    box={box} hint="Drag to move. Pinch to resize and twist to rotate with two fingers. Tap to edit." label={`Poll: ${poll.question}`}
+    box={box} hint="Drag to move. Pinch to resize and twist to rotate with two fingers. Tap to edit." label={`Poll: ${poll.question}`} minScale={.3}
     onChange={onChange} onDragging={onDragging} onRemove={onRemove} onTap={onEdit}
     transform={{ x: poll.x, y: poll.y, scale: poll.scale ?? 1, rotation: poll.rotation ?? 0 }}
   >

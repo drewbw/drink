@@ -10,7 +10,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve
 /** How long each take-off lasts; a landing never starts before it's over. */
 const FLIGHT_MS = { lift: 560, swipe: 620 } as const;
 
-/** `lift` floats up and away; `swipe` winds back, then whips across the button face with speed lines (Moments). */
+/** `lift` floats up and away; `swipe` winds back, then whips out along the nose's heading with speed lines (Moments). */
 export type PlaneFlight = keyof typeof FLIGHT_MS;
 
 /**
@@ -45,14 +45,14 @@ export function usePaperPlane() {
     if (reduced) { shown.value = withTiming(0, { duration: 140 }); return flight.current.id; }
     x.value = 0; y.value = 0; turn.value = 0; size.value = 1; shown.value = 1;
     if (kind === 'swipe') {
-      // Wind back like a throw, then whip across: a dip and a climb make the path a swoosh, not a straight line.
+      // The icon's nose points up and to the right (45°), so the whole throw runs along that line: a short pull
+      // back toward the tail, then a whip straight out past the nose. No turning, so it always flies where it faces.
       const windUp = { duration: 150, easing: Easing.out(Easing.quad) };
       const whip = { duration: 330, easing: Easing.bezier(.55, 0, .25, 1) };
-      x.value = withSequence(withTiming(-9, windUp), withTiming(78, whip));
-      y.value = withSequence(withTiming(4, windUp), withTiming(9, { duration: 110, easing: Easing.out(Easing.quad) }), withTiming(-38, { duration: 220, easing: Easing.in(Easing.cubic) }));
-      turn.value = withSequence(withTiming(-22, windUp), withTiming(4, { duration: 110 }), withTiming(32, { duration: 220, easing: Easing.in(Easing.quad) }));
-      size.value = withSequence(withTiming(.9, windUp), withTiming(1.12, { duration: 110 }), withTiming(.55, { duration: 220, easing: Easing.in(Easing.quad) }));
-      shown.value = withDelay(340, withTiming(0, { duration: 200 }));
+      x.value = withSequence(withTiming(-7, windUp), withTiming(72, whip));
+      y.value = withSequence(withTiming(7, windUp), withTiming(-72, whip));
+      size.value = withSequence(withTiming(.9, windUp), withTiming(1.08, { duration: 110 }), withTiming(.6, { duration: 220, easing: Easing.in(Easing.quad) }));
+      shown.value = withDelay(330, withTiming(0, { duration: 200 }));
       streak.value = 0;
       streak.value = withDelay(150, withTiming(1, { duration: 420, easing: Easing.out(Easing.cubic) }));
       return flight.current.id;
@@ -88,10 +88,10 @@ export function usePaperPlane() {
   const tickStyle = useAnimatedStyle(() => ({ opacity: tick.value, transform: [{ scale: .4 + tick.value * .6 }] }));
   const rippleStyle = useAnimatedStyle(() => ({ opacity: (1 - ripple.value) * .35, transform: [{ scale: 1 + ripple.value * .7 }] }));
   const squashStyle = useAnimatedStyle(() => ({ transform: [{ scale: squash.value }] }));
-  /** Speed lines left behind by a swipe: they stretch out of the plane's wake, then thin away to the right. */
+  /** Speed lines left behind by a swipe: laid along the plane's 45° heading, they stretch out of its wake and thin away. */
   const streakStyle = useAnimatedStyle(() => {
     const t = streak.value;
-    return { opacity: t <= 0 || t >= 1 ? 0 : Math.min(1, t * 5) * (1 - t), transform: [{ translateX: -14 + t * 46 }, { scaleX: .2 + Math.sin(Math.PI * Math.min(1, t * 1.4)) * 1.1 }] };
+    return { opacity: t <= 0 || t >= 1 ? 0 : Math.min(1, t * 5) * (1 - t), transform: [{ rotate: '-45deg' }, { translateX: -14 + t * 46 }, { scaleX: .2 + Math.sin(Math.PI * Math.min(1, t * 1.4)) * 1.1 }] };
   });
   /** Fades in what sits under the plane (a spinner while uploading) once the plane has gone. */
   const underStyle = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - shown.value - tick.value) }));

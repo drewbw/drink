@@ -44,7 +44,7 @@ export async function getMomentPolls(ids: string[]) {
   return pollAction<Record<string, MomentPoll>>('get', { ids: ids.slice(0, 40) });
 }
 
-/** Votes (once, for good) and hands back the poll with its results. */
+/** Votes, or changes your vote, and hands back the poll with its results. */
 export const voteMomentPoll = (id: string, choice: number) => pollAction<MomentPoll>('vote', { id, choice });
 
 /** A poll is ready to post once it has a question and at least two answers. */
