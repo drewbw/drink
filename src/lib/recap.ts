@@ -155,52 +155,59 @@ export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /**
- * The recap's colour, Wrapped-style: chapters alternate between ink with the heat burning in colour and bold flat
- * colours with the heat running through them, the words in ink or white on top. All of it is drawn from drink2's
- * own palette (ink, bone, the mint and amber already in the app) pushed up to full volume with lime, violet, coral
- * and pink.
- *
- * Heatwave runs stock: every chapter sets only its colours, background, where the waves start, how far apart they
- * are, the grain and the edge fade. Everything else (sharpness, heat, speed, fill, haze…) is the component's own
- * default. It is zoomed out throughout: its box is about half the screen, anchored where the waves start, so the
- * whole fan of arcs shows and melts into the colour around it.
+ * The recap's look, after Spotify Wrapped: a charcoal page, soft grainy Heatwave glows framed at its edges, and
+ * wide heavy type in one tint per chapter. Heatwave runs stock; a scene only places it and sets its props.
  */
-export const RECAP_COLORS = {
-  ink: '#11110F', bone: '#F5F2EA', lime: '#C8F55A', violet: '#5B3BF0', coral: '#FF5A3C',
-  amber: '#F2B66D', mint: '#B4DFBE', pink: '#FF4FA3',
-} as const;
-const C = RECAP_COLORS;
-export const RECAP_INK = C.ink;
-// Heatwave's box for each place the waves start from (fractions of the screen; it runs past the sides).
-const FRAMES = {
-  bottom: { left: -.2, top: .36, width: 1.4, height: .64 },
-  top: { left: -.2, top: 0, width: 1.4, height: .64 },
-  center: { left: -.35, top: .12, width: 1.7, height: .76 },
-  right: { left: .02, top: .12, width: 1.08, height: .76 },
-  left: { left: -.1, top: .12, width: 1.08, height: .76 },
-} as const;
-const zoomed = <S extends keyof typeof FRAMES>(source: S) => ({ source, frame: FRAMES[source], fade: .8 });
-// Grain at the component's maximum (on a transparent canvas it lives on the waves only), and the heat pushed up so every fan burns through to its hottest colour. A light film grain
-// sits over the top (HeatwaveStage's filmGrain).
-const WAVES = { spacing: 1.4, grain: 1, heat: 1.3 } as const;
-type Theme = HeatwaveLook & { backgroundColor: string; /** The words: ink on light colours, white on dark ones. */ fg: string };
-const dark = { backgroundColor: C.ink, fg: '#FFFFFF' } as const;
-export const RECAP_LOOKS = {
-  intro: { ...WAVES, ...dark, ...zoomed('bottom'), colors: ['#1A1450', C.violet, C.coral, C.amber, '#FFF3DC'] },
-  drinks: { ...WAVES, backgroundColor: C.lime, fg: C.ink, ...zoomed('center'), spread: 6, colors: ['#9ED12E', C.violet, '#2A1E6E', C.ink, C.ink] },
-  topDrink: { ...WAVES, ...dark, ...zoomed('right'), colors: ['#3A0E06', C.coral, '#FF8A5C', C.amber, '#FFF1E6'] },
-  topFive: { ...WAVES, backgroundColor: C.violet, fg: '#FFFFFF', ...zoomed('top'), colors: ['#4A2BD8', C.pink, C.coral, C.lime, '#F7FFE0'] },
-  spirit: { ...WAVES, ...dark, ...zoomed('left'), colors: ['#3A2306', '#C27A1E', C.amber, '#FFE2B0', '#FFFFFF'] },
-  rhythm: { ...WAVES, ...dark, ...zoomed('top'), colors: ['#0E2A1A', '#2E8A5C', C.mint, C.lime, '#F7FFE0'] },
-  nights: { ...WAVES, ...dark, ...zoomed('top'), colors: ['#3B0E2E', '#C41A7A', C.pink, '#FFB0D4', '#FFFFFF'] },
-  bar: { ...WAVES, backgroundColor: C.pink, fg: C.ink, ...zoomed('center'), spread: 6, colors: ['#FF7CBB', C.violet, '#2A1E6E', C.ink, C.ink] },
-  people: { ...WAVES, ...dark, ...zoomed('bottom'), colors: ['#151040', C.violet, '#8FA8FF', C.mint, '#FFFFFF'] },
-  moments: { ...WAVES, ...dark, ...zoomed('right'), colors: ['#1E3A12', '#5E9E1E', C.lime, '#EFFFC0', '#FFFFFF'] },
-  standing: { ...WAVES, backgroundColor: C.lime, fg: C.ink, ...zoomed('center'), spread: 6, colors: ['#9ED12E', C.pink, C.violet, '#2A1E6E', C.ink] },
-  persona: { ...WAVES, ...dark, ...zoomed('center'), spread: 6, colors: [C.violet, C.pink, C.coral, C.amber, '#FFF3DC'] },
-  summary: { ...WAVES, ...dark, ...zoomed('top'), colors: ['#1A1450', C.violet, C.pink, C.amber, '#FFF3DC'] },
-  card: { ...WAVES, ...dark, source: 'left', spacing: 1.6, colors: ['#1A1450', C.violet, C.coral, C.amber, '#FFF3DC'] },
-} satisfies Record<string, Theme>;
-export type RecapLook = keyof typeof RECAP_LOOKS;
-/** The look as Heatwave takes it (the words' colour is the recap's, not the component's). */
-export const heatwaveLook = ({ fg: _fg, ...look }: Theme): HeatwaveLook => look;
+export const RECAP_INK = '#1E1E22';
+const EMBER = '#231C1D';
+export const RECAP_TINTS = { lavender: '#A9A5F4', lime: '#D9F37E', cyan: '#63D5DA', salmon: '#F2907F', white: '#FFFFFF' } as const;
+export const RECAP_FONTS = { display: 'Unbounded_800ExtraBold', displayBold: 'Unbounded_700Bold' } as const;
+
+// Heatwave's own palette (its defaults), and the two rainbows the later chapters glow in.
+const CLASSIC = ['#4a3a9c', '#8eb2ea', '#6e8c3c', '#d6f2ef', '#f2d48c'];
+const PRISM = ['#2E8B3A', '#E8584B', '#7B6CF6', '#6FE0E3', '#F2FFFF'];
+const RAINBOW = ['#5A2A1E', '#E8584B', '#F2B24C', '#3FCB6B', '#4C9BFF', '#BFF4FF'];
+const DUSK = ['#2A1E6E', '#5B3BF0', '#8F7BFF', '#6E8C3C', '#D9F37E'];
+const NEON = ['#3A1E3A', '#E8584B', '#3FCB6B', '#7B6CF6', '#BFF4FF'];
+const SOFT = { grain: .25, sharpness: .4, fade: 1 } as const;
+
+export const RECAP_SCENES = {
+  /** Two fans of the classic heat, opening up and down from the middle, where the words sit. */
+  mirror: { backgroundColor: RECAP_INK, waves: [
+    { colors: CLASSIC, source: 'bottom', frame: { left: -.1, top: -.06, width: 1.2, height: .44 }, sharpness: .9, spacing: 1.25, spread: .9, fade: .3, grain: .25 },
+    { colors: CLASSIC, source: 'top', frame: { left: -.1, top: .62, width: 1.2, height: .44 }, sharpness: .9, spacing: 1.25, spread: .9, fade: .3, grain: .25 },
+  ] },
+  /** Long glowing loops in opposite corners. */
+  prism: { backgroundColor: RECAP_INK, waves: [
+    { ...SOFT, colors: PRISM, source: 'center', spread: 6, stretch: 2.4, tilt: -28, spacing: 2, frame: { left: -.94, top: -.38, width: 1.88, height: .75 } },
+    { ...SOFT, colors: PRISM, source: 'center', spread: 6, stretch: 2.4, tilt: -28, spacing: 2, frame: { left: .01, top: .65, width: 1.88, height: .75 } },
+  ] },
+  /** A rainbow arching over the top, another rising in the corner, on a warmer black. */
+  rainbow: { backgroundColor: EMBER, waves: [
+    { ...SOFT, colors: RAINBOW, source: 'center', spread: 6, stretch: 1.6, tilt: 12, spacing: 2.15, frame: { left: -.4, top: -.51, width: 2, height: .94 } },
+    { ...SOFT, colors: RAINBOW, source: 'center', spread: 6, stretch: 1.6, tilt: -20, spacing: 2.15, frame: { left: .06, top: .69, width: 1.88, height: .88 } },
+  ] },
+  /** A violet fan from the side, a faint glow in the far corner. */
+  dusk: { backgroundColor: RECAP_INK, waves: [
+    { ...SOFT, colors: DUSK, source: 'right', spacing: 1.75, frame: { left: -.04, top: .48, width: 1.38, height: .69 } },
+    { ...SOFT, colors: DUSK, source: 'top', spacing: 2, heat: .7, frame: { left: -.4, top: -.2, width: 1, height: .5 } },
+  ] },
+  /** Wide neon bands across the top and the bottom. */
+  neon: { backgroundColor: EMBER, waves: [
+    { ...SOFT, colors: NEON, source: 'center', spread: 6, stretch: 3, spacing: 2, frame: { left: -.5, top: -.55, width: 2, height: .9 } },
+    { ...SOFT, colors: NEON, source: 'center', spread: 6, stretch: 3, spacing: 2, frame: { left: -.5, top: .7, width: 2, height: .9 } },
+  ] },
+  /** Home's card: one fan of the classic heat. */
+  card: { backgroundColor: RECAP_INK, waves: [
+    { colors: CLASSIC, source: 'left', spacing: 1.2, sharpness: .8, grain: .25, fade: .4, frame: { left: .3, top: -.2, width: .9, height: 1.4 } },
+  ] },
+} satisfies Record<string, HeatwaveLook>;
+export type RecapScene = keyof typeof RECAP_SCENES;
+
+/** The counter's cheer as it climbs, and the tint it climbs through (Wrapped's Nice → Stupendous). */
+export const RECAP_CHEERS = [
+  { at: 0, word: 'Nice', tint: RECAP_TINTS.cyan },
+  { at: .3, word: 'Good job', tint: RECAP_TINTS.cyan },
+  { at: .55, word: 'Bravo', tint: RECAP_TINTS.lavender },
+  { at: .8, word: 'Stupendous', tint: RECAP_TINTS.lime },
+] as const;
