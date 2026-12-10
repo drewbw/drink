@@ -25,6 +25,8 @@ import { MomentAudience } from '../components/MomentSheets';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { MomentSendCelebration } from '../components/MomentSendCelebration';
 import { MomentMedia } from '../components/MomentMedia';
+import { PaperPlaneGlyph, PaperPlaneRipple, PaperPlaneStreak, usePaperPlane } from '../components/PaperPlane';
+import Reanimated from 'react-native-reanimated';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { errorText } from '../lib/errors';
@@ -94,6 +96,7 @@ export function MomentCameraScreen({ navigation, route }: Props) {
   const busyRef = useRef(false);
   const mounted = useRef(true);
   const [sent, setSent] = useState(false);
+  const plane = usePaperPlane();
   // Android adds a see-through contrast strip behind 3-button navigation on edge-to-edge apps; over the
   // camera it reads as a tinted gap, so it's switched off while this screen is in front.
   useFocusEffect(useCallback(() => {
@@ -315,6 +318,8 @@ export function MomentCameraScreen({ navigation, route }: Props) {
     if (current.audience !== 'everyone' && !current.recipients.length) { setAudienceOpen(true); return; }
     if (current.kind === 'photo' && !photoReady) return;
     if (!lock()) return;
+    plane.takeOff('swipe');
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     setProgress(.03);
     try {
       current = await prepareMomentDraft(current);
@@ -359,11 +364,13 @@ export function MomentCameraScreen({ navigation, route }: Props) {
       sentRef.current = true;
       await rememberMomentDraft(null, current.ownerId, true).catch(() => undefined);
       if (!mounted.current) return;
+      void plane.land(true, { holdTick: true });
       sentRef.current = true; setSent(true); void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       void getMomentSummary().then((value) => { if (mounted.current) setSentStreak(value.streak); }).catch(() => undefined);
       void syncMomentWidget().catch(() => undefined);
       busyRef.current = false; setBusy(false);
     } catch (error) {
+      void plane.land(false);
       if (mounted.current) Alert.alert('Your draft is safe', `${errorText(error)}\n\nTap send to retry. It won’t create a duplicate post.`);
       unlock();
     }
@@ -411,7 +418,11 @@ export function MomentCameraScreen({ navigation, route }: Props) {
               <Text numberOfLines={1} style={s.audienceText}>{draft.audience === 'everyone' ? 'Everyone' : names.length ? names.length <= 2 ? names.join(' & ') : `${names[0]} +${names.length - 1}` : 'Choose friends'}</Text>
               <Ionicons name="chevron-down" size={15} color="#FFFFFF88" />
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={draft.audience === 'everyone' ? 'Send moment to everyone' : `Send moment to ${draft.recipients.length} ${draft.recipients.length === 1 ? 'friend' : 'friends'}`} disabled={busy || sent || !settings || (draft.kind === 'photo' && !photoReady)} onPress={() => { Keyboard.dismiss(); void send(); }} style={({ pressed }) => [s.send, pressed && { transform: [{ scale: .94 }] }, !settings && { opacity: .4 }]}>{busy ? <ActivityIndicator color="#11110F" /> : <Ionicons name={sent ? 'checkmark' : 'paper-plane-outline'} size={28} color="#11110F" />}</Pressable>
+            <View style={s.sendWrap}><PaperPlaneRipple color="#FFFFFF" diameter={58} plane={plane} /><Reanimated.View style={plane.styles.squash}><Pressable accessibilityRole="button" accessibilityLabel={draft.audience === 'everyone' ? 'Send moment to everyone' : `Send moment to ${draft.recipients.length} ${draft.recipients.length === 1 ? 'friend' : 'friends'}`} disabled={busy || sent || !settings || (draft.kind === 'photo' && !photoReady)} onPress={() => { Keyboard.dismiss(); void send(); }} style={({ pressed }) => [s.send, pressed && { transform: [{ scale: .94 }] }, !settings && { opacity: .4 }]}>
+              <Reanimated.View pointerEvents="none" style={[s.sendUnder, plane.styles.under]}>{busy ? <ActivityIndicator color="#11110F" /> : null}</Reanimated.View>
+              <PaperPlaneStreak color="#11110F" plane={plane} />
+              <PaperPlaneGlyph color="#11110F" outline plane={plane} size={28} tickSize={30} />
+            </Pressable></Reanimated.View></View>
           </View>
           {(busy && progress > 0) || sent ? <MomentUploadProgress progress={progress} /> : null}
         </View> : <View style={s.cameraBottom}>
@@ -517,6 +528,8 @@ const s = StyleSheet.create({
   audience: { flex: 1, flexDirection: 'row', gap: 10, alignItems: 'center', minHeight: 58, paddingHorizontal: 14, borderRadius: 29, backgroundColor: '#212121' },
   audienceAvatars: { flexDirection: 'row', alignItems: 'center' }, audienceAvatar: { borderWidth: 2, borderColor: '#212121', borderRadius: 18 },
   audienceText: { flex: 1, fontFamily: fonts.medium, fontSize: 14, color: '#FFFFFF' },
+  sendWrap: { alignItems: 'center', justifyContent: 'center' },
+  sendUnder: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
   send: { backgroundColor: '#FFFFFF', width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center' },
 
 });
