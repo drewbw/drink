@@ -1,5 +1,6 @@
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { SantaHat, isChristmasSeason, santaHatOn } from '../components/SantaHat';
+import { GiftBow, GiftRibbon } from '../components/GiftBow';
 import { SantaSleigh, SLEIGH_ROOM } from '../components/SantaSleigh';
 import { HomeUpdateBanner } from '../components/HomeUpdateBanner';
 import { NavSlider, pointNavSlider } from '../components/NavSlider';
@@ -27,7 +28,9 @@ import { MotionSurface } from '../components/MotionSurface';
 import { CrashPadHomeCards } from '../components/CrashPadHomeCard';
 import { LiveEventCard } from '../components/LiveEventCard';
 import { RECAP_CARD_HEIGHT, RECAP_CARD_SLIM, RecapHomeCard } from '../components/RecapHomeCard';
-import { recapYear } from '../lib/recap';
+import { MomentMemoriesCard, MomentMemoriesViewer } from '../components/MomentMemories';
+import { dismissMemories, getMomentMemories, memoriesDismissed, type MomentMemory } from '../lib/momentMemories';
+import { OPENS_DAY, recapYear } from '../lib/recap';
 import { HomeMarketChip } from '../components/HomeMarketChip';
 import { getActiveEvents, type DrinkEvent } from '../lib/events';
 import { getPendingBartenderRequests, respondToBartenderRequest, type BartenderRequest } from '../lib/invites';
@@ -156,9 +159,35 @@ function HomeContent({ navigation }: Props) {
   // drink2 recap: on Home from 16 December until it expires (checked again each time Home comes back).
   const [recap, setRecap] = useState(() => recapYear());
   const openRecap = useCallback(() => navigation.navigate('Recap'), [navigation]);
+  // "On this day": your moments from this day in past months and years, above the greeting; they open right here.
+  const [memories, setMemories] = useState<MomentMemory[]>([]);
+  const [memoryStart, setMemoryStart] = useState<number | null>(null);
+  const memoryOwner = useRef<string | null>(null);
+  // Opening the memories puts the cards away (until tomorrow); the viewer keeps the list while it is open.
+  const [memoriesSeen, setMemoriesSeen] = useState(false);
+  const openMemories = useCallback((index: number) => {
+    setMemoryStart(index); setMemoriesSeen(true);
+    if (memoryOwner.current) void dismissMemories(memoryOwner.current);
+  }, []);
+  // The cards float over the top of the page; when they're up, the greeting moves down just far enough to clear
+  // them (and no further), staying centred in the rest of the space otherwise.
+  const MEMORY_CLEARANCE = 6 + 168 + 16;
+  const [areaY, setAreaY] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const owner = (await getSessionUser()).data.user?.id;
+      if (!owner || !live || await memoriesDismissed(owner)) return;
+      memoryOwner.current = owner;
+      const found = await getMomentMemories(owner);
+      if (live) setMemories(found);
+    })().catch(() => undefined);
+    return () => { live = false; };
+  }, []);
   const [salutation] = useMemo(() => greeting(new Date().getHours()), []);
   // The greeting never moves, so the floating cards fit themselves into the space beneath it. When they would
-  // reach it (a live event on top of the recap card, say), the recap card goes slim, then the sleigh stays away.
+  // reach it (a live event on top of the recap card, say), the recap card goes slim, then the sleigh
+  // stops taking room and flies across the screen above them instead.
   const [areaHeight, setAreaHeight] = useState(0);
   const [greetingHeight, setGreetingHeight] = useState(0);
   const [fullStack, setFullStack] = useState(0);
@@ -166,15 +195,19 @@ function HomeContent({ navigation }: Props) {
   const fitRef = useRef(0);
   fitRef.current = fit;
   const festive = useMemo(() => isChristmasSeason(), []);
+  // The sleigh flies until the recap comes out on the 16th, then hands Home over to it for the rest of the season.
+  const sleigh = useMemo(() => festive && new Date().getDate() < OPENS_DAY, [festive]);
   // What the stack would take at full size, from what it takes now, and the first fit that clears the greeting.
   const slimSaves = recap ? RECAP_CARD_HEIGHT - RECAP_CARD_SLIM : 0;
-  const sleighSaves = festive ? SLEIGH_ROOM : 0;
+  const sleighSaves = sleigh ? SLEIGH_ROOM : 0;
   const measureStack = (height: number) => setFullStack(height + (fitRef.current >= 1 ? slimSaves : 0) + (fitRef.current >= 2 ? sleighSaves : 0));
   useEffect(() => {
-    if (!greetingHeight || !fullStack) return;
+    if (!areaHeight || !greetingHeight || !fullStack) return;
     const room = (areaHeight - greetingHeight) / 2 - 10;
     setFit(fullStack <= room ? 0 : fullStack - slimSaves <= room ? 1 : 2);
   }, [areaHeight, greetingHeight, fullStack, slimSaves, sleighSaves]);
+  const naturalTop = areaY + 18 + Math.max(0, areaHeight - 36 - greetingHeight) / 2;
+  const memoryShift = memories.length && !memoriesSeen && areaHeight && greetingHeight ? Math.max(0, Math.ceil(MEMORY_CLEARANCE - naturalTop)) : 0;
   const titleSize = Math.min(48, Math.max(28, 48 * (width - 48) / 342));
   // The Santa hat sits on the greeting's first letter, sized and placed from that letter's shape.
   const hat = santaHatOn(salutation[0] ?? 'G', titleSize, Math.ceil(titleSize * 1.2));
@@ -238,9 +271,12 @@ function HomeContent({ navigation }: Props) {
     <Entrance fade={false} delay={30}><View style={styles.header}><View style={styles.headerSide}><Text style={styles.wordmark}>drink2</Text></View><NavSlider page="Home" onSelect={(page) => { if (page === 'Mix') navigation.navigate('MyBar', { swipe: false }); else if (page === 'Moments') navigation.navigate('Moments'); }} /><View style={[styles.headerSide, styles.headerSideRight]}><View style={styles.headerIcons}>{platinumMember ? <SpringPressable accessibilityRole="button" accessibilityLabel="Leaderboard" onPress={() => navigation.navigate('Leaderboard')} hitSlop={{ left: 10, right: 10 }} style={styles.headerIcon}><WiggleIcon color={colors.ink} name="podium-outline" size={22} /></SpringPressable> : null}<SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={1} style={styles.avatar}><ProfileAvatar name={firstName} uri={avatarUrl} size={38} inverse /></SpringPressable></View></View></View></Entrance>
     <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroller} contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
     <HomeUpdateBanner />
+    {/* On this day: floats at the top of Home, under the header, edge to edge. It takes no room in the layout,
+        so the greeting stays exactly where it sits on a plain Home screen. */}
+    {memories.length && !memoriesSeen ? <Entrance delay={60} distance={14} style={styles.memoryWrap}><MomentMemoriesCard memories={memories} onOpen={openMemories} /></Entrance> : null}
 
     {loadError ? <SpringPressable onPress={() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }} style={{ paddingVertical: 14 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }}>Couldn’t refresh everything. Tap to retry.</Text></SpringPressable> : null}
-    <View onLayout={(e) => setAreaHeight(e.nativeEvent.layout.height)} style={styles.welcomeArea}>
+    <View onLayout={(e) => { setAreaHeight(e.nativeEvent.layout.height); setAreaY(e.nativeEvent.layout.y); }} style={[styles.welcomeArea, memoryShift > 0 && { paddingTop: 18 + memoryShift * 2 }]}>
       <View onLayout={(e) => setGreetingHeight(e.nativeEvent.layout.height)}>
       {/* The greeting glides to its new centre when a live event or alert arrives, instead of jumping. */}
       <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80} style={styles.dateRow}><Text style={styles.date}>{today.toUpperCase()}</Text><HomeMarketChip member={platinumMember} onPress={() => navigation.navigate('PriceMarket')} /></Entrance><View><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} />{festive && nameReady ? <Entrance delay={1_250} distance={10} style={{ position: 'absolute', left: hat.left, top: hat.top }}><SantaHat size={hat.size} style={{ position: 'relative' }} /></Entrance> : null}</View></MotionSurface>
@@ -258,16 +294,17 @@ function HomeContent({ navigation }: Props) {
         </Entrance> : null}
         <CrashPadHomeCards />
         {/* The sleigh's present falls past the recap card (its height and margins) and in front of Join and Create. */}
-        {festive && fit < 2 ? <SantaSleigh dropBelow={recap ? (fit ? RECAP_CARD_SLIM : RECAP_CARD_HEIGHT) + 4 : 0} /> : null}
+        {sleigh ? <View pointerEvents="none" style={[styles.sleighLayer, fit >= 2 && { marginTop: -SLEIGH_ROOM }]}><SantaSleigh dropBelow={recap ? (fit ? RECAP_CARD_SLIM : RECAP_CARD_HEIGHT) + 4 : 0} /></View> : null}
         {recap ? <Entrance delay={240} distance={20} style={styles.recapWrap}><RecapHomeCard year={recap} slim={fit >= 1} navigation={navigation} onPress={openRecap} /></Entrance> : null}
       </View>
       <Entrance fade={false} delay={260} distance={22} style={styles.actions}>
         <EventButton dark icon="enter-outline" label="Join an event" onPress={() => navigation.navigate('JoinEvent')} />
-        <EventButton icon="add-outline" label="Create an event" onPress={() => navigation.navigate('CreateEvent')} />
+        <EventButton bow={festive} icon="add-outline" label="Create an event" onPress={() => navigation.navigate('CreateEvent')} />
       </Entrance>
     </View>
     </ScrollView>
     </View>
+    <MomentMemoriesViewer memories={memories} start={memoryStart} onClose={() => setMemoryStart(null)} />
     <VerifiedCelebration userId={verifiedStats?.userId} events={verifiedStats?.events ?? null} friends={verifiedStats?.friends ?? null} onViewProfile={() => navigation.navigate('Profile')} />
     <WelcomeSheet />
     <PremiumNotice />
@@ -361,11 +398,12 @@ function HomeStrip({ navigation, route }: Props) {
 }
 
 
-function EventButton({ dark = false, icon, label, onPress }: { dark?: boolean; icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void }) {
-  return <SpringPressable accessibilityRole="button" onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPress(); }} style={[styles.eventButton, dark && styles.eventButtonDark]}><View style={[styles.eventIcon, dark && styles.eventIconDark]}><WiggleIcon color={dark ? colors.ink : colors.inverse} name={icon} size={20} /></View><Text adjustsFontSizeToFit style={[styles.eventButtonText, dark && styles.eventButtonTextDark]}>{label}</Text><WiggleIcon color={dark ? colors.inverse : colors.ink} name="arrow-forward" size={18} /></SpringPressable>;
+function EventButton({ dark = false, bow = false, icon, label, onPress }: { dark?: boolean; bow?: boolean; icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void }) {
+  return <SpringPressable accessibilityRole="button" onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPress(); }} style={[styles.eventButton, dark && styles.eventButtonDark]}><View style={[styles.eventIcon, dark && styles.eventIconDark]}><WiggleIcon color={dark ? colors.ink : colors.inverse} name={icon} size={20} /></View><Text adjustsFontSizeToFit style={[styles.eventButtonText, dark && styles.eventButtonTextDark]}>{label}</Text><WiggleIcon color={dark ? colors.inverse : colors.ink} name="arrow-forward" size={18} />{bow ? <><GiftRibbon style={styles.ribbon} /><GiftBow size={70} style={styles.bow} /></> : null}</SpringPressable>;
 }
 
 const styles = StyleSheet.create({
+  memoryWrap: { position: 'absolute', top: 6, left: 0, right: 0, zIndex: 2 },
   screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: 24, paddingBottom: 12 }, header: { paddingTop: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, wordmark: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 21, letterSpacing: -1 }, // Every header icon is boxed at its drawn size (no side padding; hitSlop widens the tap target),
   // so one gap spaces all four evenly.
   headerIcons: { flexDirection: 'row', alignItems: 'center', gap: 18 },
@@ -380,7 +418,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, minHeight: 0, paddingBottom: 8 },
   // Flat and edge to edge at all times: the page beside it moves, Home only drifts and dims behind it.
   swipeBackdrop: { flex: 1, backgroundColor: colors.canvas }, swipeCard: { flex: 1, backgroundColor: colors.canvas }, strip: { flex: 1, overflow: 'hidden' }, panel: { backgroundColor: colors.canvas },
-  liveWrap: { marginBottom: 10 }, floating: { position: 'absolute', left: 0, right: 0, bottom: '100%', paddingBottom: 8, zIndex: 3 }, recapWrap: { marginTop: 2, marginBottom: 2 },
+  liveWrap: { marginBottom: 10 }, floating: { position: 'absolute', left: 0, right: 0, bottom: '100%', paddingBottom: 8, zIndex: 3 }, recapWrap: { marginTop: 2, marginBottom: 2 }, sleighLayer: { zIndex: 4 }, bow: { top: -10, right: 43 }, ribbon: { position: 'absolute', top: 0, bottom: 0, right: 72, width: 12 },
   eventButton: { minHeight: 74, borderRadius: 22, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface }, eventButtonDark: { backgroundColor: colors.ink }, eventIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, eventIconDark: { backgroundColor: colors.inverse }, eventButtonText: { flex: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, marginLeft: 12 }, eventButtonTextDark: { color: colors.inverse },
   backdrop: { flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, requestCard: { width: '100%', borderRadius: 28, padding: 24, backgroundColor: colors.canvas }, requestIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, requestLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3, marginTop: 20 }, requestTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 41, letterSpacing: -1.2, marginTop: 8 }, requestBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 8 }, requestActions: { flexDirection: 'row', gap: 8, marginTop: 22 }, noButton: { flex: 1, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }, noText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, yesButton: { flex: 1.4, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, yesText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
 });

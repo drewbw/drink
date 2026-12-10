@@ -7,7 +7,7 @@ import type { HeatwaveLook } from '../components/heatwave/HeatwaveStage';
  * drink2 recap: your year, told once a year. It opens on 16 December and is gone on the 26th (the phone's own
  * calendar), and covers the calendar year it opens in.
  */
-const OPENS_DAY = 16;
+export const OPENS_DAY = 16;
 const EXPIRES_DAY = 26;
 
 /** The year whose recap is showing right now, or null outside 16–25 December. */
