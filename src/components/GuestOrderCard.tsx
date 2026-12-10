@@ -63,8 +63,8 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
   return <Reanimated.View entering={entering} style={s.card}>
     <View style={s.top}>
       <View style={s.art}>{coffee
-        ? <CoffeeCup liquid="#C9A27E" shape={/iced/i.test(request.drink_name) ? 'glass' : /espresso|macchiato|piccolo|cortado/i.test(request.drink_name) ? 'small' : 'cup'} milky={!/black|espresso|americano/i.test(request.drink_name)} height={74} />
-        : <CocktailArtwork name={request.drink_name} tint="#C69A59" height={74} ice={!/beer|wine|cider/i.test(request.drink_name)} />}</View>
+        ? <CoffeeCup liquid="#C9A27E" shape={/iced/i.test(request.drink_name) ? 'glass' : /espresso|macchiato|piccolo|cortado/i.test(request.drink_name) ? 'small' : 'cup'} milky={!/black|espresso|americano/i.test(request.drink_name)} height={66} />
+        : <CocktailArtwork name={request.drink_name} tint="#C69A59" height={66} ice={!/beer|wine|cider/i.test(request.drink_name)} />}</View>
       <View style={s.copy}>
         <Reanimated.View style={[s.status, done && s.statusDone, pill]}>
           {done ? <SuccessTick disc={false} size={12} tickColor={colors.inverse} animate={!doneOnMount.current} /> : <View style={s.dot} />}
@@ -89,9 +89,9 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
 }
 
 const s = StyleSheet.create({
-  card: { borderRadius: 22, backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.line, padding: 16 },
-  top: { flexDirection: 'row', gap: 14, alignItems: 'center' },
-  art: { width: 82, height: 92, borderRadius: 20, backgroundColor: '#F4F3EE', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  card: { borderRadius: 20, backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 12 },
+  top: { flexDirection: 'row', gap: 12, alignItems: 'center' },
+  art: { width: 72, height: 80, borderRadius: 16, backgroundColor: '#F4F3EE', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   copy: { flex: 1, minWidth: 0 },
   status: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, height: 24, paddingHorizontal: 10, borderRadius: 999, backgroundColor: '#F1EFE8' },
   statusDone: { backgroundColor: colors.ink },
@@ -100,13 +100,13 @@ const s = StyleSheet.create({
   statusTextDone: { color: colors.inverse },
   name: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 19, lineHeight: 25, letterSpacing: -.5, marginTop: 8 },
   spec: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, marginTop: 3 },
-  track: { height: 5, borderRadius: 3, backgroundColor: '#EFEDE6', marginTop: 16, overflow: 'hidden' },
+  track: { height: 5, borderRadius: 3, backgroundColor: '#EFEDE6', marginTop: 12, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 3, backgroundColor: '#E39B3B' },
   fillDone: { backgroundColor: colors.ink },
   steps: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
   step: { color: colors.faint, fontFamily: fonts.medium, fontSize: 10 },
   stepOn: { color: colors.ink },
-  footer: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
   meta: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 11 },
   primary: { height: 38, paddingHorizontal: 16, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.ink },
   primaryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },

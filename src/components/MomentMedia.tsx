@@ -10,7 +10,7 @@ import { fonts } from '../theme';
  * `current` (feed only): a video gets a player once its card has been the one showing, and gives it up when the feed
  * moves on. Cards beside it show their still instead, so nothing is streamed for a video nobody has reached.
  */
-type Props = { uri: string; thumbnail?: string; cacheKey?: string; thumbnailKey?: string; current?: boolean; kind: 'photo' | 'video'; active?: boolean; controlsTop?: number; fit?: 'contain' | 'cover'; onAspect?: (ratio: number) => void; onReady?: () => void; onError?: () => void };
+type Props = { uri: string; thumbnail?: string; cacheKey?: string; thumbnailKey?: string; current?: boolean; kind: 'photo' | 'video'; active?: boolean; controlsTop?: number; fit?: 'contain' | 'cover'; onAspect?: (ratio: number) => void; onReady?: () => void; onError?: () => void; onPaused?: (paused: boolean) => void };
 type LoadEvent = { source?: { width?: number; height?: number } };
 const reportAspect = (event: LoadEvent, onAspect?: (ratio: number) => void) => {
   const width = event.source?.width ?? 0; const height = event.source?.height ?? 0;
@@ -40,7 +40,7 @@ export function MomentMedia(props: Props) {
     {props.kind === 'video' ? <View style={s.fallback}><Ionicons name="play-circle-outline" size={38} color="#FFFFFF" /><Text style={s.message}>Video needs the new Android build.</Text></View> : null}
   </View>;
 }
-function NativeVideo({ uri, thumbnail, thumbnailKey, active, controlsTop = 76, fit = 'contain', onAspect, onReady, onError }: Props) {
+function NativeVideo({ uri, thumbnail, thumbnailKey, active, controlsTop = 76, fit = 'contain', onAspect, onReady, onError, onPaused }: Props) {
   const { useVideoPlayer, VideoView } = require('expo-video') as typeof import('expo-video');
   const [muted, setMuted] = useState(true);
   const [paused, setPaused] = useState(false);
@@ -65,6 +65,7 @@ function NativeVideo({ uri, thumbnail, thumbnailKey, active, controlsTop = 76, f
     return () => { subscription.remove(); track.remove(); };
   }, [player, uri]);
   useEffect(() => { player.muted = muted; }, [muted, player]);
+  useEffect(() => { onPaused?.(paused); }, [paused]);
   useEffect(() => { if (active && !paused) player.play(); else player.pause(); }, [active, paused, player]);
   return <View style={StyleSheet.absoluteFill}>
     <Pressable accessibilityRole="button" accessibilityLabel={paused ? 'Play video' : 'Pause video'} style={StyleSheet.absoluteFill} onPress={() => setPaused((value) => !value)}>

@@ -3,21 +3,21 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://drink2.co"),
-  title: "DRINK2 — The night is on!",
-  description: "Bring your people in, keep the drinks flowing, and save the best bits of the night with DRINK2.",
+  title: "drink2 — The night, together.",
+  description: "Invite your people, keep the drinks flowing and hold on to the best moments. One app for the whole night.",
   icons: { icon: [{ url: "/drink2-logo.png", type: "image/png", sizes: "512x512" }], shortcut: "/drink2-logo.png", apple: "/drink2-logo.png" },
   openGraph: {
-    title: "DRINK2 — The night is on!",
-    description: "Your people. Their drinks. All the good bits.",
+    title: "drink2 — The night, together.",
+    description: "Invite your people, keep the drinks flowing and hold on to the best moments.",
     url: "https://drink2.co",
-    siteName: "DRINK2",
-    images: [{ url: "/og.png", width: 1200, height: 630, alt: "DRINK2 — The night, together" }],
+    siteName: "drink2",
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: "drink2 — The night, together" }],
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "DRINK2 — The night is on!",
-    description: "Your people. Their drinks. All the good bits.",
+    title: "drink2 — The night, together.",
+    description: "Invite your people, keep the drinks flowing and hold on to the best moments.",
     images: ["/og.png"],
   },
 };

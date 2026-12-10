@@ -163,19 +163,22 @@ const EMBER = '#231C1D';
 export const RECAP_TINTS = { lavender: '#A9A5F4', lime: '#D9F37E', cyan: '#63D5DA', salmon: '#F2907F', white: '#FFFFFF' } as const;
 export const RECAP_FONTS = { display: 'Unbounded_800ExtraBold', displayBold: 'Unbounded_700Bold' } as const;
 
-// Heatwave's own palette (its defaults), and the two rainbows the later chapters glow in.
-const CLASSIC = ['#4a3a9c', '#8eb2ea', '#6e8c3c', '#d6f2ef', '#f2d48c'];
-const PRISM = ['#2E8B3A', '#E8584B', '#7B6CF6', '#6FE0E3', '#F2FFFF'];
-const RAINBOW = ['#5A2A1E', '#E8584B', '#F2B24C', '#3FCB6B', '#4C9BFF', '#BFF4FF'];
+// Heatwave's own palette with its pale crowns swapped for saturated ones, and the rainbows the later chapters glow
+// in. Nothing ends near white: a pale crown burns to a white haze wherever the arcs meet the edge of the screen.
+const CLASSIC = ['#4a3a9c', '#6b5ce0', '#8eb2ea', '#6e8c3c', '#a6c94a'];
+const PRISM = ['#2E8B3A', '#E8584B', '#7B6CF6', '#3FC8CF', '#6FE0E3'];
+const RAINBOW = ['#5A2A1E', '#E8584B', '#F2B24C', '#3FCB6B', '#2F7BFF', '#4C9BFF'];
 const DUSK = ['#2A1E6E', '#5B3BF0', '#8F7BFF', '#6E8C3C', '#D9F37E'];
-const NEON = ['#3A1E3A', '#E8584B', '#3FCB6B', '#7B6CF6', '#BFF4FF'];
-const SOFT = { grain: .25, sharpness: .4, fade: 1 } as const;
+const NEON = ['#3A1E3A', '#E8584B', '#3FCB6B', '#7B6CF6', '#4C9BFF'];
+// No fill or haze: the gaps between arcs stay dark instead of washing into a pale glow.
+const CLEAN = { fill: 0, haze: 0 } as const;
+const SOFT = { ...CLEAN, grain: .25, sharpness: .4, fade: 1 } as const;
 
 export const RECAP_SCENES = {
   /** Two fans of the classic heat, opening up and down from the middle, where the words sit. */
   mirror: { backgroundColor: RECAP_INK, waves: [
-    { colors: CLASSIC, source: 'bottom', frame: { left: -.1, top: -.06, width: 1.2, height: .44 }, sharpness: .9, spacing: 1.25, spread: .9, fade: .3, grain: .25 },
-    { colors: CLASSIC, source: 'top', frame: { left: -.1, top: .62, width: 1.2, height: .44 }, sharpness: .9, spacing: 1.25, spread: .9, fade: .3, grain: .25 },
+    { ...CLEAN, colors: CLASSIC, source: 'bottom', frame: { left: -.1, top: -.06, width: 1.2, height: .44 }, sharpness: .9, spacing: 1.25, spread: .9, fade: .3, grain: .25 },
+    { ...CLEAN, colors: CLASSIC, source: 'top', frame: { left: -.1, top: .62, width: 1.2, height: .44 }, sharpness: .9, spacing: 1.25, spread: .9, fade: .3, grain: .25 },
   ] },
   /** Long glowing loops in opposite corners. */
   prism: { backgroundColor: RECAP_INK, waves: [
@@ -197,9 +200,13 @@ export const RECAP_SCENES = {
     { ...SOFT, colors: NEON, source: 'center', spread: 6, stretch: 3, spacing: 2, frame: { left: -.5, top: -.55, width: 2, height: .9 } },
     { ...SOFT, colors: NEON, source: 'center', spread: 6, stretch: 3, spacing: 2, frame: { left: -.5, top: .7, width: 2, height: .9 } },
   ] },
-  /** Home's card: one fan of the classic heat. */
+  /** The share story's heat: Heatwave's own colours swirling across the top half (the story is drawn from it). */
+  swirl: { backgroundColor: '#1C1C1E', waves: [
+    { source: 'center', spread: 6, stretch: 1.7, tilt: -16, spacing: 1.15, sharpness: .75, grain: .45, intro: false, frame: { left: -.35, top: -.06, width: 1.7, height: .8 } },
+  ] },
+  /** Home's card: one fan of the classic heat (assets/recap/card-heat.png is a frame of exactly this). */
   card: { backgroundColor: RECAP_INK, waves: [
-    { colors: CLASSIC, source: 'left', spacing: 1.2, sharpness: .8, grain: .25, fade: .4, frame: { left: .3, top: -.2, width: .9, height: 1.4 } },
+    { ...CLEAN, colors: CLASSIC, source: 'left', spacing: 1.1, sharpness: 1.1, heat: 1.05, grain: .25, fade: .4, frame: { left: .3, top: -.2, width: .9, height: 1.4 } },
   ] },
 } satisfies Record<string, HeatwaveLook>;
 export type RecapScene = keyof typeof RECAP_SCENES;

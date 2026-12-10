@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, Text, TextInput, View, useWindowDimensions, type TextStyle, type ViewInstance } from 'react-native';
+import { Image, StyleSheet, Text, TextInput, View, useWindowDimensions, type TextStyle, type ViewInstance } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Unbounded_700Bold, Unbounded_800ExtraBold, useFonts } from '@expo-google-fonts/unbounded';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
@@ -10,15 +10,19 @@ import * as Sharing from 'expo-sharing';
 import { StatusBar } from 'expo-status-bar';
 import Reanimated, { cancelAnimation, Easing, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { captureRef } from 'react-native-view-shot';
+import { File, Paths } from 'expo-file-system';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import HeatwaveStage from '../components/heatwave/HeatwaveStage';
+import type { ShareStory } from '../components/heatwave/shareStory';
 import { SpringPressable } from '../components/Motion';
 import { ProfileAvatar } from '../components/ProfileAvatar';
+import { getMoments, type Moment } from '../lib/moments';
+import { getMyProfile } from '../lib/profile';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { MONTHS, RECAP_CHEERS, RECAP_FONTS, RECAP_INK, RECAP_SCENES, RECAP_TINTS, WEEKDAYS, getYearRecap, hourLabel, quietYear, recapPersona, recapStanding, recapYear, type RecapPersona, type RecapScene, type YearRecap } from '../lib/recap';
+import { duckRecapAudio, playRecapEffect, setRecapMuted, startRecapAudio, stopRecapAudio, useRecapMuted } from '../lib/recapAudio';
 import { setNavigationBarContrast } from '../lib/systemBars';
 import { goBackSafely } from '../navigation/actions';
 import type { RootStackParamList } from '../navigation/types';
@@ -51,12 +55,13 @@ const day = (iso: string) => { try { return new Intl.DateTimeFormat('en-NZ', { d
  * drink2 recap: the year as a story, in the manner of Spotify Wrapped. A charcoal page with soft, grainy Heatwave
  * glows at its edges (the React Bits component, unchanged, run by HeatwaveStage as a web page inside the app), and
  * wide heavy type in the middle, one tint per chapter. Tap the right side or Next to go on, the left side to go
- * back, hold to pause, pull down to leave. A single bar at the foot shows how long the slide has left.
+ * back, hold to pause, pull down to leave. A single bar at the foot shows how long the slide has left. An original
+ * score plays under it all, with a sound for every moment (lib/recapAudio); the speaker button mutes it.
  */
 export function RecapScreen({ navigation, route }: Props) {
   const year = route.params?.year ?? recapYear() ?? new Date().getFullYear();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const focused = useIsFocused();
   const [fontsReady] = useFonts({ Unbounded_700Bold, Unbounded_800ExtraBold });
@@ -71,10 +76,18 @@ export function RecapScreen({ navigation, route }: Props) {
     return () => { current = false; };
   }, [attempt, year]);
   useFocusEffect(useCallback(() => { setNavigationBarContrast(false); return () => setNavigationBarContrast(true); }, []));
+  // The score starts once there is a story to show, and stops whenever the story loses the screen.
+  const muted = useRecapMuted();
+  const ready = recap != null && fontsReady;
+  useEffect(() => {
+    if (focused && ready) startRecapAudio(); else stopRecapAudio();
+  }, [focused, ready]);
+  useEffect(() => () => stopRecapAudio(), []);
 
   const [pulse, setPulse] = useState(0);
   const land = useCallback(() => {
     setPulse((n) => n + 1);
+    playRecapEffect('impact');
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => undefined);
   }, []);
   const unit = Math.min(width, 430);
@@ -101,6 +114,7 @@ export function RecapScreen({ navigation, route }: Props) {
     position.value = target;
     clock.current.through = 0;
     clock.current.running = null;
+    playRecapEffect(all[target].burst ? 'shimmer' : 'whoosh');
     void (all[target].burst ? Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success) : Haptics.selectionAsync()).catch(() => undefined);
   }, [position]);
   const auto = useCallback((from: number) => { if (indexRef.current === from && !holding.current) show(from + 1); }, [show]);
@@ -125,7 +139,7 @@ export function RecapScreen({ navigation, route }: Props) {
   useEffect(() => { if (focused) play(); else pause(); }, [focused, index, pause, play, slides.length]);
 
   // Gestures arrive from the Heatwave page: hold, then (on a quick tap) where it landed.
-  const onHold = useCallback(async (down: boolean) => { holding.current = down; if (down) pause(); else play(); }, [pause, play]);
+  const onHold = useCallback(async (down: boolean) => { holding.current = down; duckRecapAudio(down); if (down) pause(); else play(); }, [pause, play]);
   const onTap = useCallback(async (x: number) => {
     if (x < .28) show(indexRef.current - 1);
     else if (indexRef.current < stateRef.current.last) show(indexRef.current + 1);
@@ -137,41 +151,69 @@ export function RecapScreen({ navigation, route }: Props) {
   const slide = slides[index] as Slide | undefined;
   const scene = RECAP_SCENES[slide?.scene ?? 'mirror'];
 
-  // Every "Share this story" shares the year's card, drawn (out of sight, under the heat) at story size.
-  const cardRef = useRef<ViewInstance>(null);
+  // The share story is drawn by the Heatwave page (lib: components/heatwave/shareStory) from the live heat, once the
+  // last slide's swirl has settled; that exact image is shown there and is what "Share this story" sends.
+  const [media, setMedia] = useState<StoryMedia | null>(null);
+  useEffect(() => {
+    let current = true;
+    void loadStoryMedia(year).then((next) => { if (current) setMedia(next); }).catch(() => { if (current) setMedia({ photos: [], portrait: null }); });
+    return () => { current = false; };
+  }, [year]);
+  const story = useMemo(() => recap && media ? shareStory(recap, media) : undefined, [media, recap]);
+  const [storyRequest, setStoryRequest] = useState(0);
+  const [storyImage, setStoryImage] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
-  const share = async () => {
-    if (sharing || !recap) return;
+  const pendingShare = useRef(false);
+  const onLast = index === last && last > 0;
+  useEffect(() => {
+    if (!onLast || !focused || !story) return;
+    const timer = setTimeout(() => setStoryRequest((n) => n + 1), 900);
+    return () => clearTimeout(timer);
+  }, [focused, onLast, story]);
+  const sendStory = useCallback(async (image: string) => {
     setSharing(true);
-    pause();
     try {
       if (!(await Sharing.isAvailableAsync())) { Alert.alert('Sharing unavailable', 'This phone cannot share images right now.'); return; }
-      const file = await captureRef(cardRef, { format: 'png', quality: 1, result: 'tmpfile', width: 1080, height: 1920 });
-      await Sharing.shareAsync(file, { dialogTitle: `My ${year} drink2 recap`, mimeType: 'image/png', UTI: 'public.png' });
+      const file = new File(Paths.cache, `drink2-recap-${year}.jpg`);
+      if (file.exists) file.delete();
+      file.create();
+      file.write(image.slice(image.indexOf(',') + 1), { encoding: 'base64' });
+      await Sharing.shareAsync(file.uri, { dialogTitle: `My ${year} drink2 recap`, mimeType: 'image/jpeg', UTI: 'public.jpeg' });
     } catch {
       Alert.alert('Could not share', 'Try again in a moment.');
     } finally {
       setSharing(false);
-      play();
     }
+  }, [year]);
+  const onStory = useCallback(async (image: string | null) => {
+    setStoryImage(image);
+    if (pendingShare.current && image) { pendingShare.current = false; void sendStory(image); }
+    else if (pendingShare.current) { pendingShare.current = false; Alert.alert('Could not share', 'Try again in a moment.'); }
+  }, [sendStory]);
+  const share = () => {
+    if (sharing || !recap) return;
+    if (storyImage) { void sendStory(storyImage); return; }
+    // Not drawn yet: go to the last slide, where it is drawn, and send it as soon as it is.
+    pendingShare.current = true;
+    if (!onLast) show(last); else setStoryRequest((n) => n + 1);
   };
 
   const summary = slide?.key === 'summary';
   return <View style={[styles.screen, { backgroundColor: scene.backgroundColor }]}>
     <StatusBar style="light" />
-    {recap && fontsReady ? <View pointerEvents="none" style={styles.offstage}><ShareCard recap={recap} cardRef={cardRef} width={360} /></View> : null}
     <View style={StyleSheet.absoluteFill}>
-      <HeatwaveStage look={scene} lookKey={slide?.scene ?? 'mirror'} backgroundColor={scene.backgroundColor} paused={reduced || !focused} pulse={pulse} filmGrain={.1} onHold={onHold} onTap={onTap} onPull={onPull} dom={STAGE} />
+      <HeatwaveStage look={scene} lookKey={slide?.scene ?? 'mirror'} backgroundColor={scene.backgroundColor} paused={reduced || !focused} pulse={pulse} filmGrain={.1} story={story} storyRequest={storyRequest} onStory={onStory} onHold={onHold} onTap={onTap} onPull={onPull} dom={STAGE} />
     </View>
 
-    {slide && fontsReady ? <View key={slide.key} pointerEvents="none" style={[styles.slide, { paddingTop: insets.top + 76, paddingBottom: insets.bottom + 112 }]}>
-      {summary && recap ? <Rise order={0} big style={styles.cardLift}><ShareCard recap={recap} width={Math.floor(Math.min(width - 72, 320))} /></Rise> : slide.body}
-    </View> : null}
+    {slide && fontsReady && !summary ? <View key={slide.key} pointerEvents="none" style={[styles.slide, { paddingTop: insets.top + 76, paddingBottom: insets.bottom + 112 }]}>{slide.body}</View> : null}
+    {summary && storyImage ? <Rise key={storyImage.length} order={0} big style={[styles.story, storyBox(width, height, insets)]}>
+      <Image source={{ uri: storyImage }} fadeDuration={0} style={[StyleSheet.absoluteFill, styles.storyImage]} />
+    </Rise> : null}
 
     <View pointerEvents="box-none" style={[styles.top, { paddingTop: insets.top + 10 }]}>
       <SpringPressable accessibilityRole="button" accessibilityLabel="Close recap" onPress={close} style={styles.round}><Ionicons name="arrow-back" size={22} color={WHITE} /></SpringPressable>
       <Text style={styles.wordmark}>drink2{recap?.sample ? <Text style={styles.sample}>  sample</Text> : null}</Text>
-      <SpringPressable accessibilityRole="button" accessibilityLabel="Share your recap" onPress={() => void share()} style={styles.round}><Ionicons name="share-social-outline" size={20} color={WHITE} /></SpringPressable>
+      <SpringPressable accessibilityRole="button" accessibilityLabel={muted ? 'Turn the sound on' : 'Mute the sound'} onPress={() => setRecapMuted(!muted)} style={styles.round}><Ionicons name={muted ? 'volume-mute-outline' : 'volume-high-outline'} size={21} color={WHITE} /></SpringPressable>
     </View>
 
     {failed && !recap ? <View style={styles.notice}>
@@ -301,7 +343,7 @@ function buildSlides(r: YearRecap, stage: Stage): Slide[] {
   </> });
 
   slides.push({ key: 'persona', scene: 'mirror', seconds: 7.5, share: true, burst: true, body: <Persona unit={unit} persona={persona} /> });
-  slides.push({ key: 'summary', scene: 'rainbow', seconds: 30, body: null });
+  slides.push({ key: 'summary', scene: 'swirl', seconds: 30, body: null });
   return slides;
 }
 
@@ -371,7 +413,7 @@ function Count({ value, unit, size, tint, cheer = false, label, onLand }: { valu
   const punch = useSharedValue(1);
   const lastTick = useSharedValue(0);
   const [step, setStep] = useState(reduced && cheer ? RECAP_CHEERS.length - 1 : 0);
-  const tick = useCallback(() => { void Haptics.selectionAsync().catch(() => undefined); }, []);
+  const tick = useCallback(() => { playRecapEffect('tick'); void Haptics.selectionAsync().catch(() => undefined); }, []);
   const stepUp = useCallback((next: number) => { setStep(next); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined); }, []);
   useEffect(() => {
     if (reduced) { shown.value = value; return; }
@@ -416,6 +458,13 @@ function Count({ value, unit, size, tint, cheer = false, label, onLand }: { valu
 }
 const AnimatedInput = Reanimated.createAnimatedComponent(TextInput);
 
+/** The share story on the last slide: as large as fits between the top buttons and the Share button, at 9:16. */
+function storyBox(width: number, height: number, insets: { top: number; bottom: number }) {
+  const room = height - (insets.top + 66) - (insets.bottom + 92);
+  const h = Math.min(room, (width - 24) * 16 / 9);
+  return { top: insets.top + 66, width: h * 9 / 16, height: h };
+}
+
 /** Fades up into place, one after another. `big` adds a slight swell for headlines. */
 function Rise({ order = 0, big = false, style, children }: { order?: number; big?: boolean; style?: React.ComponentProps<typeof Reanimated.View>['style']; children: ReactNode }) {
   const reduced = useReducedMotion();
@@ -435,51 +484,49 @@ function Progress({ index, position }: { index: number; position: SharedValue<nu
   return <View style={styles.track}><Reanimated.View style={[styles.trackFill, fill]} /></View>;
 }
 
+type StoryMedia = { photos: string[]; portrait: string | null };
+
 /**
- * The year as one card, after Wrapped's closing card: the brand in the corner, the title in salmon, the year in ink
- * over a rainbow, then your top five and your numbers. Sized from its width; shared at 1080 × 1920.
+ * The pictures for the share story: your own Moments from the year (photos, or a video's still), most reacted to
+ * first, then newest; and your profile picture for when there are none.
  */
-function ShareCard({ recap: r, cardRef, width }: { recap: YearRecap; cardRef?: React.RefObject<ViewInstance | null>; width: number }) {
-  const u = width / 100;
-  const persona = recapPersona(r);
-  const stats: Array<{ label: string; value: string }> = [];
-  if (r.drinks > 0) stats.push({ label: 'Drinks', value: number(r.drinks) });
-  if (r.events > 0) stats.push({ label: 'Nights', value: number(r.events) });
-  if (r.top_spirit) stats.push({ label: 'Spirit', value: r.top_spirit.name });
-  else if (r.pours > 0) stats.push({ label: 'Poured', value: number(r.pours) });
-  const top = r.top_drinks.length ? r.top_drinks.slice(0, 5) : [{ name: 'Still deciding', count: 0 }];
-  return <View ref={cardRef} collapsable={false} style={[styles.card, { width, height: width * 16 / 9, padding: u * 7, borderRadius: cardRef ? 0 : u * 3 }]}>
-    <Text style={[styles.cardBrand, { fontSize: u * 5.2, lineHeight: u * 7 }]}>drink2</Text>
-    <Text style={[styles.cardTitle, display(u * 9.6)]}>{'Your Year\nin Drinks'}</Text>
-    <View style={[styles.cardBand, { height: u * 30, marginHorizontal: -u * 7, marginTop: u * 4 }]}>
-      <LinearGradient colors={['#4C9BFF', '#6FE0E3', '#BFF4FF', '#3FCB6B', '#F2B24C']} start={{ x: 0, y: .5 }} end={{ x: 1, y: .5 }} style={StyleSheet.absoluteFill} />
-      <Text style={[styles.cardYear, { fontSize: u * 27, lineHeight: Math.ceil(u * 36), letterSpacing: -u * 1.6, transform: [{ skewX: '-10deg' }] }]}>{r.year}</Text>
-    </View>
-    <View style={[styles.cardColumns, { marginTop: u * 6, gap: u * 5 }]}>
-      <View style={styles.cardColumn}>
-        <Text style={[styles.cardLabel, { fontSize: u * 3.6, lineHeight: u * 5, marginBottom: u * 1.6 }]}>Top drinks</Text>
-        {top.map((drink, at) => <Text key={drink.name} numberOfLines={1} style={[styles.cardItem, { fontSize: u * 4.1, lineHeight: u * 6.2 }]}><Text style={styles.cardIndex}>{at + 1}  </Text>{drink.name}</Text>)}
-      </View>
-      <View style={[styles.cardColumn, { gap: u * 2.4 }]}>
-        {stats.map((stat) => <View key={stat.label}>
-          <Text style={[styles.cardLabel, { fontSize: u * 3.6, lineHeight: u * 5 }]}>{stat.label}</Text>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={[styles.cardValue, display(u * 6.6)]}>{stat.value}</Text>
-        </View>)}
-      </View>
-    </View>
-    <View style={styles.cardFoot}>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.6} style={[styles.cardPersona, display(u * 5.4)]}>{persona.title}</Text>
-      <Text style={[styles.cardSite, { fontSize: u * 3.4, lineHeight: u * 5 }]}>drink2.co</Text>
-    </View>
-  </View>;
+async function loadStoryMedia(year: number): Promise<StoryMedia> {
+  const [archive, recent, me] = await Promise.all([
+    getMoments('archive').catch(() => ({ posts: [] as Moment[] })),
+    getMoments('mine').catch(() => ({ posts: [] as Moment[] })),
+    getMyProfile().catch(() => ({ profile: null })),
+  ]);
+  const seen = new Set<string>();
+  const photos = [...archive.posts, ...recent.posts]
+    .filter((post) => post.is_mine && !seen.has(post.id) && seen.add(post.id) && new Date(post.published_at).getFullYear() === year)
+    .sort((a, b) => (b.reaction_count ?? 0) - (a.reaction_count ?? 0) || b.published_at.localeCompare(a.published_at))
+    .map((post) => post.kind === 'photo' ? post.media_url || post.thumbnail_url : post.thumbnail_url)
+    .filter(Boolean)
+    .slice(0, 4);
+  return { photos, portrait: me.profile?.avatar_url ?? null };
+}
+
+/** What the share story says: Wrapped's grid of four, as plain data for the Heatwave page to draw. */
+function shareStory(r: YearRecap, media: StoryMedia): ShareStory {
+  const cells: ShareStory['cells'] = [];
+  const favourite = r.top_drinks[0];
+  if (favourite) cells.push({ label: 'Top Drink', value: favourite.name, note: [{ text: number(favourite.count), bold: true }, { text: ` ${plural(favourite.count, 'order')}` }] });
+  if (r.top_spirit) cells.push({ label: 'Top Spirit', value: r.top_spirit.name, note: [{ text: number(r.top_spirit.count), bold: true }, { text: ` ${plural(r.top_spirit.count, 'serve')}` }] });
+  const standing = recapStanding(r);
+  if (r.drinks > 0) cells.push({ label: 'Drinks', value: number(r.drinks), note: standing != null ? [{ text: 'Top ' }, { text: `${standing}%`, bold: true }, { text: ' drinker' }] : [{ text: number(r.variety), bold: true }, { text: ' different' }] });
+  if (r.peak_hour) cells.push({ label: 'Prime Time', value: hourLabel(r.peak_hour.hour), note: r.top_weekday ? [{ text: 'Mostly ' }, { text: `${WEEKDAYS[r.top_weekday.day]}s`, bold: true }] : undefined });
+  if (cells.length < 4 && r.events > 0) cells.push({ label: 'Nights Out', value: number(r.events), note: r.hosted ? [{ text: number(r.hosted), bold: true }, { text: ' hosted' }] : undefined });
+  if (cells.length < 4 && r.moments > 0) cells.push({ label: 'Moments', value: number(r.moments), note: [{ text: number(r.moment_reactions), bold: true }, { text: ' reactions' }] });
+  if (!cells.length) cells.push({ label: 'Your Year', value: 'A quiet one' });
+  return {
+    tint: T.lavender, ink: '#1C1C1E', cells: cells.slice(0, 4),
+    photos: media.photos, portrait: media.portrait,
+  };
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  // The card that gets shared, laid out at story size behind the heat, where it is never seen.
-  offstage: { position: 'absolute', left: 0, top: 0 },
   slide: { flex: 1, paddingHorizontal: 32, alignItems: 'stretch', justifyContent: 'center' },
-  cardLift: { alignSelf: 'center' },
 
   top: { position: 'absolute', left: 0, right: 0, top: 0, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   round: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#00000059', alignItems: 'center', justifyContent: 'center' },
@@ -520,20 +567,8 @@ const styles = StyleSheet.create({
   personName: { color: WHITE, fontFamily: F.display, includeFontPadding: false },
   personLine: { color: '#FFFFFFCC', fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, marginTop: 2 },
 
-  card: { overflow: 'hidden', backgroundColor: '#2A1F20' },
-  cardBrand: { color: WHITE, fontFamily: fonts.extraBold, letterSpacing: -.6 },
-  cardTitle: { color: T.salmon, fontFamily: F.display, textAlign: 'center', marginTop: 6 },
-  cardBand: { overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  cardYear: { color: '#16131A', fontFamily: F.display, includeFontPadding: false },
-  cardColumns: { flexDirection: 'row' },
-  cardColumn: { flex: 1, minWidth: 0 },
-  cardLabel: { color: '#FFFFFFB3', fontFamily: fonts.bold },
-  cardItem: { color: WHITE, fontFamily: fonts.bold },
-  cardIndex: { color: T.salmon },
-  cardValue: { color: T.lime, fontFamily: F.display, includeFontPadding: false, textAlign: 'left' },
-  cardFoot: { flex: 1, justifyContent: 'flex-end', gap: 4 },
-  cardPersona: { color: T.lavender, fontFamily: F.display, textAlign: 'left' },
-  cardSite: { color: '#FFFFFF99', fontFamily: fonts.bold },
+  story: { position: 'absolute', alignSelf: 'center', borderRadius: 14, overflow: 'hidden' },
+  storyImage: { borderRadius: 14 },
 
   notice: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', padding: 30 },
   noticeTitle: { color: WHITE, fontFamily: fonts.medium, fontSize: 26, letterSpacing: -1, textAlign: 'center' },

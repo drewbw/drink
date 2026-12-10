@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import Reanimated, { cancelAnimation, Easing, useAnimatedProps, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
@@ -35,7 +34,6 @@ const HEIGHT = 120;
 const SPEED = 112; // pt/s across the sky
 const STRIDE_HZ = 2.25;
 const PAUSE = 1.7; // seconds of empty sky between passes
-const EDGE = 34; // soft white fade at either edge of the strip
 const FAR_INK = '#8E8F8A'; // the far pair, seen through cold air
 const FAR_LEG_NEAR = '#45463F'; // a near animal's far-side legs
 const FAR_LEG_FAR = '#AEAFAA'; // a far animal's far-side legs
@@ -179,7 +177,8 @@ function hang(a: { x: number; y: number }, b: { x: number; y: number }, sag: num
 
 /* ---------- component ---------- */
 
-export function SantaSleigh() {
+/** `dropBelow`: how much further down than the two buttons the present falls (whatever sits between them and the sleigh). */
+export function SantaSleigh({ dropBelow = 0 }: { dropBelow?: number } = {}) {
   const reduced = useReducedMotion();
   const [width, setWidth] = useState(0);
   const time = useSharedValue(0);
@@ -211,12 +210,10 @@ export function SantaSleigh() {
         <Harness far={false} time={time} width={width} />
         {TEAM.filter((d) => !d.far).map((d) => <Reindeer key={d.dx} spec={d} time={time} />)}
         <Reins time={time} width={width} />
-        <LinearGradient colors={[colors.canvas, `${colors.canvas}00`]} end={{ x: 1, y: 0 }} pointerEvents="none" start={{ x: 0, y: 0 }} style={[styles.edge, { left: 0 }]} />
-        <LinearGradient colors={[`${colors.canvas}00`, colors.canvas]} end={{ x: 1, y: 0 }} pointerEvents="none" start={{ x: 0, y: 0 }} style={[styles.edge, { right: 0 }]} />
       </> : null}
     </View>
     {/* Unclipped, so the present falls out of the sky and down over the buttons below. */}
-    {width ? <View pointerEvents="none" style={styles.fall}><Present time={time} width={width} /></View> : null}
+    {width ? <View pointerEvents="none" style={[styles.fall, { height: HEIGHT + BELOW + dropBelow }]}><Present time={time} width={width} floor={PRESENT_FLOOR + dropBelow} /></View> : null}
     </View>
   );
 }
@@ -348,7 +345,7 @@ function Reins({ time, width }: Clock & { width: number }) {
  * gravity pulls it down, and it tumbles end over end, slowing a little as it leaves the sky and drops in front of
  * the buttons below, growing a touch as it falls toward us, and fading out at their bottom edge.
  */
-function Present({ time, width }: Clock & { width: number }) {
+function Present({ time, width, floor }: Clock & { width: number; floor: number }) {
   const dropAt = (width * .52 - SLEIGH_DX - START) / SPEED;
   const style = useAnimatedStyle(() => {
     const tau = time.value - dropAt;
@@ -358,11 +355,11 @@ function Present({ time, width }: Clock & { width: number }) {
     const vx = SPEED + PRESENT_POP.x;
     const x = from.x + vx * (1 - Math.exp(-PRESENT_DRAG * tau)) / PRESENT_DRAG;
     const y = from.y + PRESENT_POP.y * tau + .5 * G * tau * tau;
-    if (y > PRESENT_FLOOR) return { opacity: 0 };
+    if (y > floor) return { opacity: 0 };
     const spin = -(540 * tau - 60 * Math.min(tau, 4.5) * Math.min(tau, 4.5)); // backspin from the pop, easing off
-    const fallen = Math.min(1, Math.max(0, (y - from.y) / (PRESENT_FLOOR - from.y)));
+    const fallen = Math.min(1, Math.max(0, (y - from.y) / (floor - from.y)));
     const scale = PRESENT_START * (1 + PRESENT_GROW * fallen * fallen);
-    const opacity = Math.min(1, (PRESENT_FLOOR - y) / PRESENT_FADE);
+    const opacity = Math.min(1, (floor - y) / PRESENT_FADE);
     return { opacity, transform: [{ translateX: x - PRESENT / 2 }, { translateY: y - PRESENT / 2 }, { rotate: `${spin}deg` }, { scale }] };
   });
   return (
@@ -399,12 +396,12 @@ function Grain({ grain, time }: Clock & { grain: typeof POWDER[number] }) {
 }
 
 const styles = StyleSheet.create({
-  // Above the buttons that follow, so the falling present passes in front of them.
+  // Above the buttons that follow, so the falling present passes in front of them. No white fade at either side:
+  // on Home the strip floats over other cards, where a fade showed as a white haze.
   wrap: { height: HEIGHT, marginBottom: 2, zIndex: 2, elevation: 0 },
   strip: { height: HEIGHT, overflow: 'hidden' },
   fall: { position: 'absolute', left: 0, right: 0, top: 0, height: HEIGHT + BELOW, overflow: 'visible' },
   figure: { position: 'absolute', left: 0, top: 0 },
-  edge: { position: 'absolute', top: 0, bottom: 0, width: EDGE },
   grain: { position: 'absolute', left: 0, top: 0, backgroundColor: colors.faint },
   present: { position: 'absolute', left: 0, top: 0, width: PRESENT, height: PRESENT },
 });

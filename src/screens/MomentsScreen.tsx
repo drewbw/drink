@@ -4,7 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SwipePage } from '../components/SwipePage';
-import { ActivityIndicator, Animated, AppState, BackHandler, Linking, Pressable, StyleSheet, Text, View, type FlatListProps } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Easing, BackHandler, Linking, Pressable, StyleSheet, Text, View, type FlatListProps } from 'react-native';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { slideHomeFromMoments } from '../navigation/actions';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -39,6 +39,8 @@ import { FeedPollLayer, PollVotersSheet } from '../components/MomentPollSticker'
 import { FeedStickerLayer } from '../components/MomentStickers';
 import { getMomentStickers, type MomentSticker } from '../lib/momentStickers';
 import { syncMomentWidget } from '../lib/momentWidget';
+import { groupMomentStories, storyStart } from '../lib/momentStories';
+import { MOMENT_DEMO, demoMoments, isDemoMoment } from '../lib/momentDemo';
 import { colors, fonts } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 
@@ -123,9 +125,47 @@ export function MomentsScreen({ navigation, route }: Props) {
   const [height, setHeight] = useState(0);
   const pageGap = 0;
   const pageStride = height + pageGap;
+  const pageStrideRef = useRef(pageStride); pageStrideRef.current = pageStride;
   const pageSeparator = useMemo(() => <View style={{ height: pageGap }} />, [pageGap]);
   const [current, setCurrent] = useState<string | null>(null);
   const currentRef = useRef(current); currentRef.current = current;
+  // Several posts from one person within 10 minutes share one page: dots up top, tap the sides to step through.
+  const stories = useMemo(() => groupMomentStories(mode === 'feed' ? posts : []), [mode, posts]);
+  const pages = mode === 'feed' ? stories.leads : posts;
+  const pagesRef = useRef(pages); pagesRef.current = pages;
+  const [storyIndex, setStoryIndex] = useState<Record<string, number>>({});
+  /** A moment opened from a notification: its page starts on it rather than the first unseen. */
+  const storyTarget = useRef<string | null>(null);
+  const shownIn = useCallback((leadId: string) => {
+    const members = stories.members.get(leadId);
+    if (!members) return undefined;
+    return members[Math.min(members.length - 1, storyIndex[leadId] ?? storyStart(members))];
+  }, [stories, storyIndex]);
+  const currentPostId = current ? shownIn(current)?.id ?? current : null;
+  // The page you land on keeps its starting post, so marking it seen doesn't hop you on to the next unseen one.
+  useEffect(() => {
+    if (!current || storyIndex[current] !== undefined) return;
+    const members = stories.members.get(current);
+    if (!members) return;
+    const target = storyTarget.current ? members.findIndex((post) => post.id === storyTarget.current) : -1;
+    if (target >= 0) storyTarget.current = null;
+    setStoryIndex((value) => ({ ...value, [current]: target >= 0 ? target : storyStart(members) }));
+  }, [current, stories, storyIndex]);
+  const stepStory = useCallback((leadId: string, direction: 1 | -1) => {
+    const members = stories.members.get(leadId);
+    if (!members) return;
+    const at = Math.min(members.length - 1, storyIndex[leadId] ?? storyStart(members));
+    const next = at + direction;
+    if (next >= 0 && next < members.length) {
+      setBurst(null);
+      setStoryIndex((value) => ({ ...value, [leadId]: next }));
+      void Haptics.selectionAsync().catch(() => undefined);
+      return;
+    }
+    // Past either end: on to the next (or back to the previous) page, as WhatsApp does.
+    const page = pagesRef.current.findIndex((post) => post.id === leadId) + direction;
+    if (page >= 0 && page < pagesRef.current.length) list.current?.scrollToOffset({ offset: page * pageStrideRef.current, animated: true });
+  }, [stories, storyIndex]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -153,11 +193,20 @@ export function MomentsScreen({ navigation, route }: Props) {
   const initialPost = useRef(route.params?.postId);
   const handledIntent = useRef<string | null>(null);
   const list = useRef<MomentPagerHandle>(null);
+  // Dev only (see momentDemo): the made-up moments go on top of the feed once it has loaded.
+  const demoAdded = useRef(false);
+  useEffect(() => {
+    if (!MOMENT_DEMO || mode !== 'feed' || loading || demoAdded.current) return;
+    demoAdded.current = true;
+    if (posts.some((post) => isDemoMoment(post.id))) return;
+    setPosts((items) => [...demoMoments(), ...items]);
+    setCurrent(demoMoments()[0].id);
+  }, [mode, loading, posts]);
   const previousStride = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     if (previousStride.current && height && previousStride.current !== pageStride) {
-      const index = Math.max(0, postsRef.current.findIndex((post) => post.id === currentRef.current));
+      const index = Math.max(0, pagesRef.current.findIndex((post) => post.id === currentRef.current));
       list.current?.scrollToOffset({ offset: index * pageStride, animated: false });
     }
     previousStride.current = height ? pageStride : 0;
@@ -179,9 +228,11 @@ export function MomentsScreen({ navigation, route }: Props) {
       // already shows (it used to keep the old baseline and offer the same posts again on the next poll).
       const [page, baseline] = await Promise.all([getMoments(mode, append ? postsRef.current.at(-1) : undefined), append ? null : getMomentSummary().catch(() => null)]);
       let next = page.posts;
+      if (MOMENT_DEMO && mode === 'feed' && !append) next = [...demoMoments(), ...next];
       const target = initialPost.current;
       if (!append && target) {
         initialPost.current = undefined;
+        storyTarget.current = target;
         if (!next.some((post) => post.id === target)) {
           const targeted = await getMoments(mode, undefined, target);
           next = [...targeted.posts, ...next];
@@ -191,9 +242,14 @@ export function MomentsScreen({ navigation, route }: Props) {
       if (!mounted.current || version !== loadVersion.current) return;
       if (baseline) { unseenRef.current = baseline.unseen; publicLatest.current = baseline.public_latest; setSummary(baseline); }
       setPosts((previous) => append ? [...previous, ...next.filter((post) => !previous.some((old) => old.id === post.id))] : next);
-      if (!append) { setCurrent(next[0]?.id ?? null); list.current?.scrollToOffset({ offset: 0, animated: false }); }
+      if (!append) { setStoryIndex({}); setCurrent(next[0]?.id ?? null); list.current?.scrollToOffset({ offset: 0, animated: false }); }
       setMore(page.hasMore);
-    } catch { if (mounted.current && version === loadVersion.current) setFailed(true); }
+    } catch {
+      if (mounted.current && version === loadVersion.current) {
+        setFailed(true);
+        if (MOMENT_DEMO && mode === 'feed' && !append) { const demo = demoMoments(); setPosts(demo); setCurrent(demo[0].id); }
+      }
+    }
     finally { if (mounted.current && version === loadVersion.current) { setLoading(false); setRefreshing(false); loadingPage.current = false; } }
   }, [mode]);
   const refreshRef = useRef(refresh); refreshRef.current = refresh;
@@ -287,7 +343,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     return () => { live = false; unsubscribe?.(); };
   }, [focused, active, loadMeta, loadCommentCounts]);
   // The moment on screen keeps its comment count fresh (others may be commenting on it right now).
-  useEffect(() => { if (current && focused && active) loadCommentCounts([current]); }, [current, focused, active, loadCommentCounts]);
+  useEffect(() => { if (currentPostId && focused && active) loadCommentCounts([currentPostId]); }, [currentPostId, focused, active, loadCommentCounts]);
   // A comment notification opens that moment with its comments showing, once it has loaded.
   const commentIntent = useRef('');
   useEffect(() => {
@@ -349,6 +405,7 @@ export function MomentsScreen({ navigation, route }: Props) {
   }, []);
   /** `keepMedia`: only the counts changed (someone viewed or reacted), so the media already showing stays as it is. */
   const renew = useCallback(async (post: Moment, keepMedia = false) => {
+    if (MOMENT_DEMO && isDemoMoment(post.id)) return;
     try {
       const { posts: renewed } = await getMoments(post.is_mine ? Date.parse(post.expires_at) > Date.now() ? 'mine' : 'archive' : 'friends', undefined, post.id, !keepMedia);
       if (!mounted.current) return;
@@ -405,7 +462,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     } finally { pickingRef.current = false; if (mounted.current) setPicking(false); }
   }, [navigation]);
   const recent = useMemo(() => [...new Set([...(settings?.recent_emoji ?? []), '😂', '🥹', '🔥'])].filter((value) => value !== '❤️').slice(0, 3), [settings?.recent_emoji]);
-  const renderCard = useCallback(({ item }: { item: Moment }) => <MomentCard post={item} height={height} bottomInset={dockClearance} current={current === item.id} active={focused && active && !modalOpen && current === item.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} commentCount={commentCounts[item.id]} onComments={openComments} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} />, [height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, polls, stickers, votePoll, openVoters, commentCounts, openComments]);
+  const renderCard = useCallback(({ item: page }: { item: Moment }) => { const members = stories.members.get(page.id); const item = (members && shownIn(page.id)) || page; return <MomentCard key={item.id} post={item} height={height} bottomInset={dockClearance} current={current === page.id} active={focused && active && !modalOpen && current === page.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} commentCount={commentCounts[item.id]} onComments={openComments} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} story={members ? { index: members.indexOf(item), count: members.length, onStep: (direction) => stepStory(page.id, direction) } : undefined} />; }, [stories, shownIn, stepStory, height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, polls, stickers, votePoll, openVoters, commentCounts, openComments]);
   const immersive = mode === 'feed' || Boolean(archivePost);
   const lastHeaderId = useRef<string | null>(null);
   if (current) lastHeaderId.current = current;
@@ -418,7 +475,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     <StatusBar style={immersive && focused ? "light" : "dark"} />
     <View style={s.feed} onLayout={(event) => setHeight(Math.max(0, Math.round(event.nativeEvent.layout.height)))}>
       {newMoments && mode === 'feed' ? <Pressable accessibilityRole="button" onPress={() => void refresh()} style={[s.newMoments, { top: headerHeight + 14 }]}><Ionicons name="arrow-up" size={13} color={colors.ink} /><Text style={s.newMomentsText}>New moments</Text></Pressable> : null}
-      {height > 0 && posts.length ? (mode === 'library' ? archivePost ? <Animated.View style={{ flex: 1, transform: [{ scale: detailReveal }] }}>{renderCard({ item: archivePost })}</Animated.View> : <MomentGallery topInset={headerHeight} bottomInset={dockClearance} initialOffset={galleryOffset.current} onOffset={rememberGalleryOffset} posts={posts} refreshing={refreshing} onRefresh={() => void refresh()} onMore={() => { if (more) void refresh(true); }} onOpen={(post) => { setCurrent(post.id); setArchivePostId(post.id); }} /> : <MomentFeedPager ref={list} pageHeight={pageStride} ItemSeparatorComponent={pageSeparator} headerHeight={headerHeight} reduced={reduced} enabled={focused && active && !modalOpen} onSwipeStart={beginScroll} data={posts} renderItem={renderCard} keyExtractor={(post) => post.id} contentContainerStyle={{ paddingTop: 0 }} progressViewOffset={headerHeight} bounces={false} overScrollMode="never" showsVerticalScrollIndicator={false} initialNumToRender={2} maxToRenderPerBatch={2} windowSize={5} removeClippedSubviews={false} onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={{ itemVisiblePercentThreshold: 85 }} getItemLayout={(_data, index) => ({ length: height, offset: pageStride * index, index })} onEndReachedThreshold={.6} onEndReached={() => { if (more) void refresh(true); }} refreshing={refreshing} onRefresh={() => void refresh()} ListFooterComponent={loadingPage.current && more ? <ActivityIndicator color="#FFFFFF" style={{ height: 38 }} /> : undefined} />) : loading ? <View style={s.empty}><ActivityIndicator color={immersive ? '#FFFFFF' : colors.ink} /></View> : <View style={s.empty}>
+      {height > 0 && posts.length ? (mode === 'library' ? archivePost ? <Animated.View style={{ flex: 1, transform: [{ scale: detailReveal }] }}>{renderCard({ item: archivePost })}</Animated.View> : <MomentGallery topInset={headerHeight} bottomInset={dockClearance} initialOffset={galleryOffset.current} onOffset={rememberGalleryOffset} posts={posts} refreshing={refreshing} onRefresh={() => void refresh()} onMore={() => { if (more) void refresh(true); }} onOpen={(post) => { setCurrent(post.id); setArchivePostId(post.id); }} /> : <MomentFeedPager ref={list} pageHeight={pageStride} ItemSeparatorComponent={pageSeparator} headerHeight={headerHeight} reduced={reduced} enabled={focused && active && !modalOpen} onSwipeStart={beginScroll} data={pages} renderItem={renderCard} keyExtractor={(post) => post.id} contentContainerStyle={{ paddingTop: 0 }} progressViewOffset={headerHeight} bounces={false} overScrollMode="never" showsVerticalScrollIndicator={false} initialNumToRender={2} maxToRenderPerBatch={2} windowSize={5} removeClippedSubviews={false} onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={{ itemVisiblePercentThreshold: 85 }} getItemLayout={(_data, index) => ({ length: height, offset: pageStride * index, index })} onEndReachedThreshold={.6} onEndReached={() => { if (more) void refresh(true); }} refreshing={refreshing} onRefresh={() => void refresh()} ListFooterComponent={loadingPage.current && more ? <ActivityIndicator color="#FFFFFF" style={{ height: 38 }} /> : undefined} />) : loading ? <View style={s.empty}><ActivityIndicator color={immersive ? '#FFFFFF' : colors.ink} /></View> : <View style={s.empty}>
         {failed ? <><Ionicons name="cloud-offline-outline" size={36} color="#BDBDB5" /><Text style={s.emptyTitle}>Couldn’t load moments</Text><Pressable accessibilityRole="button" onPress={() => void refresh()} style={s.emptyAction}><Text style={[s.emptyActionText, immersive && { color: '#FFFFFF' }]}>Retry</Text><Ionicons name="refresh-outline" size={18} color={immersive ? '#FFFFFF' : colors.ink} /></Pressable></> : <MomentEmptyActions dark={immersive} reduced={reduced} busy={picking} onUpload={() => void uploadFromLibrary()} onCamera={() => navigation.navigate('MomentCamera')} />}
       </View>}
     </View>
@@ -459,11 +516,34 @@ export function MomentsScreen({ navigation, route }: Props) {
 function Option({ icon, title, disabled, onPress }: { icon: keyof typeof Ionicons.glyphMap; title: string; disabled: boolean; onPress: () => void }) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={s.option}><Ionicons name={icon} size={19} color={colors.muted} /><Text style={s.optionText}>{title}</Text></Pressable>;
 }
-type CardProps = { post: Moment; height: number; bottomInset: number; current: boolean; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; commentCount?: number; onComments: (post: Moment) => void; poll?: MomentPoll; stickers?: MomentSticker[]; onVote: (post: Moment, choice: number) => void; onVoters: (post: Moment) => void };
+type CardProps = { post: Moment; height: number; bottomInset: number; current: boolean; active: boolean; recent: string[]; onReaction: (post: Moment, emoji: string | null, origin?: BurstOrigin, heroAt?: BurstOrigin) => void; onEmoji: (post: Moment) => void; onActivity: (post: Moment) => void; onSeen: (id: string) => void; onRenew: (post: Moment) => void; onProfile: (post: Moment) => void; onOptions: (post: Moment) => void; commentCount?: number; onComments: (post: Moment) => void; poll?: MomentPoll; stickers?: MomentSticker[]; onVote: (post: Moment, choice: number) => void; onVoters: (post: Moment) => void; story?: { index: number; count: number; onStep: (direction: 1 | -1) => void } };
 /** Media aspect ratios already measured this session, keyed by the stored media file. */
 const MEDIA_ASPECTS = new Map<string, number>();
 const MAX_MEDIA_RENEWALS = 3;
-const MomentCard = memo(function MomentCard({ post, height, bottomInset, current, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, commentCount, onComments, poll, stickers, onVote, onVoters }: CardProps) {
+/** How long a photo in a group stays up before the next one, as on WhatsApp. Videos stay for their length. */
+const STORY_PHOTO_SECONDS = 5;
+/** A group's dots: the one showing stretches into a pill that fills while it counts down, then moves on. */
+function StoryDots({ index, count, top, running, seconds, reduced, onDone }: { index: number; count: number; top: number; running: boolean; seconds: number; reduced: boolean; onDone: () => void }) {
+  const progress = useRef(new Animated.Value(0)).current;
+  const done = useRef(0);
+  const doneRef = useRef(onDone); doneRef.current = onDone;
+  useEffect(() => { progress.setValue(0); done.current = 0; }, [index, progress]);
+  useEffect(() => {
+    if (!running) return;
+    // Picks up where it stopped (a sheet opened, the app went away, the video was paused).
+    let from = 0;
+    progress.stopAnimation((value) => { from = value; });
+    const run = Animated.timing(progress, { toValue: 1, duration: Math.max(0, (1 - from) * seconds * 1000), easing: Easing.linear, useNativeDriver: false });
+    run.start(({ finished }) => { if (finished && done.current++ === 0) doneRef.current(); });
+    return () => run.stop();
+  }, [running, seconds, progress]);
+  return <View pointerEvents="none" accessibilityLabel={`Moment ${index + 1} of ${count}`} style={[s.storyDots, { top }]}>
+    {Array.from({ length: count }, (_, at) => at === index
+      ? <View key={at} style={[s.storyDot, s.storyPill]}>{reduced ? <View style={[s.storyFill, { width: '100%' }]} /> : <Animated.View style={[s.storyFill, { width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} />}</View>
+      : <View key={at} style={[s.storyDot, at < index && s.storyDotOn]} />)}
+  </View>;
+}
+const MomentCard = memo(function MomentCard({ post, height, bottomInset, current, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, commentCount, onComments, poll, stickers, onVote, onVoters, story }: CardProps) {
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 48;
   const [loaded, setLoaded] = useState(false);
@@ -494,21 +574,33 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, current
   const [aspect, setAspectState] = useState<number | null>(() => MEDIA_ASPECTS.get(post.media_path) ?? null);
   const setAspect = useCallback((ratio: number) => { MEDIA_ASPECTS.set(post.media_path, ratio); setAspectState(ratio); }, [post.media_path]);
   const [footerHeight, setFooterHeight] = useState(0);
+  const [videoPaused, setVideoPaused] = useState(false);
+  // Holding a side of a group pauses its countdown; letting go carries on without stepping.
+  const [held, setHeld] = useState(false);
+  const hold = { onPressIn: () => setHeld(true), onPressOut: () => setHeld(false), onLongPress: () => undefined, delayLongPress: 250 };
+  const reduced = useReducedMotion();
   useEffect(() => { setAspectState(MEDIA_ASPECTS.get(post.media_path) ?? null); }, [post.id, post.media_path]);
   const fullBleed = aspect !== null && aspect >= .42 && aspect <= .62;
   return <View style={[s.page, { height }]}>
     <View style={s.card}>
       {/* Held back until its shape is known, so the frame settles before anything is visible. */}
       <View style={[s.mediaFrame, fullBleed ? s.mediaFull : { top: headerHeight, bottom: footerHeight }, aspect === null && !loaded && s.mediaPending]}>
-        <MomentMedia uri={post.media_url} thumbnail={post.thumbnail_url} cacheKey={post.media_path} thumbnailKey={post.thumbnail_path} current={current} kind={post.kind} active={active} fit={fullBleed ? 'cover' : 'contain'} onAspect={setAspect} controlsTop={fullBleed ? headerHeight + 8 : 8} onReady={ready} onError={failed} />
+        <MomentMedia uri={post.media_url} thumbnail={post.thumbnail_url} cacheKey={post.media_path} thumbnailKey={post.thumbnail_path} current={current} kind={post.kind} active={active} fit={fullBleed ? 'cover' : 'contain'} onAspect={setAspect} controlsTop={fullBleed ? headerHeight + 8 : 8} onReady={ready} onError={failed} onPaused={setVideoPaused} />
       </View>
       {fullBleed ? <>
         <LinearGradient pointerEvents="none" colors={['#00000073', '#00000000']} style={[s.fadeTop, { height: headerHeight + 56 }]} />
         <LinearGradient pointerEvents="none" colors={['#00000000', '#0000008C']} style={[s.fadeBottom, { height: footerHeight + 90 }]} />
       </> : null}
+      {story ? <StoryDots index={story.index} count={story.count} top={headerHeight + 12} reduced={reduced}
+        running={active && loaded && !videoPaused && !held} seconds={post.kind === 'video' && post.duration > 0 ? Math.min(30, Math.max(3, post.duration)) : STORY_PHOTO_SECONDS}
+        onDone={() => story.onStep(1)} /> : null}
       <View pointerEvents="box-none" style={[s.senderBand, { height: headerHeight, paddingTop: insets.top + 3 }]}><MomentAuthor post={post} onPress={() => onProfile(post)} /></View>
       <View pointerEvents="box-none" style={s.stage}>
         {post.kind === 'photo' ? <Pressable accessibilityLabel="Double tap to send a heart" onPress={(event) => { const now = Date.now(); const at = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }; if (now - lastTap.current < 300 && post.can_react) onReaction(post, '❤️', at, at); lastTap.current = now; }} style={StyleSheet.absoluteFill} /> : null}
+        {story ? <>
+          <Pressable accessibilityRole="button" accessibilityLabel="Previous moment" {...hold} onPress={() => story.onStep(-1)} style={[s.storyTap, { left: 0 }]} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Next moment" {...hold} onPress={() => story.onStep(1)} style={[s.storyTap, { right: 0 }]} />
+        </> : null}
         <View pointerEvents="box-none" style={s.reactions}>
           {!post.is_mine && post.can_react ? <>
             <ReactionButton label={post.my_reaction === '❤️' ? 'Remove heart reaction' : 'Send heart reaction'} selected={post.my_reaction === '❤️'} onPress={(at) => onReaction(post, post.my_reaction === '❤️' ? null : '❤️', at)}>
@@ -632,6 +724,12 @@ const s = StyleSheet.create({
   newMoments: { position: 'absolute', top: 14, alignSelf: 'center', zIndex: 5, backgroundColor: '#FFFFFF', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 6, elevation: 3 },
   newMomentsText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
   page: { width: '100%' },
+  storyDots: { position: 'absolute', left: 0, right: 0, zIndex: 2, flexDirection: 'row', gap: 5, paddingHorizontal: 10 },
+  storyDot: { flex: 1, height: 5, borderRadius: 999, backgroundColor: '#FFFFFF59' },
+  storyDotOn: { backgroundColor: '#FFFFFF' },
+  storyPill: { overflow: 'hidden' },
+  storyFill: { height: '100%', borderRadius: 999, backgroundColor: '#FFFFFF' },
+  storyTap: { position: 'absolute', top: 0, bottom: 0, width: '30%' },
   card: { flex: 1, overflow: 'hidden', backgroundColor: INK },
   stage: { flex: 1, minHeight: 0 },
   mediaFrame: { position: 'absolute', left: 0, right: 0 }, mediaPending: { opacity: 0 },

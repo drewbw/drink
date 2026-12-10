@@ -1152,7 +1152,7 @@ async function test(name, run) {
     await act(async () => featureRequest.props.onPress());
     assert.deepEqual(opened, ['mailto:support.drink2@gmail.com']);
     await act(async () => tree.unmount());
-    for (const [eventTotal, friendTotal, expected] of [[6, 1, true], [5, 1, false], [6, 0, false]]) {
+    for (const [eventTotal, friendTotal, expected] of [[5, 1, true], [4, 1, false], [5, 0, false]]) {
       events = eventTotal; friends = friendTotal;
       await act(async () => { tree = create(React.createElement(ProfileScreen, { navigation: {}, route: {} })); await pause(5); });
       assert.equal(hasBadge(), expected);

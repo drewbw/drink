@@ -13,13 +13,14 @@ async function render(path = "/") {
   );
 }
 
-test("renders the DRINK2 download experience", async () => {
+test("renders the drink2 homepage", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   const html = await response.text();
-  assert.match(html, /<title>DRINK2 — The night is on!<\/title>/);
-  assert.match(html, /THE NIGHT IS YOURS/);
-  assert.match(html, /GOOD NIGHTS HAPPEN TOGETHER/);
+  assert.match(html, /<title>drink2 — The night, together.<\/title>/);
+  assert.match(html, /The night,/);
+  assert.match(html, /Every drink,/);
+  assert.match(html, /No app\?/);
   assert.match(html, /Google Play/);
   assert.match(html, /href="\/privacy"/);
   assert.match(html, /href="\/terms"/);

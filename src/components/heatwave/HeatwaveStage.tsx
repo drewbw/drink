@@ -4,6 +4,17 @@ import { useEffect, useRef, useState } from 'react';
 import type { DOMProps } from 'expo/dom';
 
 import Heatwave, { type HeatwaveProps } from './Heatwave';
+import { drawShareStory, type ShareStory } from './shareStory';
+
+// Heatwave draws with WebGL, which blanks a canvas's picture as soon as each frame is shown, so the share story
+// could only copy the heat at an exact moment (and found nothing at any other). This page asks every WebGL context
+// to keep its last frame instead; Heatwave itself is untouched.
+if (typeof HTMLCanvasElement !== 'undefined') {
+  const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, type: string, options?: Record<string, unknown>) => RenderingContext | null;
+  (HTMLCanvasElement.prototype as unknown as { getContext: typeof getContext }).getContext = function keepFrames(this: HTMLCanvasElement, type: string, options?: Record<string, unknown>) {
+    return getContext.call(this, type, type === 'webgl2' || type === 'webgl' ? { ...options, preserveDrawingBuffer: true } : options);
+  };
+}
 import './HeatwaveStage.css';
 
 /**
@@ -24,7 +35,7 @@ type Frame = { left: number; top: number; width: number; height: number };
  * Heatwave sizes its arcs to its box, so a box smaller than the page, or off its edge, frames the heat: a fan
  * rising from the middle, a glow in a corner. The component's own `fade` melts the box's edges away.
  */
-export type HeatwaveWave = Pick<HeatwaveProps, 'colors' | 'source' | 'tilt' | 'spacing' | 'spread' | 'stretch' | 'sharpness' | 'heat' | 'fill' | 'haze' | 'grain' | 'fade' | 'speed'> & {
+export type HeatwaveWave = Pick<HeatwaveProps, 'colors' | 'source' | 'tilt' | 'spacing' | 'spread' | 'stretch' | 'sharpness' | 'heat' | 'fill' | 'haze' | 'grain' | 'fade' | 'speed' | 'intro'> & {
   /** The box, as fractions of the page (it may run off the edges). The whole page when left out. */
   frame?: Frame;
 };
@@ -49,12 +60,16 @@ type Props = {
   onShot?: (image: string | null) => Promise<void>;
   /** Strength of the film grain over the page, 0 (none) to 1. */
   filmGrain?: number;
+  /** The recap's share story: bump `storyRequest` to have it drawn over the heat on screen, handed to `onStory`. */
+  story?: ShareStory;
+  storyRequest?: number;
+  onStory?: (image: string | null) => Promise<void>;
   dom?: DOMProps;
 };
 
 const SWAP_MS = 900;
 
-export default function HeatwaveStage({ look, lookKey, backgroundColor, paused = false, pulse = 0, shot = 0, filmGrain = 0, onHold, onTap, onPull, onShot }: Props) {
+export default function HeatwaveStage({ look, lookKey, backgroundColor, paused = false, pulse = 0, shot = 0, filmGrain = 0, story, storyRequest = 0, onStory, onHold, onTap, onPull, onShot }: Props) {
   // A tile of noise, made once: each pixel black or white at a random strength.
   const [noise, setNoise] = useState<string | null>(null);
   useEffect(() => {
@@ -86,8 +101,8 @@ export default function HeatwaveStage({ look, lookKey, backgroundColor, paused =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lookKey]);
 
-  const handlers = useRef({ onHold, onTap, onPull, onShot });
-  handlers.current = { onHold, onTap, onPull, onShot };
+  const handlers = useRef({ onHold, onTap, onPull, onShot, onStory });
+  handlers.current = { onHold, onTap, onPull, onShot, onStory };
 
   // The same touches Heatwave is listening to, read as story gestures for the app.
   useEffect(() => {
@@ -144,6 +159,28 @@ export default function HeatwaveStage({ look, lookKey, backgroundColor, paused =
     });
     return () => cancelAnimationFrame(frame);
   }, [shot]);
+
+  // Development only: lets a browser test call the composer on this exact page.
+  useEffect(() => { if (__DEV__) (window as unknown as { __drawShareStory?: typeof drawShareStory }).__drawShareStory = drawShareStory; }, []);
+  // The share story, drawn from the newest layer's heat straight after Heatwave has drawn it (a WebGL canvas is
+  // blank once the frame is presented), then the grid and type over it.
+  const storyRef = useRef(story);
+  storyRef.current = story;
+  const drawn = useRef(storyRequest);
+  useEffect(() => {
+    if (storyRequest === drawn.current || !storyRef.current) return;
+    drawn.current = storyRequest;
+    let cancelled = false;
+    const frame = requestAnimationFrame(() => {
+      const layers = document.querySelectorAll('.heatwave-stage-layer');
+      const top = layers[layers.length - 1];
+      const canvases = top ? Array.from(top.querySelectorAll<HTMLCanvasElement>('canvas.heatwave-canvas')) : [];
+      void drawShareStory(storyRef.current!, canvases)
+        .then((image) => { if (!cancelled) void handlers.current.onStory?.(image); })
+        .catch(() => { if (!cancelled) void handlers.current.onStory?.(null); });
+    });
+    return () => { cancelled = true; cancelAnimationFrame(frame); };
+  }, [storyRequest]);
 
   return <div className="heatwave-stage" style={{ background: layers[0].look.backgroundColor ?? backgroundColor }}>
     {layers.map((layer) => <div key={layer.id} className="heatwave-stage-layer" style={{ background: layer.look.backgroundColor ?? backgroundColor }}>

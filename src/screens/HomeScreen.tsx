@@ -1,5 +1,5 @@
 import { ProfileAvatar } from '../components/ProfileAvatar';
-import { SantaHat, isChristmasSeason } from '../components/SantaHat';
+import { SantaHat, isChristmasSeason, santaHatOn } from '../components/SantaHat';
 import { SantaSleigh } from '../components/SantaSleigh';
 import { HomeUpdateBanner } from '../components/HomeUpdateBanner';
 import { NavSlider, pointNavSlider } from '../components/NavSlider';
@@ -157,8 +157,16 @@ function HomeContent({ navigation }: Props) {
   const [recap, setRecap] = useState(() => recapYear());
   const openRecap = useCallback(() => navigation.navigate('Recap'), [navigation]);
   const [salutation] = useMemo(() => greeting(new Date().getHours()), []);
+  // The greeting stays centred while the floating cards fit in the space beneath it. When they would reach it
+  // (a live event on top of the recap card, say), the greeting rises to sit just above them instead.
+  const [areaHeight, setAreaHeight] = useState(0);
+  const [greetingHeight, setGreetingHeight] = useState(0);
+  const [stackHeight, setStackHeight] = useState(0);
+  const lift = greetingHeight > 0 && stackHeight + 16 > (areaHeight - greetingHeight) / 2;
   const festive = useMemo(() => isChristmasSeason(), []);
   const titleSize = Math.min(48, Math.max(28, 48 * (width - 48) / 342));
+  // The Santa hat sits on the greeting's first letter, sized and placed from that letter's shape.
+  const hat = santaHatOn(salutation[0] ?? 'G', titleSize, Math.ceil(titleSize * 1.2));
   const today = useMemo(() => new Intl.DateTimeFormat('en-NZ', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()), []);
 
   const load = useCallback(async () => {
@@ -217,26 +225,36 @@ function HomeContent({ navigation }: Props) {
   return <GestureHandlerRootView style={styles.swipeBackdrop}><GestureDetector gesture={swipe}><Reanimated.View collapsable={false} style={[styles.swipeCard, cardStyle]}><SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <View style={styles.page}>
     <Entrance fade={false} delay={30}><View style={styles.header}><View style={styles.headerSide}><Text style={styles.wordmark}>drink2</Text></View><NavSlider page="Home" onSelect={(page) => { if (page === 'Mix') navigation.navigate('MyBar', { swipe: false }); else if (page === 'Moments') navigation.navigate('Moments'); }} /><View style={[styles.headerSide, styles.headerSideRight]}><View style={styles.headerIcons}>{platinumMember ? <SpringPressable accessibilityRole="button" accessibilityLabel="Leaderboard" onPress={() => navigation.navigate('Leaderboard')} hitSlop={{ left: 10, right: 10 }} style={styles.headerIcon}><WiggleIcon color={colors.ink} name="podium-outline" size={22} /></SpringPressable> : null}<SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={1} style={styles.avatar}><ProfileAvatar name={firstName} uri={avatarUrl} size={38} inverse /></SpringPressable></View></View></View></Entrance>
-    <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
+    <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroller} contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
     <HomeUpdateBanner />
 
     {loadError ? <SpringPressable onPress={() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }} style={{ paddingVertical: 14 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }}>Couldn’t refresh everything. Tap to retry.</Text></SpringPressable> : null}
-    <View style={styles.welcomeArea}>
+    <View onLayout={(e) => setAreaHeight(e.nativeEvent.layout.height)} style={[styles.welcomeArea, lift && { justifyContent: 'flex-end', paddingBottom: stackHeight + 16 }]}>
+      <View onLayout={(e) => setGreetingHeight(e.nativeEvent.layout.height)}>
       {/* The greeting glides to its new centre when a live event or alert arrives, instead of jumping. */}
-      <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80} style={styles.dateRow}><Text style={styles.date}>{today.toUpperCase()}</Text><HomeMarketChip member={platinumMember} onPress={() => navigation.navigate('PriceMarket')} /></Entrance><View><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} />{festive && nameReady ? <Entrance delay={1_250} distance={10} style={{ position: 'absolute', left: -titleSize * .14, top: -titleSize * .2 }}><SantaHat rotate={-12} size={Math.round(titleSize * .7)} style={{ position: 'relative' }} /></Entrance> : null}</View></MotionSurface>
+      <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80} style={styles.dateRow}><Text style={styles.date}>{today.toUpperCase()}</Text><HomeMarketChip member={platinumMember} onPress={() => navigation.navigate('PriceMarket')} /></Entrance><View><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} />{festive && nameReady ? <Entrance delay={1_250} distance={10} style={{ position: 'absolute', left: hat.left, top: hat.top }}><SantaHat size={hat.size} style={{ position: 'relative' }} /></Entrance> : null}</View></MotionSurface>
       <HomePriorityAlerts availableHeight={Infinity} invitations={requests} responding={responding} onInvite={answer} onProfile={(profileId) => navigation.navigate('Profile', { profileId })} onOpen={(destination) => { if (destination.screen === 'EventDetails') navigation.navigate('EventDetails', { eventId: destination.eventId, openTab: destination.openTab, notificationRequestId: destination.notificationRequestId }); else if (destination.screen === 'EventWrapped') navigation.navigate('EventWrapped', { eventId: destination.eventId }); else if (destination.screen === 'CrashPad') navigation.navigate('CrashPad', { eventId: destination.eventId }); else if (destination.screen === 'DrinkRequest') navigation.navigate('DrinkRequest', { eventId: destination.eventId, eventTitle: destination.eventTitle, roundId: destination.roundId }); else if (destination.screen === 'Friends') navigation.navigate('Friends'); }} />
+      </View>
     </View>
-    {recap ? <Entrance delay={200} distance={20} style={styles.liveWrap}><RecapHomeCard year={recap} navigation={navigation} onPress={openRecap} /></Entrance> : null}
-    {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
-      <LiveEventCard event={activeEvent} onPress={() => navigation.navigate('EventDetails', { eventId: activeEvent.id })} />
-    </Entrance> : null}
-    <CrashPadHomeCards />
-
-    {festive ? <SantaSleigh /> : null}
-    <Entrance fade={false} delay={260} distance={22} style={styles.actions}>
-      <EventButton dark icon="enter-outline" label="Join an event" onPress={() => navigation.navigate('JoinEvent')} />
-      <EventButton icon="add-outline" label="Create an event" onPress={() => navigation.navigate('CreateEvent')} />
-    </Entrance>
+    <View>
+      {/* Everything that comes and goes (a live event, stayovers, the sleigh, the recap card) floats in a stack just
+          above Join an event, over the space under the greeting. It takes no room in the layout, so the greeting
+          always sits exactly where it does on a plain Home screen. It is layered above the buttons, so the sleigh's
+          present falls in front of them (it never takes their taps: only its cards are pressable). */}
+      <View onLayout={(e) => setStackHeight(e.nativeEvent.layout.height)} pointerEvents="box-none" style={styles.floating}>
+        {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
+          <LiveEventCard event={activeEvent} onPress={() => navigation.navigate('EventDetails', { eventId: activeEvent.id })} />
+        </Entrance> : null}
+        <CrashPadHomeCards />
+        {/* The sleigh's present falls past the recap card (its 132pt and margins) and in front of Join and Create. */}
+        {festive ? <SantaSleigh dropBelow={recap ? 132 + 4 : 0} /> : null}
+        {recap ? <Entrance delay={240} distance={20} style={styles.recapWrap}><RecapHomeCard year={recap} navigation={navigation} onPress={openRecap} /></Entrance> : null}
+      </View>
+      <Entrance fade={false} delay={260} distance={22} style={styles.actions}>
+        <EventButton dark icon="enter-outline" label="Join an event" onPress={() => navigation.navigate('JoinEvent')} />
+        <EventButton icon="add-outline" label="Create an event" onPress={() => navigation.navigate('CreateEvent')} />
+      </Entrance>
+    </View>
     </ScrollView>
     </View>
     <VerifiedCelebration userId={verifiedStats?.userId} events={verifiedStats?.events ?? null} friends={verifiedStats?.friends ?? null} onViewProfile={() => navigation.navigate('Profile')} />
@@ -343,13 +361,15 @@ const styles = StyleSheet.create({
   // drink2 on the left, the page slider dead centre, your icons on the right (the two sides share the width equally).
   headerSide: { flex: 1, flexDirection: 'row', alignItems: 'center' }, headerSideRight: { justifyContent: 'flex-end' }, headerIcon: { height: 44, alignItems: 'center', justifyContent: 'center' },
   avatar: { width: 38, height: 38, borderRadius: 13.3, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent' }, avatarImage: { width: '100%', height: '100%' }, avatarText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
-  homeContent: { flexGrow: 1 }, welcomeArea: { flexGrow: 1, justifyContent: 'center', paddingVertical: 18 }, welcome: { paddingBottom: 8, flexShrink: 0 }, dateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }, date: { flexShrink: 1, color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 48, lineHeight: 67, letterSpacing: -2.5 },
+  // The scroller spans the full screen width and keeps the page's 24pt margins inside it: Android clips a scroll
+  // view's children to its edges, so anything that overhangs the text (the Santa hat's pompom) can draw into the margin.
+  scroller: { flex: 1, marginHorizontal: -24 }, homeContent: { flexGrow: 1, paddingHorizontal: 24 }, welcomeArea: { flexGrow: 1, justifyContent: 'center', paddingVertical: 18 }, welcome: { paddingBottom: 8, flexShrink: 0 }, dateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }, date: { flexShrink: 1, color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 48, lineHeight: 67, letterSpacing: -2.5 },
   actions: { gap: 8 },
   invitation: { backgroundColor: colors.surface, padding: 16, borderRadius: 19, marginBottom: 12 }, invitationTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, invitationBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, marginTop: 6 }, invitationActions: { flexDirection: 'row', gap: 8, marginTop: 12 }, declineInvite: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }, acceptInvite: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, invitationActionText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11 }, acceptInviteText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },
   page: { flex: 1, minHeight: 0, paddingBottom: 8 },
   // Flat and edge to edge at all times: the page beside it moves, Home only drifts and dims behind it.
   swipeBackdrop: { flex: 1, backgroundColor: colors.canvas }, swipeCard: { flex: 1, backgroundColor: colors.canvas }, strip: { flex: 1, overflow: 'hidden' }, panel: { backgroundColor: colors.canvas },
-  liveWrap: { marginBottom: 10 },
+  liveWrap: { marginBottom: 10 }, floating: { position: 'absolute', left: 0, right: 0, bottom: '100%', paddingBottom: 8, zIndex: 3 }, recapWrap: { marginTop: 2, marginBottom: 2 },
   eventButton: { minHeight: 74, borderRadius: 22, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface }, eventButtonDark: { backgroundColor: colors.ink }, eventIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, eventIconDark: { backgroundColor: colors.inverse }, eventButtonText: { flex: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, marginLeft: 12 }, eventButtonTextDark: { color: colors.inverse },
   backdrop: { flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, requestCard: { width: '100%', borderRadius: 28, padding: 24, backgroundColor: colors.canvas }, requestIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, requestLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3, marginTop: 20 }, requestTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 41, letterSpacing: -1.2, marginTop: 8 }, requestBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 8 }, requestActions: { flexDirection: 'row', gap: 8, marginTop: 22 }, noButton: { flex: 1, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }, noText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, yesButton: { flex: 1.4, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, yesText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
 });

@@ -2,9 +2,9 @@ import Svg, { Path } from 'react-native-svg';
 
 export const VERIFIED_BADGE_SIZE = 21;
 
-/** The blue tick: more than five events and at least one friend. */
+/** The blue tick: five events or more and at least one friend (the database's list_verified_profiles applies the same rule). */
 export function isVerifiedMember(events: number, friends: number) {
-  return friends >= 1 && events > 5;
+  return friends >= 1 && events >= 5;
 }
 
 export function VerifiedBadge({ size = VERIFIED_BADGE_SIZE }: { size?: number }) {

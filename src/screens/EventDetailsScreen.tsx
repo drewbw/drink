@@ -11,6 +11,8 @@ import { VEnergyCan } from '../components/VEnergyCan';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { EventMeSheet } from '../components/EventMeSheet';
 import { GuestOrderCard } from '../components/GuestOrderCard';
+import { CocktailArtwork } from '../components/DrinkArtwork';
+import { CoffeeCup } from '../components/CoffeeMenu';
 import { AutoStockControl } from '../components/AutoStockControl';
 import { getStockSettings, type StockSettings } from '../lib/stockAutomation';
 import { InlineEventGallery } from '../components/InlineEventGallery';
@@ -794,8 +796,73 @@ function PulseDot() {
   return <Animated.View style={[styles.comingPip, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [.28, 1] }), transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [.8, 1.15] }) }] }]} />;
 }
 
+/** The guest's open order: what it is, where it's up to, who has it, and the two things they can do. */
+function IncomingOrderCard({ order, nudged, nudging, onNudge, onCancel }: { order: DrinkRequest; nudged: boolean; nudging: boolean; onNudge: () => void; onCancel: () => void }) {
+  // "12m" is worked out at render time, so tick over on a slow clock while the card is up.
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setClock((value) => value + 1), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const coffee = !order.alcohol && !order.mixer && /(?:^|\n)Coffee: /.test(order.notes ?? '');
+  const spec = coffee ? order.notes?.match(/(?:^|\n)Coffee: ([^\n]+)/)?.[1] : drinkSpec(order);
+  const pickup = order.fulfilment_mode === 'pickup';
+  const queued = order.assigned_bartender_name === 'Event bar';
+  const wait = formatWait(order.created_at);
+  return <View style={styles.incoming}>
+    <View style={styles.incomingHead}>
+      <View style={styles.comingHead}><PulseDot /><Text style={styles.comingKicker}>BEING MADE NOW</Text></View>
+      <Text style={styles.incomingWait}>{wait === 'now' ? 'Just now' : `${wait} ago`}</Text>
+    </View>
+
+    <View style={styles.incomingMain}>
+      <View style={styles.incomingArt}>{coffee
+        ? <CoffeeCup liquid="#C9A27E" shape={/iced/i.test(order.drink_name) ? 'glass' : /espresso|macchiato|piccolo|cortado/i.test(order.drink_name) ? 'small' : 'cup'} milky={!/black|espresso|americano/i.test(order.drink_name)} height={62} />
+        : <CocktailArtwork name={order.drink_name} tint="#C69A59" height={62} ice={!/beer|wine|cider/i.test(order.drink_name)} />}</View>
+      <View style={styles.incomingCopy}>
+        <Text numberOfLines={2} style={styles.incomingName}>{order.drink_name}</Text>
+        <Text numberOfLines={1} style={styles.incomingSpec}>{[spec, pickup ? 'Pick up' : 'Delivered to you'].filter(Boolean).join('  ·  ')}</Text>
+      </View>
+    </View>
+
+    <View accessible accessibilityLabel="Order progress: ordered, now being made, not ready yet" style={styles.tracker}>
+      <View style={styles.trackerLine}>
+        <View style={[styles.trackerNode, styles.trackerNodeDone]}><Ionicons name="checkmark" size={10} color={colors.inverse} /></View>
+        <View style={[styles.trackerSegment, styles.trackerSegmentDone]} />
+        <View style={[styles.trackerNode, styles.trackerNodeNow]}><PulseDot /></View>
+        <SweepBar style={styles.trackerSegment} />
+        <View style={styles.trackerNode} />
+      </View>
+      <View style={styles.trackerLabels}>
+        <Text style={[styles.trackerLabel, styles.trackerLabelOn]}>Ordered</Text>
+        <Text style={[styles.trackerLabel, styles.trackerLabelOn, styles.trackerLabelMid]}>Making</Text>
+        <Text style={[styles.trackerLabel, styles.trackerLabelEnd]}>{pickup ? 'Ready' : 'Delivered'}</Text>
+      </View>
+    </View>
+
+    <View style={styles.incomingBy}>
+      {queued
+        ? <View style={styles.incomingQueueIcon}><Ionicons name="time-outline" size={15} color={colors.ink} /></View>
+        : <ProfileAvatar name={order.assigned_bartender_name} size={30} round />}
+      <Text numberOfLines={1} style={styles.incomingByText}>{queued ? 'In the bar queue, next free bartender' : <><Text style={styles.incomingByName}>{order.assigned_bartender_name}</Text> is making it</>}</Text>
+    </View>
+
+    <View style={styles.incomingActions}>
+      <SpringPressable containerStyle={styles.comingActionWrap} disabled={nudging || nudged} onPress={onNudge} style={[styles.nudge, (nudging || nudged) && styles.nudgeDone]}>
+        {nudging ? <ActivityIndicator color={colors.inverse} /> : <>{nudged
+          // Plain icon: the press wiggle is cut off mid-turn when the spinner swaps in, and would leave the tick tilted.
+          ? <Ionicons color={colors.inverse} name="checkmark" size={16} />
+          : <WiggleIcon color={colors.inverse} name="flash" size={15} />}<Text style={styles.nudgeText}>{nudged ? 'Nudged' : 'Hurry them up'}</Text></>}
+      </SpringPressable>
+      <SpringPressable accessibilityLabel="Cancel this order" onPress={onCancel} style={styles.cancelOrderButton}>
+        <Text style={styles.cancelOrderButtonText}>Cancel</Text>
+      </SpringPressable>
+    </View>
+  </View>;
+}
+
 /** An indeterminate sweep — progress you can feel without pretending to know how long it takes. */
-function SweepBar() {
+function SweepBar({ style }: { style?: object }) {
   const active = useAmbientMotion();
   const [width, setWidth] = useState(0);
   const sweep = useRef(new Animated.Value(0)).current;
@@ -805,7 +872,7 @@ function SweepBar() {
     loop.start();
     return () => loop.stop();
   }, [active, sweep, width]);
-  return <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.sweepTrack}>
+  return <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={[styles.sweepTrack, style]}>
     {width ? <Animated.View style={[styles.sweepFill, { width: width * .38, transform: [{ translateX: sweep.interpolate({ inputRange: [0, 1], outputRange: [-width * .38, width] }) }] }]} /> : null}
   </View>;
 }
@@ -827,22 +894,9 @@ function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, can
         <Text style={styles.landedDrink}>{delivered.drink}</Text>
         <Text style={styles.landedWord}>{delivered.pickup ? 'Ready for collection' : 'Delivered'}</Text>
       </View>
-    </Entrance> : live && incoming ? <>
-      <View style={[styles.hero, styles.comingHero]}>
-        <View style={styles.comingHead}><PulseDot /><Text style={styles.comingKicker}>BEING MADE NOW</Text></View>
-        <Text style={styles.heroHeadline}>{incoming.drink_name}</Text>
-        <Text style={styles.heroBody}>{incoming.assigned_bartender_name === 'Event bar' ? 'Sitting in the bar queue' : `${incoming.assigned_bartender_name} is on it`} · {formatWait(incoming.created_at) === 'now' ? 'ordered just now' : `ordered ${formatWait(incoming.created_at)} ago`}</Text>
-        <SweepBar />
-      </View>
-      <View style={styles.comingActions}>
-        <SpringPressable containerStyle={styles.comingActionWrap} disabled={nudging || nudged} onPress={onNudge} style={[styles.nudge, (nudging || nudged) && styles.nudgeDone]}>
-          {nudging ? <ActivityIndicator color={colors.inverse} /> : <><WiggleIcon color={colors.inverse} name={nudged ? 'checkmark' : 'flash'} size={16} /><Text style={styles.nudgeText}>{nudged ? 'Nudged' : 'Hurry them up'}</Text></>}
-        </SpringPressable>
-        <SpringPressable containerStyle={styles.comingActionWrap} onPress={onCancelOrder} style={styles.cancelOrderButton}>
-          <Text style={styles.cancelOrderButtonText}>Cancel order</Text>
-        </SpringPressable>
-      </View>
-    </> : live ? <>
+    </Entrance> : live && incoming ? <Entrance key={incoming.request_id} distance={10} duration={380}>
+      <IncomingOrderCard nudged={nudged} nudging={nudging} onCancel={onCancelOrder} onNudge={onNudge} order={incoming} />
+    </Entrance> : live ? <>
       <View style={styles.hero}>
         <Text style={styles.heroHeadline}>{ordering ? `What are you\ndrinking?` : needsStock ? 'Stock the bar' : openCount ? `${openCount} ${openCount === 1 ? 'drink' : 'drinks'}\nwaiting.` : `The bar\nis clear.`}</Text>
       </View>
@@ -1660,19 +1714,42 @@ const styles = StyleSheet.create({
   heroActionText: { flex: 1, color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14 },
   heroSecondary: { height: 48, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   heroSecondaryText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11 },
-  comingHero: { paddingTop: 12, paddingBottom: 32 },
-  comingHead: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 22 },
+  incoming: { paddingTop: 8, paddingBottom: 36 },
+  incomingHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  comingHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   comingPip: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.ink },
-  comingKicker: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.6 },
-  sweepTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, marginTop: 28, overflow: 'hidden' },
+  comingKicker: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.6 },
+  incomingWait: { color: colors.muted, fontFamily: fonts.medium, fontSize: 11, fontVariant: ['tabular-nums'] },
+  incomingMain: { flexDirection: 'row', alignItems: 'center', gap: 18, marginTop: 24 },
+  incomingArt: { width: 64, height: 72, borderRadius: 18, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  incomingCopy: { flex: 1, minWidth: 0 },
+  incomingName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 21, lineHeight: 27, letterSpacing: -.6 },
+  incomingSpec: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, marginTop: 5 },
+  tracker: { marginTop: 30 },
+  trackerLine: { flexDirection: 'row', alignItems: 'center' },
+  trackerNode: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.canvas, alignItems: 'center', justifyContent: 'center' },
+  trackerNodeDone: { borderColor: colors.ink, backgroundColor: colors.ink },
+  trackerNodeNow: { borderColor: colors.ink },
+  trackerSegment: { flex: 1, height: 2, marginTop: 0, marginHorizontal: 4, borderRadius: 1, backgroundColor: colors.line },
+  trackerSegmentDone: { backgroundColor: colors.ink },
+  trackerLabels: { flexDirection: 'row', marginTop: 10 },
+  trackerLabel: { flex: 1, color: colors.faint, fontFamily: fonts.medium, fontSize: 10 },
+  trackerLabelOn: { color: colors.ink },
+  trackerLabelMid: { textAlign: 'center' },
+  trackerLabelEnd: { textAlign: 'right' },
+  incomingBy: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 28, paddingTop: 22, borderTopWidth: 1, borderTopColor: colors.line },
+  incomingQueueIcon: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  incomingByText: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 12 },
+  incomingByName: { color: colors.ink, fontFamily: fonts.semibold },
+  incomingActions: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 24 },
+  sweepTrack: { height: 2, borderRadius: 1, backgroundColor: colors.line, overflow: 'hidden' },
   sweepFill: { height: 2, borderRadius: 1, backgroundColor: colors.ink },
-  comingActions: { flexDirection: 'row', gap: 14, marginBottom: 24 },
   comingActionWrap: { flex: 1 },
-  nudge: { minHeight: 58, borderRadius: 19, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  nudge: { minHeight: 48, borderRadius: 16, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   nudgeDone: { opacity: .5 },
-  nudgeText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 12 },
-  cancelOrderButton: { minHeight: 58, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  cancelOrderButtonText: { color: colors.muted, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 12 },
+  nudgeText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 13 },
+  cancelOrderButton: { minHeight: 48, borderRadius: 16, paddingHorizontal: 20, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  cancelOrderButtonText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
   wrappedCard: { borderRadius: 25, backgroundColor: colors.ink, paddingHorizontal: 20, paddingVertical: 16 },
   wrappedKicker: { color: colors.onInk, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.5 },
   wrappedTitle: { color: colors.inverse, fontFamily: fonts.regular, fontSize: 25, lineHeight: 35, letterSpacing: -1.1, marginTop: 8 },
