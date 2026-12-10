@@ -3,6 +3,7 @@ import { MomentCameraZoom } from '../components/MomentCameraZoom';
 import { MomentFilmPhoto } from '../components/MomentFilmPhoto';
 import { MomentUploadProgress } from '../components/MomentUploadProgress';
 import { DraftPollLayer, PollEditor, StickerStage } from '../components/MomentPollSticker';
+import { isStickerArt } from '../components/MomentStickerArt';
 import { DraftStickerLayer, StickerPicker, TextStickerEditor, nextStickerStyle, type StickerChoice } from '../components/MomentStickers';
 import { MAX_STICKERS, designKind, newStickerId, timeStickerValue, type MomentSticker } from '../lib/momentStickers';
 import { setNavigationBarContrast } from '../lib/systemBars';
@@ -456,7 +457,7 @@ export function MomentCameraScreen({ navigation, route }: Props) {
       onDragging={setPollDragging}
       onRemove={() => setStickers((items) => items.filter((item) => item.id !== sticker.id))}
       onTap={() => {
-        if (sticker.kind === 'text' || sticker.kind === 'label') setTextEditing({ id: sticker.id });
+        if (sticker.kind === 'text' || (sticker.kind === 'label' && !isStickerArt(sticker.style))) setTextEditing({ id: sticker.id });
         else if (sticker.kind === 'time') setStickers((items) => items.map((item) => item.id === sticker.id ? { ...item, style: nextStickerStyle(item) } : item));
       }}
       sticker={sticker}

@@ -11,23 +11,12 @@ export type MomentSticker = { id: string; kind: StickerKind; value: string; styl
 export const MAX_STICKERS = 20;
 export const STICKER_TEXT_MAX = 80;
 
-/** Ready-made drink2 labels, each shown in the tray in its own design (any design can be picked after). */
-export const DRINK_LABELS: { value: string; style: string }[] = [
-  { value: 'CHEERS 🥂', style: 'sunset' }, { value: 'LAST ROUND', style: 'stamp' }, { value: 'BAR’S OPEN', style: 'neonsign' },
-  { value: 'ON ME 🍸', style: 'gold' }, { value: 'HYDRATE 💧', style: 'ocean' }, { value: 'PARTY MODE', style: 'retro' },
-  { value: 'BIG NIGHT', style: 'ink' }, { value: 'NEXT ROUND?', style: 'bubble' }, { value: 'ADMIT ONE', style: 'ticket' },
-  { value: 'main character energy', style: 'marker' }, { value: 'pre-drinks', style: 'tape' }, { value: 'HAPPY HOUR', style: 'heat' },
-  { value: 'SAY CHEESE', style: 'lime' }, { value: 'VIP', style: 'chrome' }, { value: 'out out', style: 'serif' },
-  { value: 'dear diary…', style: 'type' }, { value: 'SQUAD', style: 'berry' }, { value: 'DANCE FLOOR', style: 'outline' },
-  { value: 'ONE MORE SONG', style: 'lilac' }, { value: 'DESIGNATED DRIVER 🚗', style: 'mint' }, { value: '10/10', style: 'stamp' },
-  { value: 'SUNSET SZN', style: 'heat' }, { value: 'TABLE FOR 6', style: 'ticket' }, { value: 'mood', style: 'glass' },
-];
 /** Emoji by section, as the tray lists them. */
 export const STICKER_EMOJI_SECTIONS: { title: string; items: string[] }[] = [
-  { title: 'Drinks', items: ['🍸', '🍹', '🍺', '🍻', '🥂', '🍷', '🥃', '🍾', '🧉', '🍶', '🧋', '☕', '🥤', '🧃', '🍵', '🧊', '🍋', '🍒', '🍓', '🍑', '🥥', '🍍', '🫒', '🌿'] },
+  { title: 'Drinks', items: ['☕', '🍵', '🧋', '🥤', '🧃', '🥛', '🫖', '🧉', '🧊', '🍋', '🍒', '🍓', '🍐', '🥥', '🍍', '🍊', '🍉', '🫐', '🥝', '🍏', '🍇', '🥭', '🌿', '🌱'] },
   { title: 'Party', items: ['🎉', '🎊', '🪩', '🎶', '🎵', '🎤', '🎧', '🎸', '🥁', '🎈', '🎁', '🎂', '🍰', '🧁', '🎆', '🎇', '✨', '💫', '⭐', '🌟', '🔥', '💥', '🎯', '🎳'] },
-  { title: 'Faces', items: ['😂', '🤣', '🥳', '😎', '🤩', '😍', '🥰', '😘', '🥹', '😭', '😴', '🤪', '😜', '🤭', '🫣', '😏', '🤯', '🥴', '😵‍💫', '🤠', '😇', '👻', '💀', '🤡'] },
-  { title: 'Love', items: ['❤️', '🩷', '🧡', '💛', '💚', '💙', '🩵', '💜', '🖤', '🤍', '💖', '💘', '💝', '💕', '💞', '💓', '❤️‍🔥', '💋', '🫶', '😻', '🌹', '💐', '🌸', '🌷'] },
+  { title: 'Faces', items: ['😂', '🤣', '🥳', '😎', '🤩', '😍', '🥰', '😘', '🥹', '😭', '😴', '🤪', '😜', '🤭', '🫣', '😏', '🤯', '🙃', '😊', '🤠', '😇', '👻', '🤗', '🤓'] },
+  { title: 'Love', items: ['❤️', '🩷', '🧡', '💛', '💚', '💙', '🩵', '💜', '🖤', '🤍', '💖', '💘', '💝', '💕', '💞', '💓', '❤️‍🔥', '🌻', '🫶', '😻', '🌹', '💐', '🌸', '🌷'] },
   { title: 'Night', items: ['🌙', '🌛', '🌜', '🌝', '🌚', '⭐', '🌃', '🌆', '🌇', '🏙️', '🌌', '🌠', '🪐', '☀️', '🌅', '🌈', '☁️', '⛈️', '❄️', '🌊', '🏖️', '🏝️', '⛱️', '🏔️'] },
   { title: 'Food', items: ['🍕', '🌮', '🌯', '🍔', '🍟', '🌭', '🥨', '🍿', '🧀', '🥑', '🍣', '🍜', '🥟', '🍩', '🍪', '🍫', '🍦', '🍉', '🍌', '🥐', '🥞', '🍳', '🥗', '🍝'] },
   { title: 'Hands', items: ['🙌', '👏', '🤘', '🤙', '✌️', '🤞', '👌', '👍', '👎', '👋', '🫡', '💪', '🙏', '🫵', '☝️', '👀', '👑', '💎', '💸', '💯', '✅', '❌', '⚡', '🚀'] },

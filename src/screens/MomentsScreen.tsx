@@ -41,8 +41,6 @@ import { getMomentStickers, type MomentSticker } from '../lib/momentStickers';
 import { syncMomentWidget } from '../lib/momentWidget';
 import { groupMomentStories, storyStart } from '../lib/momentStories';
 import { MOMENT_DEMO, demoMoments, isDemoMoment } from '../lib/momentDemo';
-import { dismissMemories, getMomentMemories, memoriesDismissed, type MomentMemory } from '../lib/momentMemories';
-import { MomentMemoriesBanner, MomentMemoriesViewer } from '../components/MomentMemories';
 import { colors, fonts } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 
@@ -161,9 +159,9 @@ export function MomentsScreen({ navigation, route }: Props) {
     setStoryIndex((value) => ({ ...value, [current]: target >= 0 ? target : storyStart(members) }));
   }, [current, stories, storyIndex]);
   const stepStory = useCallback((leadId: string, direction: 1 | -1) => {
-    const members = stories.members.get(leadId);
-    if (!members) return;
-    const at = Math.min(members.length - 1, storyIndex[leadId] ?? storyStart(members));
+    // A moment on its own is a group of one: its bar running out moves the feed on to the next moment.
+    const members = stories.members.get(leadId) ?? [];
+    const at = members.length ? Math.min(members.length - 1, storyIndex[leadId] ?? storyStart(members)) : 0;
     const next = at + direction;
     if (next >= 0 && next < members.length) {
       setBurst(null);
@@ -220,12 +218,8 @@ export function MomentsScreen({ navigation, route }: Props) {
     }
     previousStride.current = height ? pageStride : 0;
   }, [height, pageStride]);
-  // "On this night": memories from this night in past months and years, and the full-screen viewer for them.
-  const [memories, setMemories] = useState<MomentMemory[]>([]);
-  const [memoryStart, setMemoryStart] = useState<number | null>(null);
-  const memoryOwner = useRef<string | null>(null);
   const [resharing, setResharing] = useState(false);
-  const modalOpen = Boolean(activity || options || emojiPost || settingsOpen || captionPost || commentsPost || memoryStart != null);
+  const modalOpen = Boolean(activity || options || emojiPost || settingsOpen || captionPost || commentsPost);
   useFocusEffect(useCallback(() => {
     if (!archivePost || modalOpen) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => { setArchivePostId(null); return true; });
@@ -275,17 +269,6 @@ export function MomentsScreen({ navigation, route }: Props) {
     if (results[2].status === 'fulfilled') setFriends(results[2].value);
   }, []);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; loadVersion.current++; }; }, []);
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      const owner = (await getSessionUser()).data.user?.id;
-      if (!owner || !live || await memoriesDismissed(owner)) return;
-      memoryOwner.current = owner;
-      const found = await getMomentMemories(owner);
-      if (live && mounted.current) setMemories(found);
-    })().catch(() => undefined);
-    return () => { live = false; };
-  }, []);
   // Reshare: a fresh local copy of the moment opens in the camera's draft, ready to caption and send.
   const reshare = useCallback(async (post: Moment) => {
     if (resharing) return;
@@ -293,7 +276,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     try {
       const shared = await momentLocalCopy(post);
       if (!mounted.current) return;
-      setOptions(null); setMemoryStart(null);
+      setOptions(null);
       preserveOnFocus.current = true;
       navigation.navigate('MomentCamera', { shared });
     } catch (error) { Alert.alert('Couldn’t reshare', errorText(error)); }
@@ -500,7 +483,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     } finally { pickingRef.current = false; if (mounted.current) setPicking(false); }
   }, [navigation]);
   const recent = useMemo(() => [...new Set([...(settings?.recent_emoji ?? []), '😂', '🥹', '🔥'])].filter((value) => value !== '❤️').slice(0, 3), [settings?.recent_emoji]);
-  const renderCard = useCallback(({ item: page }: { item: Moment }) => { const members = stories.members.get(page.id); const item = (members && shownIn(page.id)) || page; return <MomentCard key={item.id} post={item} height={height} bottomInset={dockClearance} current={current === page.id} active={focused && active && !modalOpen && current === page.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} commentCount={commentCounts[item.id]} onComments={openComments} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} story={members ? { index: members.indexOf(item), count: members.length, onStep: (direction) => stepStory(page.id, direction) } : undefined} />; }, [stories, shownIn, stepStory, height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, polls, stickers, votePoll, openVoters, commentCounts, openComments]);
+  const renderCard = useCallback(({ item: page }: { item: Moment }) => { const members = stories.members.get(page.id); const item = (members && shownIn(page.id)) || page; return <MomentCard key={item.id} post={item} height={height} bottomInset={dockClearance} current={current === page.id} active={focused && active && !modalOpen && current === page.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} commentCount={commentCounts[item.id]} onComments={openComments} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} story={members ? { index: members.indexOf(item), count: members.length, onStep: (direction) => stepStory(page.id, direction) } : mode === 'feed' ? { index: 0, count: 1, onStep: (direction) => stepStory(page.id, direction) } : undefined} />; }, [stories, shownIn, stepStory, mode, height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, polls, stickers, votePoll, openVoters, commentCounts, openComments]);
   const immersive = mode === 'feed' || Boolean(archivePost);
   const lastHeaderId = useRef<string | null>(null);
   if (current) lastHeaderId.current = current;
@@ -528,8 +511,6 @@ export function MomentsScreen({ navigation, route }: Props) {
         <Pressable accessibilityRole="button" accessibilityLabel="Add moment" onPress={() => navigation.navigate('MomentCamera')} style={s.icon}><Ionicons name="add" size={28} color={immersive ? '#FFFFFF' : colors.ink} /></Pressable>
       </View>
     </View>
-    {mode === 'feed' && memories.length && focused ? <MomentMemoriesBanner memories={memories} headerHeight={headerHeight} onOpen={setMemoryStart} onDismiss={() => { setMemories([]); if (memoryOwner.current) void dismissMemories(memoryOwner.current); }} /> : null}
-    <MomentMemoriesViewer memories={memories} start={memoryStart} onClose={() => setMemoryStart(null)} onReshare={(post) => void reshare(post)} resharing={resharing} />
     {archivePost ? <Pressable accessibilityRole="button" accessibilityLabel="Back to archive" onPress={() => setArchivePostId(null)} style={[s.archiveBack, { top: headerHeight + 8 + (archivePost.kind === 'video' ? 52 : 0) }]}><Ionicons name="arrow-back" size={22} color="#FFFFFF" /></Pressable> : null}
     {burst ? <MomentReactionBurst key={burst.id} id={burst.id} emoji={burst.emoji} origin={burst.origin} heroAt={burst.heroAt} onFinished={finishBurst} /> : null}
     <ModalPresence>{activity ? <MomentActivitySheet post={activity} close={() => setActivity(null)} /> : null}</ModalPresence>
@@ -563,7 +544,11 @@ const MEDIA_ASPECTS = new Map<string, number>();
 const MAX_MEDIA_RENEWALS = 3;
 /** How long a photo in a group stays up before the next one, as on WhatsApp. Videos stay for their length. */
 const STORY_PHOTO_SECONDS = 5;
-/** A group's dots: the one showing stretches into a pill that fills while it counts down, then moves on. */
+/**
+ * The countdown along the top of every moment in the feed. A group's dots: the one showing stretches into a pill that
+ * fills while it counts down, then moves on. A moment on its own gets one full-width bar; when it runs out the feed
+ * scrolls on to the next moment.
+ */
 function StoryDots({ index, count, top, running, seconds, reduced, onDone }: { index: number; count: number; top: number; running: boolean; seconds: number; reduced: boolean; onDone: () => void }) {
   const progress = useRef(new Animated.Value(0)).current;
   const done = useRef(0);
@@ -632,13 +617,14 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, current
         <LinearGradient pointerEvents="none" colors={['#00000073', '#00000000']} style={[s.fadeTop, { height: headerHeight + 56 }]} />
         <LinearGradient pointerEvents="none" colors={['#00000000', '#0000008C']} style={[s.fadeBottom, { height: footerHeight + 90 }]} />
       </> : null}
-      {story ? <StoryDots index={story.index} count={story.count} top={headerHeight + 12} reduced={reduced}
+      {/* Keyed on being the page in view, so coming back to a moment starts its countdown afresh. */}
+      {story ? <StoryDots key={`${post.id}-${current ? 'on' : 'off'}`} index={story.index} count={story.count} top={headerHeight + 12} reduced={reduced}
         running={active && loaded && !videoPaused && !held} seconds={post.kind === 'video' && post.duration > 0 ? Math.min(30, Math.max(3, post.duration)) : STORY_PHOTO_SECONDS}
         onDone={() => story.onStep(1)} /> : null}
       <View pointerEvents="box-none" style={[s.senderBand, { height: headerHeight, paddingTop: insets.top + 3 }]}><MomentAuthor post={post} onPress={() => onProfile(post)} /></View>
       <View pointerEvents="box-none" style={s.stage}>
         {post.kind === 'photo' ? <Pressable accessibilityLabel="Double tap to send a heart" onPress={(event) => { const now = Date.now(); const at = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }; if (now - lastTap.current < 300 && post.can_react) onReaction(post, '❤️', at, at); lastTap.current = now; }} style={StyleSheet.absoluteFill} /> : null}
-        {story ? <>
+        {story && story.count > 1 ? <>
           <Pressable accessibilityRole="button" accessibilityLabel="Previous moment" {...hold} onPress={() => story.onStep(-1)} style={[s.storyTap, { left: 0 }]} />
           <Pressable accessibilityRole="button" accessibilityLabel="Next moment" {...hold} onPress={() => story.onStep(1)} style={[s.storyTap, { right: 0 }]} />
         </> : null}

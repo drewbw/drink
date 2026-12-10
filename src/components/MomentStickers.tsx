@@ -5,10 +5,11 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 import Reanimated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LIQUID } from '../lib/liquid';
-import { DRINK_LABELS, LABEL_DESIGNS, STICKER_EMOJI_SECTIONS, STICKER_STYLES, STICKER_TEXT_MAX, TEXT_DESIGNS, designKind, type MomentSticker } from '../lib/momentStickers';
+import { LABEL_DESIGNS, STICKER_EMOJI_SECTIONS, STICKER_STYLES, STICKER_TEXT_MAX, TEXT_DESIGNS, designKind, type MomentSticker } from '../lib/momentStickers';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { fonts } from '../theme';
 import { TransformLayer } from './MomentPollSticker';
+import { STICKER_ART, StickerArt, isStickerArt, stickerArtWords } from './MomentStickerArt';
 
 const MONO = Platform.select({ ios: 'Courier New', default: 'monospace' });
 const SERIF = Platform.select({ ios: 'Georgia', default: 'serif' });
@@ -57,7 +58,9 @@ const designOf = (kind: 'text' | 'label', style: string) => kind === 'label' ? L
 /** A design's frame around its text (a Text, or the editor's TextInput). `copy` draws the retro offset layer. */
 function Designed({ kind, style, copy, children }: { kind: 'text' | 'label'; style: string; copy?: string; children: (text: TextStyle) => ReactNode }) {
   const design = designOf(kind, style);
-  const flat: TextStyle = StyleSheet.flatten([s.text, design.text]) ?? {};
+  const base: TextStyle = StyleSheet.flatten([s.text, design.text]) ?? {};
+  // Line height follows each design's own size (the shared 28 would cut off bigger type like retro and serif).
+  const flat: TextStyle = { ...base, lineHeight: Math.ceil((base.fontSize ?? 22) * 1.3) };
   const frame = [s.textBox, design.box, design.tilt ? { transform: [{ rotate: `${design.tilt}deg` }] } : null];
   const inner = <>
     {design.deco === 'stamp' ? <View pointerEvents="none" style={[s.inset, { borderWidth: 1, borderColor: '#E8443A', borderRadius: 5 }]} /> : null}
@@ -96,6 +99,7 @@ function TimeSticker({ value, style }: { value: string; style: string }) {
 export function StickerView({ sticker }: { sticker: Pick<MomentSticker, 'kind' | 'value' | 'style'> }) {
   if (sticker.kind === 'emoji') return <Text allowFontScaling={false} style={s.emoji}>{sticker.value}</Text>;
   if (sticker.kind === 'time') return <TimeSticker style={sticker.style} value={sticker.value} />;
+  if (sticker.kind === 'label' && isStickerArt(sticker.style)) return <StickerArt id={sticker.style} />;
   return <Designed copy={sticker.value} kind={sticker.kind} style={sticker.style}>{(text) => <Text allowFontScaling={false} style={text}>{sticker.value}</Text>}</Designed>;
 }
 
@@ -113,7 +117,7 @@ export function DraftStickerLayer({ sticker, box, onChange, onTap, onRemove, onD
   onChange: (next: MomentSticker) => void; onTap: () => void; onRemove: () => void; onDragging: (dragging: boolean) => void;
 }) {
   return <TransformLayer
-    box={box} hint={sticker.kind === 'text' || sticker.kind === 'label' ? 'Drag to move, pinch and twist with two fingers, tap to edit the words and design.' : sticker.kind === 'time' ? 'Drag to move, pinch and twist with two fingers, tap to change its look.' : 'Drag to move, pinch and twist with two fingers.'}
+    box={box} hint={sticker.kind === 'text' || (sticker.kind === 'label' && !isStickerArt(sticker.style)) ? 'Drag to move, pinch and twist with two fingers, tap to edit the words and design.' : sticker.kind === 'time' ? 'Drag to move, pinch and twist with two fingers, tap to change its look.' : 'Drag to move, pinch and twist with two fingers.'}
     label={`${sticker.kind} sticker: ${sticker.value}`} maxScale={3} minScale={.15}
     onChange={(next) => onChange({ ...sticker, ...next })} onDragging={onDragging} onRemove={onRemove} onTap={onTap}
     transform={{ x: sticker.x, y: sticker.y, scale: sticker.scale, rotation: sticker.rotation }}
@@ -145,7 +149,7 @@ function PlacedSticker({ sticker, box }: { sticker: MomentSticker; box: { width:
 
 export type StickerChoice = { kind: 'poll' } | { kind: 'time' } | { kind: 'text' } | { kind: 'label'; value: string; style: string } | { kind: 'emoji'; value: string };
 
-/** The sticker tray: tools along the top (poll, time, text), then ready-made labels, then emoji by section. */
+/** The sticker tray: tools along the top (poll, time, text), then die-cut stickers, then emoji by section. */
 export function StickerPicker({ onPick, onClose, hasPoll }: { onPick: (choice: StickerChoice) => void; onClose: () => void; hasPoll: boolean }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -163,10 +167,10 @@ export function StickerPicker({ onPick, onClose, hasPoll }: { onPick: (choice: S
           <Tool icon="time-outline" label="Time" onPress={() => onPick({ kind: 'time' })} />
           <Tool icon="text" label="Text" onPress={() => onPick({ kind: 'text' })} />
         </View>
-        <Text style={s.section}>Labels</Text>
-        <View style={s.labels}>
-          {DRINK_LABELS.map((label) => <Pressable accessibilityLabel={`Add ${label.value} label`} accessibilityRole="button" key={label.value} onPress={() => onPick({ kind: 'label', ...label })} style={({ pressed }) => [s.labelCell, pressed && s.pressed]}>
-            <View style={s.labelPreview}><StickerView sticker={{ kind: 'label', ...label }} /></View>
+        <Text style={s.section}>Stickers</Text>
+        <View style={s.artGrid}>
+          {STICKER_ART.map((art) => <Pressable accessibilityLabel={`Add ${stickerArtWords(art)} sticker`} accessibilityRole="button" key={art.id} onPress={() => onPick({ kind: 'label', value: stickerArtWords(art), style: art.id })} style={({ pressed }) => [s.artCell, pressed && s.pressed]}>
+            <View pointerEvents="none" style={{ transform: [{ scale: 92 / Math.max(art.w, art.h) }] }}><StickerArt id={art.id} /></View>
           </Pressable>)}
         </View>
         {STICKER_EMOJI_SECTIONS.map((section) => <View key={section.title}>
@@ -257,9 +261,8 @@ const s = StyleSheet.create({
   toolIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#FFFFFF1F', alignItems: 'center', justifyContent: 'center' },
   toolText: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 13 },
   section: { color: '#FFFFFF99', fontFamily: fonts.semibold, fontSize: 12, letterSpacing: 1, textTransform: 'uppercase', marginTop: 22, marginBottom: 12 },
-  labels: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', columnGap: 4, rowGap: 8 },
-  labelCell: { paddingHorizontal: 2, paddingVertical: 4 },
-  labelPreview: { transform: [{ scale: .72 }], marginHorizontal: -22, marginVertical: -6 },
+  artGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  artCell: { width: '33.33%', height: 112, alignItems: 'center', justifyContent: 'center', overflow: 'visible' },
   emojiGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   emojiCell: { width: '12.5%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
   emojiPick: { fontSize: 30 },
