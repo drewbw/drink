@@ -6,7 +6,7 @@ import { AppState, Linking, Platform } from 'react-native';
 import { PAGER, isSidePage, pageTransitionIsQuiet, quietPageTransition } from './src/lib/homeSwipe';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { resumableRoutes, savePageResume, takePageResume, withStripPanel, type ResumeRoute } from './src/lib/pageResume';
-import { showPanel, subscribeStrip } from './src/lib/pagerStrip';
+import { getFocusedPanel, showPanel, subscribePanelFocus } from './src/lib/pagerStrip';
 import { createNavigationContainerRef, NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { Session } from '@supabase/supabase-js';
@@ -52,7 +52,7 @@ import type { RootStackParamList } from './src/navigation/types';
 import { colors } from './src/theme';
 import { withTimeout } from './src/lib/network';
 import { LoadFailure } from './src/components/LoadFailure';
-import { BootScreen } from './src/components/BootScreen';
+import { BootScreen, LaunchCurtain } from './src/components/BootScreen';
 import { loadPreferences, resetPreferences, getPreferences } from './src/lib/preferences';
 import { initializeSounds, playSound, releaseSounds } from './src/lib/sounds';
 import { AppErrorBoundary } from './src/components/AppErrorBoundary';
@@ -62,6 +62,16 @@ import { onSharedMoment, takeSharedMoment } from './src/lib/shareToMoments';
 import { useReducedMotion } from './src/lib/motionPreferences';
 import { ScreenMotionScope } from './src/components/ScreenMotion';
 import { CardPage, SheetPage } from './src/components/SwipePage';
+import { touchMotionHold } from './src/lib/motionActivity';
+import { navigationClock } from './src/navigation/actions';
+import { nativeMotionAvailable } from './src/lib/nativeMotion';
+
+// Android: the event slides itself up (EventExitSurfaceNative), starting the instant it exists; the system's own
+// slide started late and ran at its own pace.
+const EVENT_OWN_ENTRANCE = Platform.OS === 'android' && nativeMotionAvailable;
+
+// Opt-in local Expo QA (start:phone:audit): never part of a normal bundle's work.
+const AuditMeter = typeof process !== 'undefined' && process.env.EXPO_PUBLIC_MOTION_AUDIT === '1' ? (require('./src/components/FrameMeter') as typeof import('./src/components/FrameMeter')).FrameMeter : null;
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 /** Each screen knows when it arrived, so its entrances play with the push and never again after it has landed. */
@@ -176,7 +186,7 @@ const RootNavigator = memo(function RootNavigator({ userId, reducedMotion, initi
               <Stack.Screen name="CreateEvent" getComponent={lazyScreens.CreateEvent} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
               <Stack.Screen name="JoinEvent" getComponent={lazyScreens.JoinEvent} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
               <Stack.Screen name="JoinRole" getComponent={lazyScreens.JoinRole} />
-              <Stack.Screen name="EventDetails" getComponent={lazyScreens.EventDetails} options={quiet({ presentation: 'transparentModal' as const, contentStyle: { backgroundColor: 'transparent' }, animation: 'slide_from_bottom' as const, animationDuration: 320, gestureEnabled: false })} />
+              <Stack.Screen name="EventDetails" getComponent={lazyScreens.EventDetails} options={quiet({ presentation: 'transparentModal' as const, contentStyle: { backgroundColor: 'transparent' }, animation: EVENT_OWN_ENTRANCE ? 'none' as const : 'slide_from_bottom' as const, animationDuration: 320, gestureEnabled: false })} />
               <Stack.Screen name="DrinkRequest" getComponent={lazyScreens.DrinkRequest} />
               <Stack.Screen name="BarStock" getComponent={lazyScreens.BarStock} />
               <Stack.Screen name="BarScan" getComponent={lazyScreens.BarScan} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
@@ -243,9 +253,15 @@ function DrinkApp() {
   const lastRouteKey = useRef<string | undefined>(undefined);
   const [activeEventId, setActiveEventId] = useState<string | null>(null);
   const [newYearOpen, setNewYearOpen] = useState(false);
+  // Local frame audit only: the meter's label is the route showing (and, on Android, the strip panel).
+  const [meterScreen, setMeterScreen] = useState('Home');
+  // The boot lockup stays over the first screen while it settles, then fades away (components/BootScreen).
+  const [curtain, setCurtain] = useState(true);
+  const liftCurtain = useCallback(() => setCurtain(false), []);
   const captureRoute = () => {
     const current = navigationRef.getCurrentRoute();
     setActiveRoute(current?.name);
+    if (AuditMeter) setMeterScreen(current?.name === 'Home' && PAGER ? getFocusedPanel() : current?.name ?? '?');
     const userId = sessionRef.current?.user.id;
     const root = navigationRef.isReady() ? navigationRef.getRootState() : undefined;
     if (userId && root) void savePageResume(userId, withStripPanel(resumableRoutes(root)));
@@ -259,8 +275,8 @@ function DrinkApp() {
   };
   // Android: which strip panel is showing is part of where you are (Home's route doesn't change with it).
   const captureRouteRef = useRef(captureRoute); captureRouteRef.current = captureRoute;
-  useEffect(() => PAGER ? subscribeStrip(() => { if (navigationRef.isReady()) captureRouteRef.current(); }) : undefined, []);
-  const onNavigationReady = useCallback(() => { lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRouteRef.current(); warmScreens(); }, []);
+  useEffect(() => PAGER ? subscribePanelFocus(() => { if (navigationRef.isReady()) captureRouteRef.current(); }) : undefined, []);
+  const onNavigationReady = useCallback(() => { navigationClock.readyAt = Date.now(); lastRouteKey.current = navigationRef.getCurrentRoute()?.key; setNavigationReady(true); captureRouteRef.current(); warmScreens(); }, []);
   const onNavigationStateChange = useCallback(() => {
     const key = navigationRef.getCurrentRoute()?.key;
     if (key !== lastRouteKey.current) {
@@ -586,9 +602,10 @@ function DrinkApp() {
   if (!isReady || !bootResume.checked || (!fontsLoaded && !fontError && !fontWaitExpired)) return <BootScreen />;
 
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider {...touchMotionHold}>
       <AppDialogHost />
       {session ? <PriceRing onView={viewPrice} /> : null}
+      {AuditMeter ? <AuditMeter screen={meterScreen} /> : null}
       <MomentWidgetSync userId={session?.user.id ?? null} />
       <PresenceHeartbeat userId={session?.user.id ?? null} />
       <RootNavigator userId={session?.user.id ?? null} reducedMotion={reducedMotion} initialState={initialState} onReady={onNavigationReady} onStateChange={onNavigationStateChange} onAuthenticated={completePermanentAuth} />
@@ -599,6 +616,7 @@ function DrinkApp() {
       <UpdatePrompt onVisibleChange={setUpdatePromptOpen} enabled={navigationReady && !serviceNoticeOpen && !newYearOpen && !accessPromptOpen && !accountPromptOpen && activeRoute !== 'DrinkRequest' && activeRoute !== 'MomentCamera' && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} />
       {session ? <ServiceNoticeHost onOrderRound={orderRound} key={`service-${session.user.id}`} userId={session.user.id} enabled={navigationReady && !newYearOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && ['Home','EventDetails','Profile'].includes(activeRoute ?? '')} onVisibleChange={setServiceNoticeOpen} /> : null}
       {session ? <NewYearHost key={`newyear-${session.user.id}`} userId={session.user.id} eventId={activeEventId} enabled={navigationReady && !serviceNoticeOpen && !accessPromptOpen && !accountPromptOpen && !updatePromptOpen && !pendingInvite && activeRoute !== 'SignIn' && activeRoute !== 'SignUp'} onVisibleChange={setNewYearOpen} /> : null}
+      {curtain ? <LaunchCurtain lift={navigationReady} onLifted={liftCurtain} /> : null}
     </SafeAreaProvider>
   );
 }

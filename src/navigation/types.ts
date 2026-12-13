@@ -24,7 +24,7 @@ export type RootStackParamList = {
   CreateEvent: undefined;
   JoinEvent: undefined;
   JoinRole: { token?: string; code?: string; role?: EventRole; autoJoin?: boolean };
-  EventDetails: { eventId: string; showInviteRole?: EventRole; openTab?: 'overview' | 'orders' | 'gallery' | 'top' | 'stock'; galleryRefreshKey?: number; notificationRequestId?: string };
+  EventDetails: { eventId: string; showInviteRole?: EventRole; openTab?: 'overview' | 'orders' | 'gallery' | 'top' | 'stock'; galleryRefreshKey?: number; notificationRequestId?: string; /** The event's name, when the opener already has it: shown on the page while it loads. */ previewTitle?: string };
   DrinkRequest: { eventId: string; eventTitle: string; fullMenu?: boolean; roundId?: string };
   BarStock: { eventId: string; eventTitle: string };
   BarScan: { eventId: string; autoQuantity: boolean };

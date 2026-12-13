@@ -1,7 +1,6 @@
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { SantaHat, isChristmasSeason, santaHatOn } from '../components/SantaHat';
 import { GiftBow, GiftRibbon } from '../components/GiftBow';
-import { SantaSleigh, SLEIGH_ROOM } from '../components/SantaSleigh';
 import { HomeUpdateBanner } from '../components/HomeUpdateBanner';
 import { NavSlider, pointNavSlider } from '../components/NavSlider';
 import { AppAlert as Alert } from '../lib/dialogs';
@@ -28,9 +27,9 @@ import { MotionSurface } from '../components/MotionSurface';
 import { CrashPadHomeCards } from '../components/CrashPadHomeCard';
 import { LiveEventCard } from '../components/LiveEventCard';
 import { RECAP_CARD_HEIGHT, RECAP_CARD_SLIM, RecapHomeCard } from '../components/RecapHomeCard';
-import { MomentMemoriesCard, MomentMemoriesViewer } from '../components/MomentMemories';
+import { MEMORY_TILE_MAX, MEMORY_TILE_MIN, MomentMemoriesCard, MomentMemoriesViewer } from '../components/MomentMemories';
 import { dismissMemories, getMomentMemories, memoriesDismissed, type MomentMemory } from '../lib/momentMemories';
-import { OPENS_DAY, recapYear } from '../lib/recap';
+import { recapYear } from '../lib/recap';
 import { HomeMarketChip } from '../components/HomeMarketChip';
 import { getActiveEvents, type DrinkEvent } from '../lib/events';
 import { getPendingBartenderRequests, respondToBartenderRequest, type BartenderRequest } from '../lib/invites';
@@ -47,6 +46,8 @@ import { getSessionUser, supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { withTimeout } from '../lib/network';
+import { EntranceTempoScope, HOME_TEMPO } from '../components/ScreenMotion';
+import { useLaunchHold } from '../lib/launchSettle';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
 
@@ -169,10 +170,11 @@ function HomeContent({ navigation }: Props) {
     setMemoryStart(index); setMemoriesSeen(true);
     if (memoryOwner.current) void dismissMemories(memoryOwner.current);
   }, []);
-  // The cards float over the top of the page; when they're up, the greeting moves down just far enough to clear
-  // them (and no further), staying centred in the rest of the space otherwise.
-  const MEMORY_CLEARANCE = 6 + 168 + 16;
+  // The cards float over the top of the page and shrink to fit the space above the greeting, so the greeting stays
+  // put. Only on a screen too short for even the smallest cards does it move down, just far enough to clear them.
+  const MEMORY_TOP = 6, MEMORY_GAP = 14;
   const [areaY, setAreaY] = useState(0);
+  const memoriesHold = useLaunchHold();
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -181,13 +183,12 @@ function HomeContent({ navigation }: Props) {
       memoryOwner.current = owner;
       const found = await getMomentMemories(owner);
       if (live) setMemories(found);
-    })().catch(() => undefined);
+    })().catch(() => undefined).finally(memoriesHold);
     return () => { live = false; };
-  }, []);
+  }, [memoriesHold]);
   const [salutation] = useMemo(() => greeting(new Date().getHours()), []);
   // The greeting never moves, so the floating cards fit themselves into the space beneath it. When they would
-  // reach it (a live event on top of the recap card, say), the recap card goes slim, then the sleigh
-  // stops taking room and flies across the screen above them instead.
+  // reach it (a live event on top of the recap card, say), the recap card goes slim.
   const [areaHeight, setAreaHeight] = useState(0);
   const [greetingHeight, setGreetingHeight] = useState(0);
   const [fullStack, setFullStack] = useState(0);
@@ -195,24 +196,26 @@ function HomeContent({ navigation }: Props) {
   const fitRef = useRef(0);
   fitRef.current = fit;
   const festive = useMemo(() => isChristmasSeason(), []);
-  // The sleigh flies until the recap comes out on the 16th, then hands Home over to it for the rest of the season.
-  const sleigh = useMemo(() => festive && new Date().getDate() < OPENS_DAY, [festive]);
   // What the stack would take at full size, from what it takes now, and the first fit that clears the greeting.
   const slimSaves = recap ? RECAP_CARD_HEIGHT - RECAP_CARD_SLIM : 0;
-  const sleighSaves = sleigh ? SLEIGH_ROOM : 0;
-  const measureStack = (height: number) => setFullStack(height + (fitRef.current >= 1 ? slimSaves : 0) + (fitRef.current >= 2 ? sleighSaves : 0));
+  const measureStack = (height: number) => setFullStack(height + (fitRef.current >= 1 ? slimSaves : 0));
   useEffect(() => {
     if (!areaHeight || !greetingHeight || !fullStack) return;
     const room = (areaHeight - greetingHeight) / 2 - 10;
-    setFit(fullStack <= room ? 0 : fullStack - slimSaves <= room ? 1 : 2);
-  }, [areaHeight, greetingHeight, fullStack, slimSaves, sleighSaves]);
+    setFit(fullStack <= room ? 0 : 1);
+  }, [areaHeight, greetingHeight, fullStack, slimSaves]);
   const naturalTop = areaY + 18 + Math.max(0, areaHeight - 36 - greetingHeight) / 2;
-  const memoryShift = memories.length && !memoriesSeen && areaHeight && greetingHeight ? Math.max(0, Math.ceil(MEMORY_CLEARANCE - naturalTop)) : 0;
+  const memoryMeasured = areaHeight > 0 && greetingHeight > 0;
+  const memoryHeight = Math.max(MEMORY_TILE_MIN, Math.min(MEMORY_TILE_MAX, Math.floor(naturalTop - MEMORY_TOP - MEMORY_GAP)));
+  const memoryShift = memories.length && !memoriesSeen && memoryMeasured ? Math.max(0, Math.ceil(MEMORY_TOP + memoryHeight + MEMORY_GAP - naturalTop)) : 0;
   const titleSize = Math.min(48, Math.max(28, 48 * (width - 48) / 342));
   // The Santa hat sits on the greeting's first letter, sized and placed from that letter's shape.
   const hat = santaHatOn(salutation[0] ?? 'G', titleSize, Math.ceil(titleSize * 1.2));
   const today = useMemo(() => new Intl.DateTimeFormat('en-NZ', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()), []);
 
+  // The boot curtain lifts once Home has what it is going to show (lib/launchSettle): each first read lets go of it.
+  const nameHold = useLaunchHold(), requestsHold = useLaunchHold(), activeHold = useLaunchHold();
+  useEffect(() => { if (nameReady) nameHold(); }, [nameHold, nameReady]);
   const load = useCallback(async () => {
     if (!supabase) return;
     try {
@@ -232,10 +235,12 @@ function HomeContent({ navigation }: Props) {
     if (respondingRef.current.size) return;
     const version = ++requestVersion.current;
     try { const next = await withTimeout(getPendingBartenderRequests()); if (version === requestVersion.current) setRequests(next); } catch { if (version === requestVersion.current) setLoadError(true); }
-  }, []);
+    finally { requestsHold(); }
+  }, [requestsHold]);
   const loadActive = useCallback(async () => {
     try { setActiveEvent((await withTimeout(cachedRead('home:active-events', getActiveEvents, HOME_FRESH_MS)))[0] ?? null); } catch { setLoadError(true); }
-  }, []);
+    finally { activeHold(); }
+  }, [activeHold]);
   useFocusEffect(useCallback(() => { setLoadError(false); setRecap(recapYear()); void load(); void loadRequest(); void loadActive(); }, [load, loadActive, loadRequest]));
 
   useEffect(() => {
@@ -267,13 +272,13 @@ function HomeContent({ navigation }: Props) {
   };
 
   return <GestureHandlerRootView style={styles.swipeBackdrop}><GestureDetector gesture={swipe}><Reanimated.View collapsable={false} style={[styles.swipeCard, cardStyle]}><SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
-    <View style={styles.page}>
+    <View style={styles.page}><EntranceTempoScope tempo={HOME_TEMPO}>
     <Entrance fade={false} delay={30}><View style={styles.header}><View style={styles.headerSide}><Text style={styles.wordmark}>drink2</Text></View><NavSlider page="Home" onSelect={(page) => { if (page === 'Mix') navigation.navigate('MyBar', { swipe: false }); else if (page === 'Moments') navigation.navigate('Moments'); }} /><View style={[styles.headerSide, styles.headerSideRight]}><View style={styles.headerIcons}>{platinumMember ? <SpringPressable accessibilityRole="button" accessibilityLabel="Leaderboard" onPress={() => navigation.navigate('Leaderboard')} hitSlop={{ left: 10, right: 10 }} style={styles.headerIcon}><WiggleIcon color={colors.ink} name="podium-outline" size={22} /></SpringPressable> : null}<SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={1} style={styles.avatar}><ProfileAvatar name={firstName} uri={avatarUrl} size={38} inverse /></SpringPressable></View></View></View></Entrance>
     <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroller} contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
     <HomeUpdateBanner />
     {/* On this day: floats at the top of Home, under the header, edge to edge. It takes no room in the layout,
         so the greeting stays exactly where it sits on a plain Home screen. */}
-    {memories.length && !memoriesSeen ? <Entrance delay={60} distance={14} style={styles.memoryWrap}><MomentMemoriesCard memories={memories} onOpen={openMemories} /></Entrance> : null}
+    {memories.length && !memoriesSeen && memoryMeasured ? <Entrance delay={60} distance={14} style={styles.memoryWrap}><MomentMemoriesCard height={memoryHeight} memories={memories} onOpen={openMemories} /></Entrance> : null}
 
     {loadError ? <SpringPressable onPress={() => { setLoadError(false); void load(); void loadRequest(); void loadActive(); }} style={{ paddingVertical: 14 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12 }}>Couldn’t refresh everything. Tap to retry.</Text></SpringPressable> : null}
     <View onLayout={(e) => { setAreaHeight(e.nativeEvent.layout.height); setAreaY(e.nativeEvent.layout.y); }} style={[styles.welcomeArea, memoryShift > 0 && { paddingTop: 18 + memoryShift * 2 }]}>
@@ -284,17 +289,15 @@ function HomeContent({ navigation }: Props) {
       </View>
     </View>
     <View>
-      {/* Everything that comes and goes (a live event, stayovers, the sleigh, the recap card) floats in a stack just
+      {/* Everything that comes and goes (a live event, stayovers, the recap card) floats in a stack just
           above Join an event, over the space under the greeting. It takes no room in the layout, so the greeting
-          always sits exactly where it does on a plain Home screen. It is layered above the buttons, so the sleigh's
-          present falls in front of them (it never takes their taps: only its cards are pressable). */}
+          always sits exactly where it does on a plain Home screen. It never takes the buttons' taps: only its cards
+          are pressable. */}
       <View onLayout={(e) => measureStack(e.nativeEvent.layout.height)} pointerEvents="box-none" style={styles.floating}>
         {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
-          <LiveEventCard event={activeEvent} onPress={() => navigation.navigate('EventDetails', { eventId: activeEvent.id })} />
+          <LiveEventCard event={activeEvent} onPress={() => navigation.navigate('EventDetails', { eventId: activeEvent.id, previewTitle: activeEvent.title })} />
         </Entrance> : null}
         <CrashPadHomeCards />
-        {/* The sleigh's present falls past the recap card (its height and margins) and in front of Join and Create. */}
-        {sleigh ? <View pointerEvents="none" style={[styles.sleighLayer, fit >= 2 && { marginTop: -SLEIGH_ROOM }]}><SantaSleigh dropBelow={recap ? (fit ? RECAP_CARD_SLIM : RECAP_CARD_HEIGHT) + 4 : 0} /></View> : null}
         {recap ? <Entrance delay={240} distance={20} style={styles.recapWrap}><RecapHomeCard year={recap} slim={fit >= 1} navigation={navigation} onPress={openRecap} /></Entrance> : null}
       </View>
       <Entrance fade={false} delay={260} distance={22} style={styles.actions}>
@@ -303,7 +306,7 @@ function HomeContent({ navigation }: Props) {
       </Entrance>
     </View>
     </ScrollView>
-    </View>
+    </EntranceTempoScope></View>
     <MomentMemoriesViewer memories={memories} start={memoryStart} onClose={() => setMemoryStart(null)} />
     <VerifiedCelebration userId={verifiedStats?.userId} events={verifiedStats?.events ?? null} friends={verifiedStats?.friends ?? null} onViewProfile={() => navigation.navigate('Profile')} />
     <WelcomeSheet />
@@ -343,8 +346,10 @@ function HomeStrip({ navigation, route }: Props) {
   const [built, setBuilt] = useState({ MyBar: active === 'MyBar', Moments: active === 'Moments' });
   const build = useCallback((name: SidePage) => setBuilt((now) => now[name] ? now : { ...now, [name]: true }), []);
   useEffect(() => {
-    const moments = setTimeout(() => build('Moments'), 400);
-    const bar = setTimeout(() => build('MyBar'), 800);
+    // Not before Home's own arrival has played out (the greeting writes itself in over about a second and a half):
+    // building a whole page takes the main thread for a frame or several, and that showed as a stutter in it.
+    const moments = setTimeout(() => build('Moments'), 1900);
+    const bar = setTimeout(() => build('MyBar'), 2700);
     return () => { clearTimeout(moments); clearTimeout(bar); };
   }, [build]);
   useEffect(() => { if (active !== 'Home') build(active); }, [active, build]);
@@ -418,7 +423,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, minHeight: 0, paddingBottom: 8 },
   // Flat and edge to edge at all times: the page beside it moves, Home only drifts and dims behind it.
   swipeBackdrop: { flex: 1, backgroundColor: colors.canvas }, swipeCard: { flex: 1, backgroundColor: colors.canvas }, strip: { flex: 1, overflow: 'hidden' }, panel: { backgroundColor: colors.canvas },
-  liveWrap: { marginBottom: 10 }, floating: { position: 'absolute', left: 0, right: 0, bottom: '100%', paddingBottom: 8, zIndex: 3 }, recapWrap: { marginTop: 2, marginBottom: 2 }, sleighLayer: { zIndex: 4 }, bow: { top: -10, right: 43 }, ribbon: { position: 'absolute', top: 0, bottom: 0, right: 72, width: 12 },
+  liveWrap: { marginBottom: 10 }, floating: { position: 'absolute', left: 0, right: 0, bottom: '100%', paddingBottom: 8, zIndex: 3 }, recapWrap: { marginTop: 2, marginBottom: 2 }, bow: { top: -10, right: 43 }, ribbon: { position: 'absolute', top: 0, bottom: 0, right: 72, width: 12 },
   eventButton: { minHeight: 74, borderRadius: 22, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface }, eventButtonDark: { backgroundColor: colors.ink }, eventIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, eventIconDark: { backgroundColor: colors.inverse }, eventButtonText: { flex: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, marginLeft: 12 }, eventButtonTextDark: { color: colors.inverse },
   backdrop: { flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, requestCard: { width: '100%', borderRadius: 28, padding: 24, backgroundColor: colors.canvas }, requestIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, requestLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3, marginTop: 20 }, requestTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 41, letterSpacing: -1.2, marginTop: 8 }, requestBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 8 }, requestActions: { flexDirection: 'row', gap: 8, marginTop: 22 }, noButton: { flex: 1, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }, noText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, yesButton: { flex: 1.4, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, yesText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
 });

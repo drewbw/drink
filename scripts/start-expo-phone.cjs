@@ -6,7 +6,9 @@ const { spawn } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
 // Keep the current phone preview separate from the old Expo Go history/cache entry.
-const port = 8083;
+// --fresh-address serves the same preview on a second port: Expo Go keeps a copy of a non-development bundle per
+// address, and a new address is the reliable way to make it fetch the current one.
+const port = process.argv.includes('--fresh-address') ? 8085 : 8083;
 const audit = process.argv.includes('--motion-audit') || process.argv.includes('--audit');
 const clear = process.argv.includes('--clear');
 const performance = process.argv.includes('--performance');

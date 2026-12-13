@@ -5,7 +5,7 @@ import { getPreferences } from '../lib/preferences';
 import { isReducedMotionEnabled, useReducedMotion } from '../lib/motionPreferences';
 import { nativeMotionAvailable } from '../lib/nativeMotion';
 import { LIQUID, PRESS_SQUASH, tapHaptic } from '../lib/liquid';
-import { SOFT_FADE, useEntranceMode, type EntranceMode } from './ScreenMotion';
+import { SOFT_FADE, useEntranceMode, useEntranceTempo, type EntranceMode } from './ScreenMotion';
 import {
   Animated,
   Easing,
@@ -32,10 +32,13 @@ const NativeEntrance = nativeMotionAvailable ? (require('./EntranceNative') as t
  * landed (late data, refreshes) only crossfades in place, and content mounted offscreen (preloaded
  * screens) shows settled, so nothing does a second, jerky "load" animation.
  */
-export function Entrance(props: EntranceProps) {
+export function Entrance(asked: EntranceProps) {
   const reduced = useReducedMotion();
   const mode = useEntranceMode();
-  if (NativeEntrance) return <NativeEntrance {...props} mode={mode} immediate={reduced || getPreferences().quiet_entrances || mode === 'none'} />;
+  const tempo = useEntranceTempo();
+  // Inside a fast-arriving surface (a sheet), the same entrance at that surface's tempo.
+  const props = tempo.delay === 1 && tempo.duration === Number.POSITIVE_INFINITY ? asked : { ...asked, delay: Math.round((asked.delay ?? 0) * tempo.delay), duration: Math.min(asked.duration ?? 460, tempo.duration), distance: Math.min(asked.distance ?? 18, tempo.distance) };
+  if (NativeEntrance) return <NativeEntrance {...props} mode={mode} exact={tempo.exact} immediate={reduced || getPreferences().quiet_entrances || mode === 'none'} />;
   return <FallbackEntrance {...props} mode={mode} />;
 }
 function FallbackEntrance({ children, fade = true, delay: requestedDelay = 0, distance: requestedDistance = 18, duration: requestedDuration = 460, style, mode = 'full' }: EntranceProps & { mode?: EntranceMode }) {

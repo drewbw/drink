@@ -24,7 +24,14 @@ const DISPLAY_SUPPORT = `
     params.preferredRefreshRate = requested
     window.attributes = params
     if (android.os.Build.VERSION.SDK_INT >= 35) {
-      window.decorView.requestedFrameRate = requested
+      // Android 15+ lowers a window's frame rate when only small or slow things are changing (a spring settling
+      // after the finger has lifted, a small animation), which reads as the whole app dropping to 60 or below.
+      // Opt this window out of that trade, so it is drawn at the display's rate whenever anything moves.
+      try { window.isFrameRatePowerSavingsBalanced = false } catch (_: Throwable) {}
+    }
+    if (android.os.Build.VERSION.SDK_INT >= 36) {
+      // A requested rate on one view is not inherited; this hands it to every view in the window, present and future.
+      try { (window.decorView as? android.view.ViewGroup)?.propagateRequestedFrameRate(requested, true) } catch (_: Throwable) {}
     }
   }
   // DRINK2_HIGH_REFRESH_END

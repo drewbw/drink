@@ -483,7 +483,18 @@ export function MomentsScreen({ navigation, route }: Props) {
     } finally { pickingRef.current = false; if (mounted.current) setPicking(false); }
   }, [navigation]);
   const recent = useMemo(() => [...new Set([...(settings?.recent_emoji ?? []), '😂', '🥹', '🔥'])].filter((value) => value !== '❤️').slice(0, 3), [settings?.recent_emoji]);
-  const renderCard = useCallback(({ item: page }: { item: Moment }) => { const members = stories.members.get(page.id); const item = (members && shownIn(page.id)) || page; return <MomentCard key={item.id} post={item} height={height} bottomInset={dockClearance} current={current === page.id} active={focused && active && !modalOpen && current === page.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} commentCount={commentCounts[item.id]} onComments={openComments} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} story={members ? { index: members.indexOf(item), count: members.length, onStep: (direction) => stepStory(page.id, direction) } : mode === 'feed' ? { index: 0, count: 1, onStep: (direction) => stepStory(page.id, direction) } : undefined} />; }, [stories, shownIn, stepStory, mode, height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, polls, stickers, votePoll, openVoters, commentCounts, openComments]);
+  // Each page keeps the same story object (and step callback) until its own position changes, so a swipe
+  // doesn't hand every memoised card new props and redraw the pages that are off screen.
+  const stepStoryRef = useRef(stepStory); stepStoryRef.current = stepStory;
+  const storyCache = useRef(new Map<string, { index: number; count: number; onStep: (direction: 1 | -1) => void }>());
+  const storyFor = useCallback((id: string, index: number, count: number) => {
+    const hit = storyCache.current.get(id);
+    if (hit && hit.index === index && hit.count === count) return hit;
+    const next = { index, count, onStep: (direction: 1 | -1) => stepStoryRef.current(id, direction) };
+    storyCache.current.set(id, next);
+    return next;
+  }, []);
+  const renderCard = useCallback(({ item: page }: { item: Moment }) => { const members = stories.members.get(page.id); const item = (members && shownIn(page.id)) || page; return <MomentCard key={item.id} post={item} height={height} bottomInset={dockClearance} current={current === page.id} active={focused && active && !modalOpen && current === page.id} recent={recent} onReaction={react} onEmoji={openEmoji} onActivity={setActivity} onSeen={seen} onRenew={renew} onProfile={openProfile} onOptions={setOptions} commentCount={commentCounts[item.id]} onComments={openComments} poll={polls[item.id]} stickers={stickers[item.id]} onVote={votePoll} onVoters={openVoters} story={members ? storyFor(page.id, members.indexOf(item), members.length) : mode === 'feed' ? storyFor(page.id, 0, 1) : undefined} />; }, [stories, shownIn, storyFor, mode, height, dockClearance, focused, active, modalOpen, current, recent, react, openEmoji, seen, renew, openProfile, polls, stickers, votePoll, openVoters, commentCounts, openComments]);
   const immersive = mode === 'feed' || Boolean(archivePost);
   const lastHeaderId = useRef<string | null>(null);
   if (current) lastHeaderId.current = current;

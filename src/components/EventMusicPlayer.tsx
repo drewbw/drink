@@ -18,6 +18,7 @@ import { Entrance, SpringPressable } from './Motion';
 import { ProfileAvatar } from './ProfileAvatar';
 import { SongRequestPill } from './EventSongRequests';
 import { MusicControlMenu, type CardRect } from './MusicControlMenu';
+import { useAmbientMotion } from '../lib/motionActivity';
 
 type Person = { user_id: string | null; name: string; avatar_url?: string | null };
 type Props = { eventId: string; live: boolean; people: Person[]; viewerId: string | null; /** Host or bar team at this event. */ canManage: boolean };
@@ -393,16 +394,19 @@ function LiquidProgress({ progress, playing }: { progress: number; playing: bool
     else fill.value = withTiming(progress, { duration: 1000, easing: Easing.linear });
   }, [fill, progress, reduced]);
 
+  // The wave runs only while its screen is the one showing.
+  const ambient = useAmbientMotion();
+  useEffect(() => {
+    if (!playing || reduced || !ambient) return;
+    phase.value = 0;
+    phase.value = withRepeat(withTiming(Math.PI * 2, { duration: 1300, easing: Easing.linear }), -1, false);
+    return () => cancelAnimation(phase);
+  }, [ambient, phase, playing, reduced]);
   useEffect(() => {
     amplitude.value = withSpring(playing && !reduced ? AMPLITUDE : 0, LIQUID.settle);
-    if (playing && !reduced) {
-      phase.value = 0;
-      phase.value = withRepeat(withTiming(Math.PI * 2, { duration: 1300, easing: Easing.linear }), -1, false);
-    } else cancelAnimation(phase);
     if (firstState.current) { firstState.current = false; return; }
     if (!reduced) head.value = withSequence(withTiming(7.5, { duration: 110 }), withSpring(5, LIQUID.boop));
-    return () => cancelAnimation(phase);
-  }, [amplitude, head, phase, playing, reduced]);
+  }, [amplitude, head, playing, reduced]);
 
   const played = useAnimatedProps(() => {
     const end = BAR_PAD + fill.value * Math.max(0, width.value - BAR_PAD * 2);
@@ -440,7 +444,9 @@ function SpotifyLogo({ size }: { size: number }) {
 /** Three little equaliser bars that dance while the music plays. */
 function Bars({ playing }: { playing: boolean }) {
   const reduced = useReducedMotion();
-  return <View style={s.bars}>{[0, 1, 2].map((index) => <Bar animate={playing && !reduced} index={index} key={index} />)}</View>;
+  // Only while its screen is the one showing: a bar bouncing behind another page still costs every frame.
+  const ambient = useAmbientMotion();
+  return <View style={s.bars}>{[0, 1, 2].map((index) => <Bar animate={playing && !reduced && ambient} index={index} key={index} />)}</View>;
 }
 
 function Bar({ index, animate }: { index: number; animate: boolean }) {

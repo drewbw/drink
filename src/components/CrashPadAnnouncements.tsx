@@ -3,7 +3,7 @@ import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type DimensionVal
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { randomUUID } from 'expo-crypto';
-import Reanimated, { FadeIn, FadeInDown, LinearTransition, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import Reanimated, { cancelAnimation, FadeIn, FadeInDown, LinearTransition, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
 import { AnnouncementSheet, SENT_HOLD_MS, fetchPosts, pageSize, type Post } from './EventPosts';
 import { EventPostItem } from './EventPostItem';
@@ -16,6 +16,7 @@ import { AppAlert as Alert } from '../lib/dialogs';
 import { errorText } from '../lib/errors';
 import { colors, fonts } from '../theme';
 import { useEnteringPicker } from './ScreenMotion';
+import { useAmbientMotion } from '../lib/motionActivity';
 
 const PREVIEW = 3;
 const firstName = (name: string | null | undefined) => name?.trim().split(/\s+/)[0] || null;
@@ -23,7 +24,8 @@ const firstName = (name: string | null | undefined) => name?.trim().split(/\s+/)
 /** A soft placeholder bar that breathes while content loads. Sized like the content it stands in for. */
 export function SkeletonBlock({ width = '100%', height, radius = 8, style }: { width?: DimensionValue; height: number; radius?: number; style?: StyleProp<ViewStyle> }) {
   const pulse = useSharedValue(0.55);
-  useEffect(() => { pulse.value = withRepeat(withTiming(1, { duration: 820 }), -1, true); }, [pulse]);
+  const ambient = useAmbientMotion();
+  useEffect(() => { if (!ambient) return; pulse.value = withRepeat(withTiming(1, { duration: 820 }), -1, true); return () => cancelAnimation(pulse); }, [ambient, pulse]);
   const animated = useAnimatedStyle(() => ({ opacity: pulse.value }));
   return <Reanimated.View style={[{ width, height, borderRadius: radius, backgroundColor: colors.surface }, animated, style]} />;
 }

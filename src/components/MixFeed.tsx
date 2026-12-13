@@ -80,14 +80,14 @@ export function SaveButton({ cocktailKey, saved }: { cocktailKey: string; saved:
 }
 
 /** Today's pick: the drink large on its tile with its liquid moving, then its name, taste and what you need. */
-export const TodayCard = memo(function TodayCard({ suggestion, saved, live, onOpen }: { suggestion: Suggestion; saved: boolean; live: boolean; onOpen: (key: string) => void }) {
+export const TodayCard = memo(function TodayCard({ suggestion, saved, paused, onOpen }: { suggestion: Suggestion; saved: boolean; paused: boolean; onOpen: (key: string) => void }) {
   const empty = useBarEmpty();
   const { cocktail } = suggestion;
   return <View style={s.section}>
     <SectionHead title="Today’s pick" />
     <View style={s.todaySlot}>
       <SpringPressable accessibilityRole="button" accessibilityLabel={`Today’s pick: ${spoken(suggestion, empty)}`} scaleTo={.985} onPress={() => onOpen(cocktail.key)}>
-        <View style={[s.todayArt, { backgroundColor: tileColour(cocktail.liquid) }]}><CocktailGlass cocktail={cocktail} height={TODAY_ART - 24} live={live} /></View>
+        <View style={[s.todayArt, { backgroundColor: tileColour(cocktail.liquid) }]}><CocktailGlass cocktail={cocktail} height={TODAY_ART - 24} live paused={paused} /></View>
         <View style={s.todayCaption}>
           <Text style={s.todayName}>{cocktail.name}</Text>
           <Detail suggestion={suggestion} mode="both" style={s.todayDetail} />
@@ -145,7 +145,7 @@ export const FeedRailView = memo(function FeedRailView({ rail, onOpen, onMore }:
     <SectionHead title={rail.title} action="See all" actionLabel={`See all: ${rail.title}`} onAction={onMore} />
     <FlatList horizontal data={rail.items} keyExtractor={railKey} renderItem={renderItem} ItemSeparatorComponent={RailGap}
       showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={CARD + CARD_GAP} contentContainerStyle={s.rail}
-      initialNumToRender={3} maxToRenderPerBatch={2} windowSize={3} />
+      initialNumToRender={3} maxToRenderPerBatch={2} windowSize={5} removeClippedSubviews={false} />
   </View>;
 });
 

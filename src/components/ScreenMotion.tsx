@@ -89,3 +89,19 @@ export function useEnteringPicker() {
     return full;
   };
 }
+
+/**
+ * How tightly a surface's content entrances are played: delays scaled by `delay`, durations and travel capped.
+ * A sheet that lands in a quarter of a second brings its content up with it (a quick, close ripple down the page)
+ * instead of letting sections keep arriving long after it has stopped.
+ */
+export type EntranceTempo = { delay: number; duration: number; distance: number; /** Pieces rise straight to rest and stop there, with no overshoot to settle back from. */ exact: boolean };
+const NORMAL_TEMPO: EntranceTempo = { delay: 1, duration: Number.POSITIVE_INFINITY, distance: Number.POSITIVE_INFINITY, exact: false };
+export const SHEET_TEMPO: EntranceTempo = { delay: .35, duration: 240, distance: 10, exact: true };
+/** Home: its own timings, landing exactly. */
+export const HOME_TEMPO: EntranceTempo = { ...NORMAL_TEMPO, exact: true };
+const TempoContext = createContext<EntranceTempo>(NORMAL_TEMPO);
+export function EntranceTempoScope({ tempo, children }: { tempo: EntranceTempo; children: ReactNode }) {
+  return <TempoContext.Provider value={tempo}>{children}</TempoContext.Provider>;
+}
+export function useEntranceTempo() { return useContext(TempoContext); }

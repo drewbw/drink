@@ -51,10 +51,16 @@ export const SHEET_GRIP = { stretch: .3, thin: .2, spring: { damping: 14, stiffn
  * real overshoot: ratio ~0.79, ~1.7% past rest, settled in ~450 ms.
  */
 export const SHEET_PAGE_SPRING = { damping: 24, stiffness: 230, mass: 1 } as const;
+/**
+ * A SheetPage arriving (Join / Create event): critically damped and clamped, the spring a card and the event page
+ * arrive on. It is moving from its first frame, 90% up in ~150ms and at rest in ~250ms, exactly where it belongs:
+ * no overshoot to settle back from.
+ */
+export const SHEET_PAGE_ARRIVE = { stiffness: 800, damping: 57, mass: 1, overshootClamping: true, energyThreshold: 1.2e-4 } as const;
 /** How far below the page its skirt reaches (comfortably more than the overshoot). */
 export const SHEET_PAGE_SKIRT = 72;
-/** SheetPage content trails the page by up to `max` px (soft-clamped) and settles on `spring` a beat after it. */
-export const SHEET_CONTENT_TRAIL = { max: 9, spring: { damping: 20, stiffness: 180, mass: 1 } } as const;
+/** SheetPage content trails the page by up to `max` px (soft-clamped) and settles on `spring` right behind it (critically damped: it closes the gap once and stops, no wobble). */
+export const SHEET_CONTENT_TRAIL = { max: 9, spring: { damping: 41, stiffness: 420, mass: 1 } } as const;
 /** Inside a modal sheet on the native driver (null elsewhere): the grip stretch, 0 at rest and toward 1 while pulled. */
 export const SheetMotionContext = createContext<SharedValue<number> | null>(null);
 /**

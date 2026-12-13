@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Reanimated, { Easing, FadeInDown, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import Reanimated, { cancelAnimation, Easing, FadeInDown, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { CocktailArtwork } from './DrinkArtwork';
 import { SuccessTick } from './SuccessTick';
 import { CoffeeCup } from './CoffeeMenu';
@@ -10,6 +10,7 @@ import { drinkSpec } from '../lib/bar';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { useScreenEntering } from './ScreenMotion';
 import { colors, fonts } from '../theme';
+import { useAmbientMotion } from '../lib/motionActivity';
 
 const STEPS = ['Ordered', 'Being made', 'Ready'];
 
@@ -40,11 +41,18 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
   const progress = useSharedValue(done ? 1 : .5);
   const breathe = useSharedValue(0);
   useEffect(() => { progress.value = withTiming(done ? 1 : .5, { duration: reduced ? 0 : 700, easing: Easing.bezier(.22, 1, .36, 1) }); }, [done, progress, reduced]);
+  // Only while its screen is the one showing, and never under a moving finger.
+  const ambient = useAmbientMotion({ yieldToTouch: true });
   useEffect(() => {
     if (done || reduced) { breathe.value = 0; return; }
+    if (!ambient) return;
     breathe.value = withRepeat(withSequence(withTiming(1, { duration: 900 }), withTiming(0, { duration: 900 })), -1);
-  }, [breathe, done, reduced]);
-  const fill = useAnimatedStyle(() => ({ width: `${progress.value * 100}%`, opacity: interpolate(breathe.value, [0, 1], [1, .55]) }));
+    return () => cancelAnimation(breathe);
+  }, [ambient, breathe, done, reduced]);
+  // Two styles on purpose: the width only changes when the order moves on, so the breathing glow (every frame) never
+  // sends the bar back through layout.
+  const fill = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
+  const glow = useAnimatedStyle(() => ({ opacity: interpolate(breathe.value, [0, 1], [1, .55]) }));
   // Only a live change to done plays the drop; a card that mounts already delivered just shows it.
   const doneOnMount = useRef(done);
   const pop = useSharedValue(0);
@@ -75,7 +83,7 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
       </View>
     </View>
 
-    <View style={s.track}><Reanimated.View style={[s.fill, done && s.fillDone, fill]} /></View>
+    <View style={s.track}><Reanimated.View style={[s.fillSlot, fill]}><Reanimated.View style={[s.fill, done && s.fillDone, glow]} /></Reanimated.View></View>
     <View style={s.steps}>{STEPS.map((step, i) => <Text key={step} style={[s.step, (i === 0 || (i === 1) || done) && s.stepOn]}>{i === 2 ? (pickup ? 'Ready' : 'Delivered') : step}</Text>)}</View>
 
     <View style={s.footer}>
@@ -101,7 +109,8 @@ const s = StyleSheet.create({
   name: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 19, lineHeight: 25, letterSpacing: -.5, marginTop: 8 },
   spec: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, marginTop: 3 },
   track: { height: 5, borderRadius: 3, backgroundColor: '#EFEDE6', marginTop: 12, overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: 3, backgroundColor: '#E39B3B' },
+  fillSlot: { height: '100%' },
+  fill: { width: '100%', height: '100%', borderRadius: 3, backgroundColor: '#E39B3B' },
   fillDone: { backgroundColor: colors.ink },
   steps: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
   step: { color: colors.faint, fontFamily: fonts.medium, fontSize: 10 },

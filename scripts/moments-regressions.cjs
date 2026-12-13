@@ -50,7 +50,7 @@ async function test(name, run) {
 }
 const native = { View: 'View', Text: 'Text', Pressable: 'Pressable', TextInput: 'TextInput', ActivityIndicator: 'ActivityIndicator', ScrollView: 'ScrollView', FlatList: ({ data, renderItem }) => React.createElement('List', null, data.map((item, index) => React.createElement(React.Fragment, { key: index }, renderItem({ item, index })))),
   TurboModuleRegistry: { get: () => null }, AccessibilityInfo: { isScreenReaderEnabled: async () => true, addEventListener: () => ({ remove() {} }) },
-  PixelRatio: { get: () => 3 }, StyleSheet: { create: (value) => value, flatten: (value) => value, absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'android', Version: 35 }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } };
+  PixelRatio: { get: () => 3 }, StyleSheet: { create: (value) => value, flatten: (value) => value, absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'android', Version: 35, select: (options) => options.android ?? options.native ?? options.default }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } };
 native.useWindowDimensions = () => ({ width: 360, height: 720, fontScale: 1 });
 native.Dimensions = native.Dimensions ?? { get: () => ({ width: 360, height: 720, scale: 3, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };
 native.Modal = native.Modal ?? 'Modal';
@@ -557,8 +557,9 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
   });
   await test('crossing a page boundary does not rerender untouched offscreen photos', async () => {
     let viewable; const renders = new Map();
-    const second = { ...post, id: 'post-2', author_name: 'Sam', media_url: 'media-2' };
-    const third = { ...post, id: 'post-3', media_url: 'media-3' };
+    // Different people, so each is its own page (one person's posts within 10 minutes share a story page).
+    const second = { ...post, id: 'post-2', author_id: 'sam', author_name: 'Sam', media_url: 'media-2' };
+    const third = { ...post, id: 'post-3', author_id: 'third', media_url: 'media-3' };
     const listNative = { ...native, FlatList: (props) => { viewable = props.onViewableItemsChanged; return native.FlatList(props); } };
     const moments = { getMoments: async () => ({ posts: [post, second, third], hasMore: false }), getMomentSettings: async () => ({ recent_emoji: [], relations: [] }), getMomentSummary: async () => ({ streak: 0, unseen: 3 }) };
     const { MomentsScreen } = load('src/screens/MomentsScreen.tsx', { ...base, 'react-native': listNative, '../lib/moments': moments, '../components/MomentMedia': { MomentMedia: (props) => { renders.set(props.uri, (renders.get(props.uri) ?? 0) + 1); return React.createElement('Media', props); } } });

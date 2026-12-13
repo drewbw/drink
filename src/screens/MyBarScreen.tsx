@@ -8,6 +8,7 @@ import * as Haptics from 'expo-haptics';
 import { SwipePage } from '../components/SwipePage';
 import { NavSlider, pendingPage } from '../components/NavSlider';
 import { SpringPressable } from '../components/Motion';
+import { useScrollMotionHold } from '../lib/motionActivity';
 import { MY_BAR_GUTTER } from '../components/CocktailCards';
 import { FeedEnd, FeedList, FeedRailView, TodayCard, UnlockCard } from '../components/MixFeed';
 import { KITCHEN_STARTER, STARTER_BAR, setInMyBar, useMyBar } from '../lib/myBar';
@@ -41,6 +42,7 @@ export function MyBarScreen({ navigation }: Props) {
   const rated = Object.keys(ratings).length > 0;
   const feed = useMemo(() => ready ? buildFeed({ ...latest.current, salt, category }) : [], [ready, stocked, rated, salt, category]);
 
+  const scrollHold = useScrollMotionHold();
   const close = () => slideHomeFromMoments(navigation);
   // The feed reads navigation through a ref, so a new navigation object never re-renders every card.
   const nav = useRef(navigation); nav.current = navigation;
@@ -143,9 +145,16 @@ export function MyBarScreen({ navigation }: Props) {
         ListHeaderComponent={header}
         onViewableItemsChanged={onViewable}
         viewabilityConfig={VIEWABILITY}
-        initialNumToRender={3}
-        maxToRenderPerBatch={2}
-        windowSize={5}
+        // The feed is short, so all of it is built ahead (a row at a time, in the lull after Mix is built, usually
+        // while Home is still showing): scrolling it then builds nothing, and every drink is already drawn.
+        initialNumToRender={2}
+        maxToRenderPerBatch={1}
+        updateCellsBatchingPeriod={60}
+        windowSize={21}
+        // Android would otherwise detach rows that scroll out of view, and a detached drawing throws its picture away:
+        // every drink in a row was being painted again, on the main thread, each time the row came back.
+        removeClippedSubviews={false}
+        {...scrollHold}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.muted} colors={[colors.ink]} />}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -160,8 +169,8 @@ export function MyBarScreen({ navigation }: Props) {
 /** The feed item whose liquid is moving: Today's pick, while Mix is on screen and the card is in view. */
 const LiveItem = createContext<string | null>(null);
 /** Today's card, reading LiveItem itself, so focus or visibility changes re-render this one card, not the whole feed. */
-function LiveToday({ id, ...card }: Omit<ComponentProps<typeof TodayCard>, 'live'> & { id: string }) {
-  return <TodayCard {...card} live={useContext(LiveItem) === id} />;
+function LiveToday({ id, ...card }: Omit<ComponentProps<typeof TodayCard>, 'paused'> & { id: string }) {
+  return <TodayCard {...card} paused={useContext(LiveItem) !== id} />;
 }
 
 function Tile({ icon, label, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void }) {

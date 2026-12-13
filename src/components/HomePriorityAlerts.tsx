@@ -15,6 +15,7 @@ import { AppAlert as Alert } from '../lib/dialogs';
 import { ProfileAvatar } from './ProfileAvatar';
 import { AnimatedDecisionRow } from './AnimatedDecisionRow';
 import { colors, fonts } from '../theme';
+import { useLaunchHold } from '../lib/launchSettle';
 
 type Props = { availableHeight?: number; onCount?: (count: number) => void; invitations: BartenderRequest[]; responding: Set<string>; onInvite: (request: BartenderRequest, accept: boolean, exit: () => Promise<void>) => Promise<void>; onProfile: (id: string) => void; onOpen: (destination: NotificationDestination) => void };
 /** One shared budget for every alert type. This slot takes only the space Home can spare. */
@@ -29,6 +30,8 @@ export function HomePriorityAlerts({ availableHeight, onCount, invitations, resp
   const version = useRef(0);
   const busy = useRef(new Set<string>());
   const readIds = useRef(new Set<string>());
+  // The boot curtain waits for the first read of your alerts (lib/launchSettle).
+  const launchHold = useLaunchHold();
   const refresh = useMemo(() => createCoalescedRefresh(async () => {
     if (!focused.current || busy.current.size) return;
     const current = ++version.current;
@@ -44,7 +47,8 @@ export function HomePriorityAlerts({ availableHeight, onCount, invitations, resp
       if (alerts.status === 'fulfilled') setActivity(alerts.value.filter((item) => !readIds.current.has(item.id)));
       setFailed(requests.status === 'rejected' || alerts.status === 'rejected');
     } catch { if (focused.current && current === version.current) setFailed(true); }
-  }, 300), []);
+    finally { launchHold(); }
+  }, 300), [launchHold]);
   useFocusEffect(useCallback(() => {
     focused.current = true; let active = true;
     void refresh.run();

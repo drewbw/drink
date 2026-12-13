@@ -78,6 +78,12 @@ function pagerReleased(target: -1 | 0 | 1) {
   pagerReleaseListeners.forEach((listener) => listener(target));
 }
 
+/** Told when a finger takes hold of the pager. */
+export const pagerGrabListeners = new Set<() => void>();
+function pagerGrabbed() {
+  pagerGrabListeners.forEach((listener) => listener());
+}
+
 /** A page came to rest fully on screen. */
 function pageLanded(name: SidePage) {
   pageRestListeners.forEach((listener) => listener(name, true));
@@ -180,6 +186,7 @@ export function usePagerPan({ enabled = true, activeOffsetX }: { enabled?: boole
       grabX.value = event.translationX;
       lastX.value = event.translationX;
       active.value = true;
+      scheduleOnRN(pagerGrabbed);
     },
     onUpdate: (event) => {
       if (active.value) drag(event.translationX);

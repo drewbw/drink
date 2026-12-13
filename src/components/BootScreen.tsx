@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, StyleSheet, View } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path } from 'react-native-svg';
 
+import { closeLaunch, launchSettled, subscribeLaunch } from '../lib/launchSettle';
 import { colors } from '../theme';
 
 // The brand lockup: the app icon (traced from assets/android-icon-foreground.png) left of the "drink2" wordmark
@@ -74,8 +75,59 @@ export function BootScreen() {
   );
 }
 
+/**
+ * Once everything on the first screen is in (lib/launchSettle), how long its pieces get to finish rising into place;
+ * the longest the curtain ever waits after the app exists (a slow or failed read never holds the app back); and how
+ * long it takes to lift.
+ */
+const CURTAIN_SETTLE_MS = 420;
+const CURTAIN_LIMIT_MS = 2200;
+const CURTAIN_LIFT_MS = 280;
+
+/**
+ * The boot screen, kept on over the app for its first moments. The first screen is built, read and laid out in the
+ * busiest second the app ever has, and its cards (a live event, the recap, stayovers, alerts) each arrive when their
+ * own read comes back: revealed straight away, that showed as a stutter and then as pieces turning up one by one.
+ * So the lockup stays exactly where the splash left it until the screen underneath has everything and has settled,
+ * then fades away in one clean move (on the UI thread). `lift`: the app underneath exists.
+ */
+export function LaunchCurtain({ lift, onLifted }: { lift: boolean; onLifted: () => void }) {
+  const opacity = useRef(new Animated.Value(1)).current;
+  const [lifting, setLifting] = useState(false);
+  const lifted = useRef(onLifted); lifted.current = onLifted;
+  useEffect(() => {
+    if (!lift) return;
+    let live = true;
+    let settle: ReturnType<typeof setTimeout> | null = null;
+    const go = () => {
+      if (!live) return;
+      live = false;
+      if (settle) clearTimeout(settle);
+      clearTimeout(limit);
+      off();
+      closeLaunch();
+      setLifting(true);
+      Animated.timing(opacity, { toValue: 0, duration: CURTAIN_LIFT_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false })
+        .start(() => lifted.current());
+    };
+    // Settled means nothing is held and nothing new has been for a moment: a read coming back can start another.
+    const check = () => {
+      if (settle) { clearTimeout(settle); settle = null; }
+      if (launchSettled()) settle = setTimeout(go, CURTAIN_SETTLE_MS);
+    };
+    const off = subscribeLaunch(check);
+    const limit = setTimeout(go, CURTAIN_LIMIT_MS);
+    check();
+    return () => { live = false; if (settle) clearTimeout(settle); clearTimeout(limit); off(); };
+  }, [lift, opacity]);
+  return <Animated.View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents={lifting ? 'none' : 'auto'} style={[StyleSheet.absoluteFill, styles.screen, styles.curtain, { opacity }]}>
+    <BootLockup />
+  </Animated.View>;
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas },
+  curtain: { zIndex: 150 },
   // Absolutely placed so it never nudges the lockup off the splash's centre.
   spinner: { position: 'absolute', top: '50%', marginTop: HEIGHT / 2 + 36 },
 });

@@ -1,6 +1,6 @@
 import { useAmbientMotion } from '../lib/motionActivity';
 import { memo, useEffect, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { Animated, Dimensions, Easing, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
 import { nativeMotionAvailable } from '../lib/nativeMotion';
@@ -174,6 +174,26 @@ function liquidPath(eta: number[], base: number, lift: number, closed: boolean) 
   return closed ? `${d} L${LIQ_W} ${LIQ_H + 2} Z` : d;
 }
 
+// One shelf can hold sixty bottles, most of them scrolled out of view. Shared between every bottle's liquid:
+// which frame this is, and how many bottles are on screen, so the ones only swaying can take turns.
+const shelfFrame = Native ? Native.makeMutable(0) : null;
+const shelfStamp = Native ? Native.makeMutable(0) : null;
+const shelfSeen = Native ? Native.makeMutable(0) : null;
+let nextBottle = 0;
+/** Local frame audit only (EXPO_PUBLIC_MOTION_AUDIT=1): [ms spent redrawing bottle liquid, redraws, bottles on screen, failed measures] since last read. */
+const AUDIT = typeof process !== 'undefined' && process.env.EXPO_PUBLIC_MOTION_AUDIT === '1';
+export const bottleAudit = Native && AUDIT ? Native.makeMutable([0, 0, 0, 0]) : null;
+/** How many swaying bottles are redrawn in one frame. */
+const CALM_BUDGET = 2;
+/** Seconds between looks at whether a bottle that was off screen has come into view. */
+const OFFSCREEN_CHECK = .25;
+
+/** Seconds between redraws of a surface that is only swaying with the room. */
+const CALM_FRAME = .05;
+/** The most time one update works through, and the most steps it takes over it. */
+const MAX_SPAN = 1 / 15;
+const MAX_STEPS = 4;
+
 function SloshLiquid({ level, tint, fizzy }: { level: number; tint: string; fizzy: boolean }) {
   const motion = Native!;
   const base0 = LIQ_H - Math.max(0, Math.min(1, level)) * RISE;
@@ -183,6 +203,15 @@ function SloshLiquid({ level, tint, fizzy }: { level: number; tint: string; fizz
   const target = motion.useSharedValue(level);
   const resting = motion.useSharedValue(level);
   const clock = motion.useSharedValue(0);
+  // Time since it was put on the shelf, when it last stopped being stirred, and time not yet worked out or drawn
+  // (starting part-way through a beat, so a shelf of bottles is not all redrawn in the same frame).
+  const now = motion.useSharedValue(0);
+  const calmAt = motion.useSharedValue(0);
+  const owed = motion.useSharedValue(Math.random() * CALM_FRAME);
+  const id = useRef(nextBottle++).current;
+  const box = motion.useAnimatedRef<View>();
+  const seen = motion.useSharedValue(false);
+  const screen = Dimensions.get('window');
   const front = motion.useSharedValue(liquidPath(zeros, base0, 0, true));
   const back = motion.useSharedValue(liquidPath(zeros, base0, -1.4, true));
   const crest = motion.useSharedValue(liquidPath(zeros, base0, 0, false));
@@ -190,10 +219,39 @@ function SloshLiquid({ level, tint, fizzy }: { level: number; tint: string; fizz
   const frame = motion.useFrameCallback((info) => {
     'worklet';
     const dt = Math.min((info.timeSincePreviousFrame ?? 16.7) / 1000, 1 / 20);
+    now.value += dt;
+    owed.value += dt;
+    // Being filled or emptied (and for a while after, as it sloshes) the liquid is worked out and drawn every frame.
+    // Once it is only swaying with the room it is done about twenty times a second, each bottle on its own beat: a
+    // slow sway looks the same, and a shelf of thirty bottles costs a few redraws a frame instead of thirty. (Each
+    // redraw repaints the bottle's liquid on the main thread.)
+    const began = AUDIT ? performance.now() : 0;
+    if (shelfStamp!.value !== info.timestamp) { shelfStamp!.value = info.timestamp; shelfFrame!.value += 1; }
+    const before = slosh.value;
+    if (Math.abs(target.value - before.level) > .002 || Math.abs(before.speed) > .01) calmAt.value = now.value + 2.5;
+    const calm = now.value > calmAt.value;
+    if (calm && owed.value < CALM_FRAME) return;
+    // A bottle scrolled out of view does nothing at all, and looks again a few times a second.
+    // (If it can't be measured at all, it counts as in view: it still takes its turn with the rest.)
+    let inView = true;
+    try {
+      const at = motion.measure(box);
+      inView = at !== null && at.pageY + at.height > 0 && at.pageY < screen.height && at.pageX + at.width > 0 && at.pageX < screen.width;
+    } catch {
+      if (AUDIT) bottleAudit!.modify((v) => { 'worklet'; v[3] += 1; return v; }, false);
+    }
+    if (inView !== seen.value) { seen.value = inView; shelfSeen!.value += inView ? 1 : -1; }
+    if (!inView) { owed.value = CALM_FRAME - OFFSCREEN_CHECK; return; }
+    // The swaying ones on screen take turns, CALM_BUDGET a frame, however slow the frames are: when every bottle
+    // redrew on every late frame, the frames stayed late.
+    if (calm && (shelfFrame!.value + id) % Math.max(1, Math.ceil(shelfSeen!.value / CALM_BUDGET)) !== 0) return;
+    const span = Math.min(owed.value, MAX_SPAN);
+    owed.value = 0;
     slosh.modify((state) => {
       'worklet';
-      const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
-      const h = dt / steps;
+      // At most MAX_STEPS however late the frame is: a slow frame must never make the next one slower still.
+      const steps = Math.min(MAX_STEPS, Math.max(1, Math.ceil(span / (1 / 120))));
+      const h = span / steps;
       for (let step = 0; step < steps; step++) {
         state.t += h;
         // The bottle's "position" is its fill level, eased like a hand moving it (critically damped).
@@ -237,6 +295,7 @@ function SloshLiquid({ level, tint, fizzy }: { level: number; tint: string; fizz
     crest.value = liquidPath(eta, base, 0, false);
     resting.value = state.level;
     clock.value = state.t;
+    if (AUDIT) { const spent = performance.now() - began, on = shelfSeen!.value; bottleAudit!.modify((v) => { 'worklet'; v[0] += spent; v[1] += 1; v[2] = on; return v; }, false); }
   }, false);
 
   useEffect(() => {
@@ -247,19 +306,20 @@ function SloshLiquid({ level, tint, fizzy }: { level: number; tint: string; fizz
     return () => clearTimeout(timer);
   }, [frame, level, target]);
 
-  useEffect(() => () => frame.setActive(false), [frame]);
+  useEffect(() => () => { frame.setActive(false); if (seen.value) { seen.value = false; shelfSeen!.value = Math.max(0, shelfSeen!.value - 1); } }, [frame, seen]);
 
   const backProps = motion.useAnimatedProps(() => ({ d: back.value }));
   const frontProps = motion.useAnimatedProps(() => ({ d: front.value }));
   const crestProps = motion.useAnimatedProps(() => ({ d: crest.value }));
   const AnimatedSea = AnimatedPath!;
 
-  return <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width={LIQ_W} height={LIQ_H} viewBox={`0 0 ${LIQ_W} ${LIQ_H}`}>
+  const Box = motion.default.View;
+  return <Box ref={box} collapsable={false} pointerEvents="none" style={StyleSheet.absoluteFill}><Svg pointerEvents="none" style={StyleSheet.absoluteFill} width={LIQ_W} height={LIQ_H} viewBox={`0 0 ${LIQ_W} ${LIQ_H}`}>
     <AnimatedSea animatedProps={backProps} fill={tint} opacity={.45} />
     <AnimatedSea animatedProps={frontProps} fill={tint} />
     <AnimatedSea animatedProps={crestProps} fill="none" stroke="#FFFFFF" strokeOpacity={.45} strokeWidth={1} strokeLinecap="round" />
     {fizzy ? BUBBLES.map((bubble) => <Bubble key={bubble.x} bubble={bubble} clock={clock} resting={resting} />) : null}
-  </Svg>;
+  </Svg></Box>;
 }
 
 function Bubble({ bubble, clock, resting }: { bubble: typeof BUBBLES[number]; clock: import('react-native-reanimated').SharedValue<number>; resting: import('react-native-reanimated').SharedValue<number> }) {

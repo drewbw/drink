@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -22,11 +22,14 @@ import { useReducedMotion } from '../lib/motionPreferences';
 import { categoryOf, COCKTAIL_BY_KEY, DIFFICULTY, hasIngredient, missingFor, VARIANTS, wash, type Cocktail, type Flavour, type Ingredient } from '../lib/cocktails';
 import { logMade, MY_BAR_ITEMS, setInMyBar, toggleSaved, useMyBar, useBarEmpty } from '../lib/myBar';
 import { rateCocktail, useCocktailRatings } from '../lib/cocktailRatings';
+import { useScrollMotionHold } from '../lib/motionActivity';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Cocktail'>;
 const GUTTER = 20;
+/** How far the page has scrolled once the hero's glass is off the top. */
+const HERO_GONE = 340;
 /** Height of the guided mode's art area. */
 const ART_H = 236;
 const TASTES: { key: keyof Flavour; label: string; emoji: string }[] = [
@@ -101,12 +104,23 @@ export function CocktailScreen({ navigation, route }: Props) {
     void rateCocktail(cocktail.key, stars);
   };
 
+  const scrollHold = useScrollMotionHold();
+  // Scrolled out of view, the hero's liquid stops: a drawing that can't be seen still costs a repaint a frame.
+  const [heroGone, setHeroGone] = useState(false);
+  const scrolled = useMemo(() => {
+    const seen = (event: NativeSyntheticEvent<NativeScrollEvent>) => setHeroGone(event.nativeEvent.contentOffset.y > HERO_GONE);
+    return {
+      ...scrollHold,
+      onScrollEndDrag: (event: NativeSyntheticEvent<NativeScrollEvent>) => { seen(event); scrollHold.onScrollEndDrag(); },
+      onMomentumScrollEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => { seen(event); scrollHold.onMomentumScrollEnd(); },
+    };
+  }, [scrollHold]);
   return <View style={s.screen}>
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 116 }}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 116 }} {...scrolled}>
       {/* The drink, big and floating, on its own colour. */}
       <LinearGradient colors={[wash(tint, .55), wash(tint, .24), colors.canvas]} locations={[0, .62, 1]} style={[s.hero, { paddingTop: insets.top + 50 }]}>
         <Reanimated.View entering={reduced ? undefined : FadeIn.duration(500)} style={s.glass}>
-          <CocktailGlass cocktail={cocktail} height={262} live={focused && !making} />
+          <CocktailGlass cocktail={cocktail} height={262} live paused={!focused || making || heroGone} />
         </Reanimated.View>
         <Text accessibilityRole="header" style={s.name}>{cocktail.name}</Text>
         <View style={s.chips}>

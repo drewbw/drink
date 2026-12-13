@@ -5,7 +5,8 @@ import { getMoments, type Moment } from './moments';
  * "On this day": your own moments from this same day a month, a few months or years ago (midnight to midnight,
  * local time). Each anniversary is one feed request (the library feed, paged from the end of that day), and
  * anniversaries with nothing in them are remembered for the day so later visits only ask about the ones that had
- * something.
+ * something. Each day shows just one anniversary, picked at random (the same pick all day), so someone on a posting
+ * streak isn't shown "1 month ago" every single day.
  */
 export type MomentMemory = { post: Moment; ago: string; when: string };
 
@@ -35,14 +36,24 @@ const agoText = (months: number) => months % 12 === 0
 const emptyKey = (owner: string, key: string) => `drink2.momentMemories.empty.${owner}.${key}`;
 const dismissKey = (owner: string, key: string) => `drink2.momentMemories.dismissed.${owner}.${key}`;
 
+/** A shuffle that stays the same for one owner on one day. */
+function dayShuffle<T>(items: T[], seedText: string) {
+  let seed = 2166136261;
+  for (let i = 0; i < seedText.length; i++) seed = Math.imul(seed ^ seedText.charCodeAt(i), 16777619);
+  const next = () => { seed = Math.imul(seed ^ (seed >>> 15), 2246822507) ^ Math.imul(seed ^ (seed >>> 13), 3266489909); return ((seed >>> 0) % 1_000_000) / 1_000_000; };
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(next() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}
+
 export async function getMomentMemories(owner: string, now = new Date()): Promise<MomentMemory[]> {
   const tonight = nightStart(now);
   const key = nightKey(now);
   const empty = new Set<number>(JSON.parse(await AsyncStorage.getItem(emptyKey(owner, key)).catch(() => null) ?? '[]') as number[]);
   const found: MomentMemory[] = [];
   let checked = false;
-  // One at a time: a handful of small requests, newest anniversary first.
-  for (const months of ANNIVERSARIES) {
+  // One at a time, in today's random order, stopping at the first anniversary that has something.
+  for (const months of dayShuffle(ANNIVERSARIES, `${owner}.${key}`)) {
     if (empty.has(months)) continue;
     const start = nightAgo(tonight, months);
     if (!start) { empty.add(months); continue; }
@@ -53,6 +64,7 @@ export async function getMomentMemories(owner: string, now = new Date()): Promis
     if (!night.length) { empty.add(months); continue; }
     const when = start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
     night.forEach((post) => found.push({ post, ago: agoText(months), when }));
+    break;
   }
   if (checked) await AsyncStorage.setItem(emptyKey(owner, key), JSON.stringify([...empty])).catch(() => undefined);
   return found;

@@ -18,7 +18,7 @@ export function localMotionAuditUrl(hostUri?: string | null) {
   try {
     const url = new URL(`http://${hostUri}`);
     const host = url.hostname;
-    if (!['8081', '8083'].includes(url.port) || !(host === 'localhost' || host === '127.0.0.1' || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host))) return null;
+    if (!['8081', '8083', '8085'].includes(url.port) || !(host === 'localhost' || host === '127.0.0.1' || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host))) return null;
     return `${url.origin}/_drink2/motion-frames`;
   } catch { return null; }
 }

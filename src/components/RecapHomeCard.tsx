@@ -10,9 +10,10 @@ import Reanimated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, 
 import HeatwaveStage from './heatwave/HeatwaveStage';
 import { SpringPressable } from './Motion';
 import { useReducedMotion } from '../lib/motionPreferences';
-import { getActivePanel, subscribeStrip } from '../lib/pagerStrip';
+import { getFocusedPanel, subscribePanelFocus } from '../lib/pagerStrip';
 import { RECAP_FONTS, RECAP_INK, RECAP_SCENES, RECAP_TINTS, getYearRecap } from '../lib/recap';
 import { fonts } from '../theme';
+import { useAmbientMotion } from '../lib/motionActivity';
 
 // A frame of the card scene, rendered by Heatwave itself at 3x: shown at once, drifting, while the live heat loads
 // over it (and kept if the live heat cannot run).
@@ -36,11 +37,17 @@ export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onP
 
   // The heat breathes: a slow drift and swell, back and forth.
   const drift = useSharedValue(0);
+  // Only while Home is the page showing (not behind Mix, Moments, a card or a sheet), and never under a moving finger.
+  const ambient = useAmbientMotion({ yieldToTouch: true });
   useEffect(() => {
-    if (reduced) return;
-    drift.value = withRepeat(withTiming(1, { duration: 5200, easing: Easing.inOut(Easing.sin) }), -1, true);
+    if (!ambient) return;
+    // Carries on from wherever it stopped, toward the far end first.
+    drift.value = withTiming(1, { duration: 5200 * (1 - drift.value), easing: Easing.inOut(Easing.sin) }, (finished) => {
+      'worklet';
+      if (finished) drift.value = withRepeat(withTiming(0, { duration: 5200, easing: Easing.inOut(Easing.sin) }), -1, true);
+    });
     return () => cancelAnimation(drift);
-  }, [drift, reduced]);
+  }, [ambient, drift]);
   const heat = useAnimatedStyle(() => ({ transform: [{ translateX: -10 * drift.value }, { scale: 1.04 + .03 * drift.value }] }));
   const [lit, setLit] = useState(false);
   const [focused, setFocused] = useState(() => navigation.isFocused());
@@ -50,7 +57,7 @@ export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onP
     const offBlur = navigation.addListener('blur', () => setFocused(false));
     return () => { offFocus(); offBlur(); };
   }, [navigation]);
-  const onHome = useSyncExternalStore(subscribeStrip, () => getActivePanel() === 'Home');
+  const onHome = useSyncExternalStore(subscribePanelFocus, () => getFocusedPanel() === 'Home');
   const [live, setLive] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setLive(true), 700); return () => clearTimeout(timer); }, []);
 

@@ -18,13 +18,16 @@ const AMBER = '#F2A65A';
 const GLASS = '#191917F2';
 const CARD_H = 74;
 const PHOTO_MS = 5000;
+/** Home sizes the cards to the space above its greeting, between these. */
+export const MEMORY_TILE_MAX = 168;
+export const MEMORY_TILE_MIN = 100;
 
 /**
  * "On this day" on Home, Google Photos style: a row of tall photo cards, one per anniversary (1 month ago, 1 year
  * ago…). Each shows its first moment edge to edge with when it was along the bottom, and opens the viewer at its
  * first moment. Opening one puts the row away until tomorrow (Home does that).
  */
-export function MomentMemoriesCard({ memories, onOpen }: { memories: MomentMemory[]; onOpen: (index: number) => void }) {
+export function MomentMemoriesCard({ memories, onOpen, height = MEMORY_TILE_MAX }: { memories: MomentMemory[]; onOpen: (index: number) => void; height?: number }) {
   if (!memories.length) return null;
   // One card per anniversary, in the order they were found (most recent first), remembering where each starts.
   const groups: { ago: string; when: string; start: number; count: number; cover: MomentMemory }[] = [];
@@ -36,12 +39,12 @@ export function MomentMemoriesCard({ memories, onOpen }: { memories: MomentMemor
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.rowScroll} contentContainerStyle={s.row}>
     {groups.map((group) => <Pressable key={group.ago} accessibilityRole="button" accessibilityLabel={`On this day, ${group.ago}, ${group.when}. ${group.count === 1 ? 'Open memory' : `Open ${group.count} memories`}`}
       onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined); onOpen(group.start); }}
-      style={({ pressed }) => [s.tile, pressed && { transform: [{ scale: .97 }] }]}>
+      style={({ pressed }) => [s.tile, { height }, pressed && { transform: [{ scale: .97 }] }]}>
       <Image source={{ uri: group.cover.post.thumbnail_url, cacheKey: group.cover.post.thumbnail_path }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
-      <LinearGradient pointerEvents="none" colors={['#00000000', '#000000A6']} style={s.tileFade} />
+      <LinearGradient pointerEvents="none" colors={['#00000000', '#000000A6']} style={[s.tileFade, { height: Math.min(92, height * .6) }]} />
       {group.count > 1 ? <View style={s.tileCount}><Ionicons name="images" size={10} color="#FFFFFF" /><Text style={s.tileCountText}>{group.count}</Text></View> : null}
       <View style={s.tileCopy}>
-        <Text numberOfLines={2} style={s.tileTitle}>{group.ago.replace(' today', '')}</Text>
+        <Text numberOfLines={height < 130 ? 1 : 2} style={s.tileTitle}>{group.ago.replace(' today', '')}</Text>
         <Text numberOfLines={1} style={s.tileSub}>{group.when}</Text>
       </View>
     </Pressable>)}

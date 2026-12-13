@@ -14,6 +14,7 @@ import { getCurrentUserId } from '../lib/events';
 import { withTimeout } from '../lib/network';
 import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
+import { useLaunchHold } from '../lib/launchSettle';
 
 /**
  * Home's own entry for any Stayover you host or are staying at. It loads itself and sits beside the
@@ -25,6 +26,8 @@ export function CrashPadHomeCards() {
   const [userId, setUserId] = useState<string | null>(null);
   const [rooms, setRooms] = useState<Record<string, HostRoom>>({});
   const [news, setNews] = useState<Record<string, LatestAnnouncement>>({});
+  // The boot curtain waits for the first read of your stayovers (lib/launchSettle).
+  const launchHold = useLaunchHold();
   useFocusEffect(useCallback(() => {
     let active = true;
     void withTimeout(Promise.all([getActiveCrashPads(), getCurrentUserId()]))
@@ -47,7 +50,7 @@ export function CrashPadHomeCards() {
           if (active) setNews(unread);
         }
       })
-      .catch(() => undefined);
+      .catch(() => undefined).finally(launchHold);
     return () => { active = false; };
   }, []));
   if (!pads.length) return null;

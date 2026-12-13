@@ -9,7 +9,10 @@ import { SOFT_FADE, type EntranceMode } from './ScreenMotion';
  * slide on rails. In "soft" mode (content arriving after its screen has landed) it only crossfades
  * in place: no travel or scale, so late data never looks like the page loading a second time.
  */
-export function EntranceNative({ children, fade = true, delay = 0, distance = 18, duration = 460, style, immediate, mode = 'full' }: EntranceProps & { immediate: boolean; mode?: EntranceMode }) {
+/** LIQUID.entrance with the damping raised to critical: the same pace off the mark, rising straight to rest. */
+const ENTRANCE_EXACT = { damping: 26, stiffness: 190, mass: .85 } as const;
+
+export function EntranceNative({ children, fade = true, delay = 0, distance = 18, duration = 460, style, immediate, mode = 'full', exact = false }: EntranceProps & { immediate: boolean; mode?: EntranceMode; exact?: boolean }) {
   const soft = mode === 'soft';
   const revealed = useRef(immediate);
   const rise = useSharedValue(immediate || soft ? 1 : 0);
@@ -19,7 +22,7 @@ export function EntranceNative({ children, fade = true, delay = 0, distance = 18
     if (soft) {
       opacity.value = withDelay(Math.min(delay, 90), withTiming(1, { duration: SOFT_FADE, easing: Easing.out(Easing.quad) }));
     } else {
-      rise.value = withDelay(delay, withSpring(1, LIQUID.entrance));
+      rise.value = withDelay(delay, withSpring(1, exact ? ENTRANCE_EXACT : LIQUID.entrance));
       // Opacity keeps the caller's duration (capped), so long-standing timings stay familiar.
       opacity.value = withDelay(delay, withTiming(1, { duration: Math.min(duration, 360), easing: Easing.out(Easing.cubic) }));
     }

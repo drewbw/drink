@@ -18,15 +18,15 @@ import { getStockSettings, type StockSettings } from '../lib/stockAutomation';
 import { InlineEventGallery } from '../components/InlineEventGallery';
 import { EventCode } from '../components/EventCode';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { goHomeSafely } from '../navigation/actions';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { goHomeSafely, navigationClock } from '../navigation/actions';
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Animated, AppState, BackHandler, Dimensions, Easing, FlatList, PanResponder, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, AppState, BackHandler, Dimensions, Easing, FlatList, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -132,6 +132,15 @@ function EventDetailsContent({ navigation, route }: Props) {
   const reduced = useReducedMotion();
   const exitPending = useRef(false);
   const [exiting, setExiting] = useState(false);
+  // Android, opened by hand (not restored at launch): the page slides itself up, then builds the event.
+  const entering = useRef(Platform.OS === 'android' && nativeMotionAvailable && !reduced && navigationClock.readyAt > 0 && Date.now() - navigationClock.readyAt > 600).current;
+  const [landed, setLanded] = useState(!entering);
+  // The built page has finished fading in over its outline.
+  const [revealed, setRevealed] = useState(false);
+  const reveal = useCallback(() => setRevealed(true), []);
+  const land = useCallback(() => setLanded(true), []);
+  // Should the landing never be reported, the event is still built.
+  useEffect(() => { if (landed) return; const timer = setTimeout(land, 450); return () => clearTimeout(timer); }, [land, landed]);
 
   const returnHome = useCallback(() => {
     const state = navigation.getState();
@@ -638,8 +647,12 @@ function EventDetailsContent({ navigation, route }: Props) {
   };
 
   // The whole screen (edge to edge, the window can be shorter) plus a margin, so nothing is left at the bottom.
-  const surfaceProps = { exiting, height: Math.max(height, Dimensions.get('screen').height) + 24, duration: reduced ? 0 : 290, curve: EVENT_EXIT_CURVE, onExited: finishExit };
-  if (loading) return <EventExitSurface {...surfaceProps}><SafeAreaView style={styles.loading}><ActivityIndicator color={colors.ink} /></SafeAreaView></EventExitSurface>;
+  const surfaceProps = { exiting, height: Math.max(height, Dimensions.get('screen').height) + 24, duration: reduced ? 0 : 290, curve: EVENT_EXIT_CURVE, onExited: finishExit, entering, onEntered: land };
+  // On its way up, and until the event has been read, the page is its own outline: the bar across the top, the
+  // event's name where it will be, quiet blocks where the rest goes. Nothing on it moves, and the event itself is
+  // built only once the page has landed, so neither the slide nor the wait has anything to stutter.
+  const arriving = <ArrivingEvent title={event?.title ?? route.params.previewTitle} onBack={returnHome} />;
+  if (!landed || loading) return <EventExitSurface {...surfaceProps}><SafeAreaView edges={['top', 'bottom']} style={styles.screen}>{arriving}</SafeAreaView></EventExitSurface>;
   if (!event || !dashboard) return <EventExitSurface {...surfaceProps}><LoadFailure message={loadError ? 'This event could not be loaded. Check your connection or event access.' : undefined} onBack={returnHome} onRetry={() => { setLoading(true); void load(); }} /></EventExitSurface>;
 
   const tabs = dashboard.can_manage ? [...TABS, STOCK_TAB] : TABS;
@@ -681,8 +694,10 @@ function EventDetailsContent({ navigation, route }: Props) {
         ...(event.status !== 'completed' && event.status !== 'cancelled' ? [{ label: 'Change role', detail: 'Choose how you take part in this event', icon: 'swap-horizontal-outline' as const, onPress: () => setRoleActions(true) }] : []),
       ]} />
       <NativeActionSheet visible={roleActions} title="Change your role" message={dashboard.viewer_role === 'guest' ? 'The bar team approves requests to become a host or bartender.' : 'Choose how you want to take part.'} onClose={() => setRoleActions(false)} actions={ROLES.filter((role) => role !== dashboard.viewer_role).map((role) => ({ label: ROLE_LABELS[role].singular, icon: role === 'host' ? 'key-outline' : role === 'bartender' ? 'wine-outline' : 'person-outline', onPress: () => changeRole(role) }))} />
-      {/* The page fades up from the spinner as one piece (a still fade if the data was slower than the slide). */}
-      <Entrance distance={0} style={styles.loadedPage}>
+      {/* The page fades in over its own outline as one piece, once it has been built and drawn. */}
+      <View style={styles.loadedPage}>
+      {revealed ? null : <View pointerEvents="none" style={StyleSheet.absoluteFill}>{arriving}</View>}
+      <PageReveal still={reduced} onShown={reveal}>
       <OrdersTab showOrders={tab === 'orders'} header={<View style={styles.eventTop}>
       <View style={styles.header}>
         <View style={{flexDirection:'row',alignItems:'center'}}><IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={returnHome} size={21} style={styles.headerButton} />
@@ -710,15 +725,69 @@ function EventDetailsContent({ navigation, route }: Props) {
         {tab === 'stock' ? <StockTab onScan={platinumMember ? () => navigation.navigate('BarScan', { eventId: event.id, autoQuantity: stockSettings?.auto_quantity ?? false }) : undefined} eventId={event.id} settings={stockSettings} onSettings={setStockSettings} bar={bar} menu={menu} onCommit={commitBottles} onEdit={openBar} unrestricted={event.guests_can_order_anything} /> : null}
         </Entrance>
       </OrdersTab>
-      </Entrance>
+      </PageReveal>
+      </View>
       <ModalPresence>{statsOpen ? <EventStatsSheet eventId={event.id} total={dashboard.total_drinks} onClose={() => setStatsOpen(false)} /> : null}</ModalPresence>
     </SafeAreaView>
     </EventExitSurface>
   );
 }
 
+/** The event page before its event: the same top bar and layout, with still blocks where the content will be. */
+function ArrivingEvent({ title, onBack }: { title?: string; onBack: () => void }) {
+  return <View style={styles.loadedPage}>
+    <View style={styles.eventTop}>
+      <View style={styles.header}>
+        <IconButton accessibilityLabel="Go back" color={colors.ink} name="arrow-back" onPress={onBack} size={21} style={styles.headerButton} />
+        <Text pointerEvents="none" style={styles.wordmark}>EVENT</Text>
+      </View>
+      <View style={styles.eventHead}>
+        <View style={[styles.ghost, styles.ghostMeta]} />
+        {title ? <Text accessibilityRole="header" style={[styles.title, { lineHeight: 39, paddingBottom: 3 }]}>{title}</Text> : <View style={[styles.ghost, styles.ghostTitle]} />}
+      </View>
+    </View>
+    <View style={[styles.eventBody, styles.loadedPage]}>
+      <View style={[styles.ghostOnCanvas, styles.ghostTabs]} />
+      <View style={[styles.ghostOnCanvas, styles.ghostCard, { height: 132 }]} />
+      <View style={[styles.ghostOnCanvas, styles.ghostCard, { height: 96 }]} />
+      <View style={[styles.ghostOnCanvas, styles.ghostCard, { height: 96 }]} />
+    </View>
+  </View>;
+}
+
+/**
+ * Fades the built page in over its outline. The fade starts a moment after the page exists, so the frame that
+ * builds it (a long one) is over before anything moves, and runs on the UI thread as one flattened picture.
+ */
+const REVEAL_AFTER_MS = 34;
+function PageReveal({ still, onShown, children }: { still: boolean; onShown: () => void; children: ReactNode }) {
+  const opacity = useRef(new Animated.Value(still ? 1 : 0)).current;
+  const [fading, setFading] = useState(!still);
+  const shown = useRef(onShown); shown.current = onShown;
+  useEffect(() => {
+    if (still) { shown.current(); return; }
+    let live = true;
+    const wait = setTimeout(() => {
+      if (!live) return;
+      Animated.timing(opacity, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false })
+        .start(() => { if (live) { setFading(false); shown.current(); } });
+    }, REVEAL_AFTER_MS);
+    return () => { live = false; clearTimeout(wait); };
+  }, [opacity, still]);
+  return <Animated.View renderToHardwareTextureAndroid={fading} style={[styles.loadedPage, { opacity }]}>{children}</Animated.View>;
+}
+
+/**
+ * The tab bar answers the tap itself: it moves to the tab straight away, and the screen swaps the page over behind it
+ * as a transition. (Handing the tap to the screen first meant the bar sat still until the whole new page had been
+ * built, a second or so for a long stock list.)
+ */
 function TabBar({ onChange, tab, tabs }: { onChange: (tab: DashboardTab) => void; tab: DashboardTab; tabs: TabSpec[] }) {
-  return <EventSectionTabs options={tabs} value={tab} onChange={onChange} />;
+  const [picked, setPicked] = useState(tab);
+  // The screen can change tab on its own too (a link, a bartender landing on orders).
+  useEffect(() => { setPicked(tab); }, [tab]);
+  const pick = useCallback((next: DashboardTab) => { setPicked(next); startTransition(() => onChange(next)); }, [onChange]);
+  return <EventSectionTabs options={tabs} value={picked} onChange={pick} />;
 }
 
 type OverviewProps = {
@@ -1409,6 +1478,15 @@ function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings
         || (aPriority >= 0 && bPriority >= 0 ? aPriority - bPriority : a.name.localeCompare(b.name));
     });
 
+  // A long bar is built a screenful first, then the rest a few rows at a time, so the page is there at once and
+  // nothing it does afterwards holds up a frame for long.
+  const [built, setBuilt] = useState(STOCK_FIRST);
+  useEffect(() => {
+    if (built >= pours.length) return;
+    const timer = setTimeout(() => setBuilt((count) => count + STOCK_STEP), 40);
+    return () => clearTimeout(timer);
+  }, [built, pours.length]);
+
   return <>
     <View style={[styles.stockHead, styles.stockHeadRow]}>
       <Text style={styles.sectionTitle}>Stock</Text>
@@ -1426,7 +1504,7 @@ function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings
 
     <View style={styles.stockList}>
       {ice ? <Entrance><StockRow item={ice} disabled={!settings || settings.auto_quantity} onCommit={onCommit} /></Entrance> : null}
-      {pours.map((item, index) => (
+      {pours.slice(0, built).map((item, index) => (
         <Entrance delay={Math.min(60 + index * 40, 260)} key={item.id}>
           <StockRow item={item} disabled={!settings || settings.auto_quantity} onCommit={onCommit} />
         </Entrance>
@@ -1451,6 +1529,10 @@ function StockTab({ bar, menu, onCommit, onEdit, unrestricted, eventId, settings
     <AutoStockControl eventId={eventId} settings={settings} onSettings={onSettings} />
   </>;
 }
+
+/** Stock rows built with the page, and how many more each step after. */
+const STOCK_FIRST = 7;
+const STOCK_STEP = 6;
 
 /** Cans are counted whole; everything else (bottles, cartons, beans, sugar, ice) is read as how full it is. */
 const CAN_KEYS = ['v-energy', 'v-blue', 'red-bull', 'beer', 'cider', 'hard-seltzer'];
@@ -1700,6 +1782,13 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 12 },
   landed: { alignItems: 'center', paddingTop: 18, paddingBottom: 30 },
   loadedPage: { flex: 1 },
+  // The page's outline while it arrives: still, flat blocks a shade off what they sit on.
+  ghost: { borderRadius: 8, backgroundColor: colors.surfacePressed },
+  ghostOnCanvas: { backgroundColor: colors.surface },
+  ghostMeta: { width: 104, height: 14 },
+  ghostTitle: { width: '62%', height: 28, marginTop: 14, marginBottom: 8 },
+  ghostTabs: { height: 51, borderRadius: 18, marginHorizontal: 20 },
+  ghostCard: { borderRadius: 24, marginHorizontal: 20, marginTop: 16 },
   landedStage: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center' },
   landedRing: { position: 'absolute', width: 72, height: 72, borderRadius: 36, borderWidth: 1, borderColor: colors.ink },
   landedTick: { width: 72, height: 72, borderRadius: 36, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },

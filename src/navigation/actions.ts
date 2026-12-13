@@ -40,3 +40,6 @@ export function pushProfile(navigation: Pick<NavigationProp<RootStackParamList>,
   if (top?.name === 'Profile' && (top.params as { profileId?: string } | undefined)?.profileId === profileId) return;
   navigation.push('Profile', { profileId });
 }
+
+/** When the navigator first became ready (0 until then): a screen mounted well after it was opened by hand, not restored at launch. */
+export const navigationClock = { readyAt: 0 };

@@ -1,6 +1,8 @@
-import { memo, useEffect, useId, useMemo } from 'react';
+import { memo, useId, useMemo } from 'react';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import Reanimated, { cancelAnimation, Easing, useAnimatedProps, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
+import Reanimated, { useAnimatedProps, useDerivedValue, type SharedValue } from 'react-native-reanimated';
+import { useAmbientMotion } from '../lib/motionActivity';
+import { useLoopClock } from '../lib/motionClock';
 import { useReducedMotion } from '../lib/motionPreferences';
 import type { Cocktail, DrinkLook } from '../lib/cocktails';
 import { scenesFor } from '../lib/makeScenes';
@@ -964,22 +966,30 @@ function drawingOf(cocktail: Cocktail) {
   return drawing;
 }
 
-/** The finished drink, still or gently alive (`live`). */
-function StillGlass({ cocktail, height = 240, live = false }: { cocktail: Cocktail; height?: number; live?: boolean }) {
-  const raw = useId().replace(/:/g, '');
+/**
+ * A glass whose liquid moves. It repaints its whole drawing on the main thread for every frame the liquid moves, so
+ * the liquid only moves while the glass has the screen to itself: not behind a sheet or another page, not with the
+ * app in the background, not `paused`, and not while a finger is scrolling or swiping. Stopped, it holds where it is
+ * (its moving parts stay as they are, nothing is rebuilt) and carries on from there.
+ */
+const LIVE_MS = 4000;
+const LIVE_STEPS = LIVE_MS / 1000 * 30;
+function LiveGlass({ cocktail, height, paused }: { cocktail: Cocktail; height?: number; paused: boolean }) {
   const reduced = useReducedMotion();
+  const ambient = useAmbientMotion({ yieldToTouch: true });
+  const clock = useLoopClock(ambient && !paused && !reduced, LIVE_MS);
+  // The liquid moves slowly, and every step repaints the whole glass, so it steps thirty times a second (evenly),
+  // not once per screen refresh: the same drift to the eye, and the main thread is free in between.
+  const motion = useDerivedValue(() => Math.round(clock.value * LIVE_STEPS) / LIVE_STEPS);
+  return <StillGlass cocktail={cocktail} height={height} moving={reduced ? null : motion} />;
+}
+
+/** The finished drink. Still (every card in a feed: no hooks beyond its ids, nothing subscribed), or moving with `moving`'s clock. */
+function StillGlass({ cocktail, height = 240, moving = null }: { cocktail: Cocktail; height?: number; moving?: Motion }) {
+  const raw = useId().replace(/:/g, '');
   // Worked out once per recipe and kept: a feed mounts the same glasses again and again as it scrolls.
   const { s, g, bands } = drawingOf(cocktail);
-  const motion = useSharedValue(0);
-  const animate = live && !reduced;
-  // Only a live glass hands its parts the clock; a still one draws them once as plain shapes (see Motion).
-  const moving = animate ? motion : null;
-  useEffect(() => {
-    if (!animate) return;
-    motion.value = 0;
-    motion.value = withRepeat(withTiming(1, { duration: 4000, easing: Easing.linear }), -1, false);
-    return () => cancelAnimation(motion);
-  }, [animate, motion]);
+  const animate = moving !== null;
 
   const id = (name: string) => `${name}${raw}`;
   const url = (name: string) => `url(#${id(name)})`;
@@ -2752,6 +2762,7 @@ function StagedGlass({ cocktail, height = 240, stage }: { cocktail: Cocktail; he
  * `live` lets the bubbles rise and the steam drift. With `stage` it shows the drink being made, right now: the glass
  * fills from empty, ice drops in, garnish lands, all from the stage's live values (see make/contract.ts).
  */
-export const CocktailGlass = memo(function CocktailGlass({ cocktail, height = 240, live = false, stage }: { cocktail: Cocktail; height?: number; live?: boolean; stage?: GlassLive }) {
-  return stage ? <StagedGlass cocktail={cocktail} height={height} stage={stage} /> : <StillGlass cocktail={cocktail} height={height} live={live} />;
+export const CocktailGlass = memo(function CocktailGlass({ cocktail, height = 240, live = false, paused = false, stage }: { cocktail: Cocktail; height?: number; live?: boolean; paused?: boolean; stage?: GlassLive }) {
+  if (stage) return <StagedGlass cocktail={cocktail} height={height} stage={stage} />;
+  return live ? <LiveGlass cocktail={cocktail} height={height} paused={paused} /> : <StillGlass cocktail={cocktail} height={height} />;
 });

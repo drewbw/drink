@@ -1,7 +1,7 @@
 import { NavigationProvider, useNavigation, useRoute, type NavigationProp } from '@react-navigation/native';
 import { createContext, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { RootStackParamList } from '../navigation/types';
-import { getActivePanel, getPanelParams, showPanel, subscribeStrip, type Panel } from '../lib/pagerStrip';
+import { getActivePanel, getFocusedPanel, getPanelParams, showPanel, subscribePanelFocus, subscribeStrip, type Panel } from '../lib/pagerStrip';
 
 /** Set inside a strip panel (Android): SwipePage then renders its page plainly, the strip does the moving. */
 export const PanelContext = createContext<Panel | null>(null);
@@ -18,12 +18,12 @@ const STRIP = new Set(['Home', 'MyBar', 'Moments']);
 export function PagerPanel({ panel, children }: { panel: Panel; children: (navigation: Navigation, route: { key: string; name: string; params?: object }) => ReactNode }) {
   const home = useNavigation<Navigation>();
   const homeRoute = useRoute();
-  const active = useSyncExternalStore(subscribeStrip, getActivePanel);
+  const active = useSyncExternalStore(subscribePanelFocus, getFocusedPanel);
   const params = useSyncExternalStore(subscribeStrip, () => panel === 'Home' ? undefined : getPanelParams(panel));
   const homeRef = useRef(home); homeRef.current = home;
 
   const navigation = useMemo(() => {
-    const focused = () => homeRef.current.isFocused() && getActivePanel() === panel;
+    const focused = () => homeRef.current.isFocused() && getFocusedPanel() === panel;
     const listen = (type: 'focus' | 'blur', callback: () => void) => {
       let was = focused();
       const check = () => {
@@ -32,7 +32,7 @@ export function PagerPanel({ panel, children }: { panel: Panel; children: (navig
         was = now;
         if ((now ? 'focus' : 'blur') === type) callback();
       };
-      const offStrip = subscribeStrip(check);
+      const offStrip = subscribePanelFocus(check);
       const offFocus = homeRef.current.addListener('focus', check);
       const offBlur = homeRef.current.addListener('blur', check);
       return () => { offStrip(); offFocus(); offBlur(); };

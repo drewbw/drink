@@ -8,10 +8,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { PanelContext } from './PagerPanel';
 import { setPanelSwipeEnabled } from '../lib/pagerStrip';
 import { CARD_EDGE, CARD_LANDED_AT, CARD_SPRING, PAGER, PAGE_SIDE, SWIPE, cardOffset, pageCommits, swipeCommitsOnRelease, type SidePage } from '../lib/homeSwipe';
-import { SHEET_CONTENT_TRAIL, SHEET_EXIT, SHEET_FLING, SHEET_FLING_MAX_VELOCITY, SHEET_PAGE_SKIRT, SHEET_PAGE_SPRING, SHEET_SNAP_BACK } from '../lib/modalTransition';
+import { SHEET_CONTENT_TRAIL, SHEET_EXIT, SHEET_FLING, SHEET_FLING_MAX_VELOCITY, SHEET_PAGE_ARRIVE, SHEET_PAGE_SKIRT, SHEET_SNAP_BACK } from '../lib/modalTransition';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { pointNavSlider } from './NavSlider';
 import { colors } from '../theme';
+import { EntranceTempoScope, SHEET_TEMPO } from './ScreenMotion';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type PageNavigation = {
@@ -125,10 +126,9 @@ type SheetNavigation = PageNavigation & { setOptions: (options: { animation: 'sl
 /**
  * Join / Create event as a sheet over Home (Android). The route is a transparent modal with no native animation,
  * so the screen underneath stays drawn and this sheet moves itself on the UI thread:
- *  - it springs up on mount on SHEET_PAGE_SPRING (lib/modalTransition): translateY only, landing ~1.7% past rest
- *    and settling, with a skirt of the page's colour below it so no gap ever shows, and a scrim fading in
- *    underneath linearly from the same value; the content inside trails the page by a few px and settles a beat
- *    after it;
+ *  - it springs up on mount on SHEET_PAGE_ARRIVE (lib/modalTransition): translateY only, fast and landing exactly
+ *    (no overshoot), with a scrim fading in underneath linearly from the same value; the content inside trails
+ *    the page by a few px and closes up right behind it, its sections rising in a quick ripple (SHEET_TEMPO);
  *  - backing out (back arrow, system back, popTo) holds the pop, slides the sheet fully off the bottom (shadow
  *    included) on an accelerating curve, and lets the pop through the frame it is gone: no rest-threshold wait;
  *  - a drag down from the header band follows the finger 1:1 (never above its resting place) and, on release,
@@ -162,7 +162,7 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
   };
   useLayoutEffect(() => {
     if (!PAGER) return;
-    offset.value = reducedRef.current ? withTiming(0, { duration: 160 }) : withSpring(0, SHEET_PAGE_SPRING);
+    offset.value = reducedRef.current ? withTiming(0, { duration: 160 }) : withSpring(0, SHEET_PAGE_ARRIVE);
     const off = navigation.addListener('beforeRemove', (event) => {
       if (released.current) return;
       event.preventDefault();
@@ -233,7 +233,7 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
         </View>
         <View pointerEvents="none" style={styles.skirt} />
         {/* Clipped to the page, so trailing content never shows past its top edge. */}
-        <View style={styles.clip}><Reanimated.View style={[styles.fill, content]}>{children}</Reanimated.View></View>
+        <View style={styles.clip}><Reanimated.View style={[styles.fill, content]}><EntranceTempoScope tempo={SHEET_TEMPO}>{children}</EntranceTempoScope></Reanimated.View></View>
       </Reanimated.View>
     </GestureDetector>
   </GestureHandlerRootView>;

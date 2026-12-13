@@ -2104,9 +2104,10 @@ async function test(name, run) {
     assert.doesNotMatch(text(), /What are you|Request a drink|BEING MADE NOW/);
     await act(async () => tree.update(React.createElement(OverviewTab, { ...props, incoming, delivered: null })));
     assert.match(text(), /BEING MADE NOW/);
-    assert.doesNotMatch(text(), /What are you|Request a drink|Delivered/);
+    // The being-made card's own tracker reads Ordered · Making · Delivered; the delivered celebration (its drink) is gone.
+    assert.doesNotMatch(text(), /What are you|Request a drink|Bourbon & coke/);
     const button = label => tree.root.findAllByType('SpringPressable').find(n => n.findAllByType('Text').some(t => t.children.includes(label)));
-    await act(async () => { button('Hurry them up').props.onPress(); button('Cancel order').props.onPress(); });
+    await act(async () => { button('Hurry them up').props.onPress(); button('Cancel').props.onPress(); });
     assert.equal(nudges, 1); assert.equal(cancels, 1);
     await act(async () => tree.update(React.createElement(OverviewTab, { ...props, incoming: null, delivered: null })));
     assert.match(text(), /What are you/); assert.match(text(), /Request a drink/);

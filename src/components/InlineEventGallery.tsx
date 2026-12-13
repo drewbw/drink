@@ -2,7 +2,7 @@ import { SmoothModal as Modal } from './SmoothModal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { deleteEventPhotos, exportEventGallery, getEventPhotos, uploadEventPhoto, type EventPhoto } from '../lib/gallery';
@@ -107,8 +107,28 @@ export function InlineEventGallery({ eventId, title, initialPhotos, userId, mana
     {!photos.length && !failed ? <View style={styles.empty}><WiggleIcon name="images-outline" size={25} color={colors.muted} /><Text style={styles.meta}>No moments yet</Text></View> : null}
     {photos.length > shown ? <Pressable accessibilityRole="button" onPress={() => setShown((value) => value + 18)} style={styles.more}><Text style={styles.actionText}>Show more photos</Text></Pressable> : null}
     {selecting ? <Reanimated.View entering={FadeInDown.springify().damping(18)} exiting={FadeOutDown.duration(180)} style={styles.footer}><Pressable accessibilityRole="button" accessibilityLabel="Save selected photos" disabled={busy || !picked.length} onPress={() => { void save(new Set(selected)); }} style={[styles.save, (!picked.length || busy) && styles.disabled]}><Text style={styles.saveText}>{busy ? progress || 'Working…' : `Save ${picked.length || ''} ${picked.length === 1 ? 'photo' : 'photos'}`}</Text></Pressable>{canDelete ? <IconButton name="trash-outline" color="#A44137" accessibilityLabel="Delete selected photos" onPress={() => { if (!busy) confirmDelete(picked); }} style={styles.icon} /> : null}</Reanimated.View> : null}
-    <Modal motion="popup" onDismiss={() => { const action = pendingPreviewAction.current; pendingPreviewAction.current = null; if (active.current) action?.(); }} visible={Boolean(preview)} transparent animationType="fade" onRequestClose={() => setPreview(null)}><SafeAreaView style={styles.viewer}><View style={styles.head}><Text style={styles.viewerTitle}>{title}</Text><IconButton name="close" color="#FFFFFF" accessibilityLabel="Close photo" onPress={() => setPreview(null)} style={styles.icon} /></View>{preview ? <GalleryImage photo={preview} contain style={styles.large} /> : null}<View style={styles.footer}><Pressable accessibilityRole="button" onPress={() => { const photo = preview; if (photo) afterPreview(() => { void save(new Set([photo.id])); }); }} style={styles.save}><Text style={styles.saveText}>Save photo</Text></Pressable>{preview && (manage || preview.uploader_id === userId) ? <IconButton name="trash-outline" color="#FFFFFF" accessibilityLabel="Delete photo" onPress={() => { const photo = preview; afterPreview(() => confirmDelete([photo])); }} style={styles.icon} /> : null}</View></SafeAreaView></Modal>
+    <Modal motion="popup" onDismiss={() => { const action = pendingPreviewAction.current; pendingPreviewAction.current = null; if (active.current) action?.(); }} visible={Boolean(preview)} transparent animationType="fade" onRequestClose={() => setPreview(null)}><SafeAreaView style={styles.viewer}><View style={[styles.head, styles.viewerBar]}><Text style={styles.viewerTitle}>{title}{preview && photos.length > 1 ? `  ·  ${photos.findIndex((photo) => photo.id === preview.id) + 1} of ${photos.length}` : ''}</Text><IconButton name="close" color="#FFFFFF" accessibilityLabel="Close photo" onPress={() => setPreview(null)} style={styles.icon} /></View>{preview ? <PhotoPager photos={photos} startId={preview.id} onChange={setPreview} /> : null}<View style={[styles.footer, styles.viewerBar]}><Pressable accessibilityRole="button" onPress={() => { const photo = preview; if (photo) afterPreview(() => { void save(new Set([photo.id])); }); }} style={styles.save}><Text style={styles.saveText}>Save photo</Text></Pressable>{preview && (manage || preview.uploader_id === userId) ? <IconButton name="trash-outline" color="#FFFFFF" accessibilityLabel="Delete photo" onPress={() => { const photo = preview; afterPreview(() => confirmDelete([photo])); }} style={styles.icon} /> : null}</View></SafeAreaView></Modal>
   </View>;
+}
+// Full-bleed, edge-to-edge photo pager: swipe left/right through every photo in the gallery.
+function PhotoPager({ photos, startId, onChange }: { photos: EventPhoto[]; startId: string; onChange: (photo: EventPhoto) => void }) {
+  const { width } = useWindowDimensions();
+  const [start] = useState(() => Math.max(0, photos.findIndex((photo) => photo.id === startId)));
+  return <FlatList
+    style={styles.pager}
+    data={photos}
+    keyExtractor={(photo) => photo.id}
+    horizontal
+    pagingEnabled
+    showsHorizontalScrollIndicator={false}
+    initialScrollIndex={start}
+    getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
+    initialNumToRender={3}
+    windowSize={3}
+    maxToRenderPerBatch={2}
+    onMomentumScrollEnd={(event) => { const photo = photos[Math.round(event.nativeEvent.contentOffset.x / width)]; if (photo && photo.id !== startId) onChange(photo); }}
+    renderItem={({ item }) => <View style={{ width, flex: 1 }}><GalleryImage photo={item} contain style={styles.large} /></View>}
+  />;
 }
 const styles = StyleSheet.create({
   upload:{minHeight:38,paddingHorizontal:10,borderRadius:12,backgroundColor:colors.surface,flexDirection:'row',alignItems:'center',gap:5},uploadText:{fontFamily:fonts.medium,fontSize:10,color:colors.ink},
@@ -116,5 +136,5 @@ const styles = StyleSheet.create({
   cameraWrap: { alignSelf: 'auto' }, camera: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 }, photoTarget: { width: '49%', aspectRatio: .88 }, photo: { width: '100%', height: '100%' }, meta: { fontFamily: fonts.regular, color: colors.muted, fontSize: 11 }, retry: { paddingVertical: 16 }, empty: { minHeight: 140, justifyContent: 'center', alignItems: 'center', gap: 10 },
   footer: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 }, save: { flex: 1, minHeight: 48, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, saveText: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 12 }, disabled: { opacity: .4 }, more: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  viewer: { flex: 1, backgroundColor: '#11110F', paddingHorizontal: 18 }, viewerTitle: { flex: 1, color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 12 }, large: { flex: 1, width: '100%', backgroundColor: '#11110F' },
+  viewer: { flex: 1, backgroundColor: '#000000' }, viewerBar: { paddingHorizontal: 18 }, viewerTitle: { flex: 1, color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 12 }, pager: { flex: 1 }, large: { flex: 1, borderRadius: 0, backgroundColor: '#000000' },
 });
