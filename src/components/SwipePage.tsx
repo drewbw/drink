@@ -126,9 +126,9 @@ type SheetNavigation = PageNavigation & { setOptions: (options: { animation: 'sl
 /**
  * Join / Create event as a sheet over Home (Android). The route is a transparent modal with no native animation,
  * so the screen underneath stays drawn and this sheet moves itself on the UI thread:
- *  - it springs up on mount on SHEET_PAGE_ARRIVE (lib/modalTransition): translateY only, fast and landing exactly
- *    (no overshoot), with a scrim fading in underneath linearly from the same value; the content inside trails
- *    the page by a few px and closes up right behind it, its sections rising in a quick ripple (SHEET_TEMPO);
+ *  - it rises on mount on SHEET_PAGE_ARRIVE (lib/modalTransition): translateY only, one timed ease-out that lands
+ *    exactly (no spring, no overshoot), with a scrim fading in underneath linearly from the same value; the content
+ *    rides with the page, its sections fading in in a quick ripple without moving (SHEET_TEMPO);
  *  - backing out (back arrow, system back, popTo) holds the pop, slides the sheet fully off the bottom (shadow
  *    included) on an accelerating curve, and lets the pop through the frame it is gone: no rest-threshold wait;
  *  - a drag down from the header band follows the finger 1:1 (never above its resting place) and, on release,
@@ -151,8 +151,13 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
   const [passThrough, setPassThrough] = useState(false);
   useAnimatedReaction(() => leaving.value, (now, was) => { if (now !== was) scheduleOnRN(setPassThrough, now); });
   // A follower that chases the page on a softer spring: the content's few-px lag is the gap between the two.
+  // Not on the way in: there the content rides with the page, so nothing is still moving once it has landed.
   const trail = useSharedValue(PAGER ? 1 : 0);
-  useAnimatedReaction(() => offset.value, (value) => { trail.value = withSpring(value, SHEET_CONTENT_TRAIL.spring); });
+  const arrived = useSharedValue(false);
+  useAnimatedReaction(() => offset.value, (value) => {
+    if (!arrived.value) { trail.value = value; if (value <= 0) arrived.value = true; return; }
+    trail.value = withSpring(value, SHEET_CONTENT_TRAIL.spring);
+  });
   // Set once the sheet's own drag has taken it off screen: the pop that follows goes straight through.
   const released = useRef(false);
   const closeSelf = () => {
@@ -162,7 +167,7 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
   };
   useLayoutEffect(() => {
     if (!PAGER) return;
-    offset.value = reducedRef.current ? withTiming(0, { duration: 160 }) : withSpring(0, SHEET_PAGE_ARRIVE);
+    offset.value = reducedRef.current ? withTiming(0, { duration: 160 }) : withTiming(0, { duration: SHEET_PAGE_ARRIVE.duration, easing: Easing.bezier(...SHEET_PAGE_ARRIVE.curve) });
     const off = navigation.addListener('beforeRemove', (event) => {
       if (released.current) return;
       event.preventDefault();

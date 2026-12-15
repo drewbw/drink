@@ -166,7 +166,6 @@ export function MomentsScreen({ navigation, route }: Props) {
     if (next >= 0 && next < members.length) {
       setBurst(null);
       setStoryIndex((value) => ({ ...value, [leadId]: next }));
-      void Haptics.selectionAsync().catch(() => undefined);
       return;
     }
     // Past either end: on to the next (or back to the previous) page, as WhatsApp does.
@@ -612,14 +611,20 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, current
   const setAspect = useCallback((ratio: number) => { MEDIA_ASPECTS.set(post.media_path, ratio); setAspectState(ratio); }, [post.media_path]);
   const [footerHeight, setFooterHeight] = useState(0);
   const [videoPaused, setVideoPaused] = useState(false);
-  // Holding a side of a group pauses its countdown; letting go carries on without stepping.
+  // Holding anywhere on the moment pauses its countdown; letting go carries on without stepping.
+  // Watched with raw touch events on the card so no child (buttons, media, tap zones) has to opt in.
   const [held, setHeld] = useState(false);
-  const hold = { onPressIn: () => setHeld(true), onPressOut: () => setHeld(false), onLongPress: () => undefined, delayLongPress: 250 };
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdStart = useCallback(() => { if (holdTimer.current) clearTimeout(holdTimer.current); holdTimer.current = setTimeout(() => setHeld(true), 200); }, []);
+  const holdEnd = useCallback(() => { if (holdTimer.current) { clearTimeout(holdTimer.current); holdTimer.current = null; } setHeld(false); }, []);
+  useEffect(() => () => { if (holdTimer.current) clearTimeout(holdTimer.current); }, []);
+  // A side tap that turned into a hold doesn't step on release.
+  const hold = { onLongPress: () => undefined, delayLongPress: 250 };
   const reduced = useReducedMotion();
   useEffect(() => { setAspectState(MEDIA_ASPECTS.get(post.media_path) ?? null); }, [post.id, post.media_path]);
   const fullBleed = aspect !== null && aspect >= .42 && aspect <= .62;
   return <View style={[s.page, { height }]}>
-    <View style={s.card}>
+    <View style={s.card} onTouchStart={holdStart} onTouchEnd={holdEnd} onTouchCancel={holdEnd}>
       {/* Held back until its shape is known, so the frame settles before anything is visible. */}
       <View style={[s.mediaFrame, fullBleed ? s.mediaFull : { top: headerHeight, bottom: footerHeight }, aspect === null && !loaded && s.mediaPending]}>
         <MomentMedia uri={post.media_url} thumbnail={post.thumbnail_url} cacheKey={post.media_path} thumbnailKey={post.thumbnail_path} current={current} kind={post.kind} active={active} fit={fullBleed ? 'cover' : 'contain'} onAspect={setAspect} controlsTop={fullBleed ? headerHeight + 8 : 8} onReady={ready} onError={failed} onPaused={setVideoPaused} />
@@ -762,11 +767,11 @@ const s = StyleSheet.create({
   newMoments: { position: 'absolute', top: 14, alignSelf: 'center', zIndex: 5, backgroundColor: '#FFFFFF', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 6, elevation: 3 },
   newMomentsText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
   page: { width: '100%' },
-  storyDots: { position: 'absolute', left: 0, right: 0, zIndex: 2, flexDirection: 'row', gap: 5, paddingHorizontal: 10 },
-  storyDot: { flex: 1, height: 5, borderRadius: 999, backgroundColor: '#FFFFFF59' },
-  storyDotOn: { backgroundColor: '#FFFFFF' },
+  storyDots: { position: 'absolute', left: 0, right: 0, zIndex: 2, flexDirection: 'row', gap: 3, paddingHorizontal: 12 },
+  storyDot: { flex: 1, height: 2, borderRadius: 999, backgroundColor: '#FFFFFF33' },
+  storyDotOn: { backgroundColor: '#FFFFFFB3' },
   storyPill: { overflow: 'hidden' },
-  storyFill: { height: '100%', borderRadius: 999, backgroundColor: '#FFFFFF' },
+  storyFill: { height: '100%', borderRadius: 999, backgroundColor: '#FFFFFFB3' },
   storyTap: { position: 'absolute', top: 0, bottom: 0, width: '30%' },
   card: { flex: 1, overflow: 'hidden', backgroundColor: INK },
   stage: { flex: 1, minHeight: 0 },

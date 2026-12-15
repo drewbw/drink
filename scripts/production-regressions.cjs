@@ -279,7 +279,7 @@ async function test(name, run) {
       '../lib/preferences': { getPreferences: () => ({ private_events: true }) },
       '../theme': { colors: new Proxy({}, { get: () => '#000000' }), fonts: new Proxy({}, { get: () => 'sans' }) },
       // UI pieces the date helper never touches (their native animation SDKs don't load under Node).
-      ...Object.fromEntries(['../components/MotionSurface', '../components/SmoothModal', '../lib/dialogs', '../navigation/actions', '../components/EventCode', '../lib/crashPad', '../components/CrashPadForm', '../components/CrashPadRooms', '../lib/crashPadRooms', '../components/CoffeeMenu', '../lib/stockPresets']
+      ...Object.fromEntries(['../components/MotionSurface', '../components/SmoothModal', '../lib/dialogs', '../navigation/actions', '../components/EventCode', '../components/RoleFriendPicker', '../lib/crashPad', '../components/CrashPadForm', '../components/CrashPadRooms', '../lib/crashPadRooms', '../components/CoffeeMenu', '../lib/stockPresets']
         .map((id) => [id, new Proxy({}, { get: (_target, key) => key === '__esModule' ? false : key === 'CRASH_PAD_TAGLINE' ? '' : () => null })])),
     });
     const selected = new Date(2026, 10, 14, 21, 35, 0, 0);
@@ -949,6 +949,8 @@ async function test(name, run) {
     });
     let tree;
     await act(async () => { tree = create(React.createElement(DrinkRequestScreen, { navigation: {}, route: { params: { eventId: 'event', eventTitle: 'Night', fullMenu: false } } })); });
+    // Nothing is picked by default: choose the drink first.
+    await act(async () => tree.root.findAll((n) => n.props.label === 'Beer' && typeof n.props.onPress === 'function')[0].props.onPress());
     const pick = () => tree.root.findAllByType('Pressable').find((n) => n.props.accessibilityLabel === 'I’ll pick it up');
     await act(async () => tree.root.findAllByType('Pressable').find((n) => n.props.accessibilityLabel === 'Customise drink').props.onPress());
     assert.equal(pick().props.accessibilityState.selected, false);
@@ -1014,6 +1016,8 @@ async function test(name, run) {
     });
     let tree;
     await act(async () => { tree = create(React.createElement(DrinkRequestScreen, { navigation: {}, route: { params: { eventId: 'event', eventTitle: 'Night', fullMenu: false } } })); });
+    // Nothing is picked by default: choose the drink first.
+    await act(async () => tree.root.findAll((n) => n.props.label === 'Beer' && typeof n.props.onPress === 'function')[0].props.onPress());
     const texts = tree.root.findAllByType('Text').flatMap((node) => node.children);
     assert.equal(texts.includes('WITH'), false); assert.equal(texts.includes('POUR'), false);
     assert.equal(tree.root.findAllByType('Svg').some((node) => node.props.viewBox === '0 0 120 140'), true);
@@ -1585,7 +1589,7 @@ async function test(name, run) {
       '../lib/sounds':{playSound(){}},'expo-haptics':{selectionAsync:async()=>{},notificationAsync:async()=>{},NotificationFeedbackType:{Success:1}},
     },fastClock);
     // A sent order leaves for the queue, so the neat order is placed from a fresh visit to the menu.
-    const open=async()=>{let tree;await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}}));});return tree;};
+    const open=async()=>{let tree;await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}}));});await act(async()=>tree.root.findAll(n=>n.props.label==='Bourbon'&&typeof n.props.onPress==='function')[0].props.onPress());return tree;};
     let tree=await open();
     let press=label=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===label);
     await act(async()=>press('Send order').props.onPress());
@@ -1695,6 +1699,29 @@ async function test(name, run) {
     await act(async () => entered()); assert.equal(reads, 1, 'a late entry callback cannot refresh a closed form');
     await act(async () => tree.unmount());
   });
+  await test('the guest builder starts empty, dedupes mixers, and allows one mixer with a spirit', async () => {
+    const stock=[{kind:'alcohol',item_key:'bourbon',name:'Bourbon',available:true,quantity:2},{kind:'mixer',item_key:'coke',name:'Coke',available:true,quantity:2},{kind:'mixer',item_key:'lemonade',name:'Lemonade',available:true,quantity:2},{kind:'water',item_key:'coke',name:'Coke',available:true,quantity:2}];
+    const sent=[];
+    const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,
+      '../lib/supabase':{supabase:null},'../lib/events':{getGuestFullMenu:async()=>false},
+      '../lib/bar':{...bar,getCachedEventBar:()=>stock,getEventBar:async()=>stock},
+      '../lib/drinks':{getSavedDrinks:async()=>[],getMyRecentDrinks:async()=>[],newOrderKey:()=>String(sent.length),createDrinkRequest:async(_e,order)=>{sent.push(order);return{request_id:'r'};}},
+      '../lib/sounds':{playSound(){}},'expo-haptics':{selectionAsync:async()=>{},notificationAsync:async()=>{},NotificationFeedbackType:{Success:1}},
+    },fastClock);
+    let tree;await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,{navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}}));});
+    const tiles=label=>tree.root.findAll(n=>n.props.label===label&&typeof n.props.onPress==='function');
+    const send=()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Send order');
+    assert.equal(tiles('Bourbon')[0].props.selected,false);assert.equal(tiles('Alcohol free')[0].props.selected,false);
+    assert.equal(tiles('Coke').length,1,'one Coke tile even when stocked twice');
+    assert.equal(send().props.disabled,true,'nothing to send until something is picked');
+    await act(async()=>tiles('Bourbon')[0].props.onPress());
+    await act(async()=>tiles('Coke')[0].props.onPress());
+    await act(async()=>tiles('Lemonade')[0].props.onPress());
+    assert.equal(tiles('Coke')[0].props.selected,false);assert.equal(tiles('Lemonade')[0].props.selected,true);
+    await act(async()=>send().props.onPress());
+    assert.equal(sent[0].alcohol,'Bourbon');assert.equal(sent[0].mixer,'Lemonade');assert.ok(!sent[0].mixer2&&!sent[0].mixer_2);
+    await act(async()=>{await pause(30);tree.unmount();});
+  });
   await test('rapid confirmation taps show one prompt and stale prompts cannot order after leaving', async () => {
     const stock=[{kind:'alcohol',item_key:'beer',name:'Beer',available:true,quantity:2}];const prompts=[];let sent=0;
     const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,
@@ -1705,6 +1732,7 @@ async function test(name, run) {
     });
     let tree;const props={navigation:{popTo(){}},route:{params:{eventId:'e',eventTitle:'Night'}}};
     await act(async()=>{tree=create(React.createElement(DrinkRequestScreen,props));});
+    await act(async()=>tree.root.findAll(n=>n.props.label==='Beer'&&typeof n.props.onPress==='function')[0].props.onPress());
     const send=()=>tree.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Send order');
     await act(async()=>{send().props.onPress();send().props.onPress();send().props.onPress();});assert.equal(prompts.length,1);
     await act(async()=>prompts[0][2].find(b=>b.style==='cancel').onPress());

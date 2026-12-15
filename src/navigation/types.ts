@@ -33,4 +33,5 @@ export type RootStackParamList = {
   CrashPad: { eventId: string; edit?: boolean };
   EventCamera: { eventId: string };
   PartyGames: { eventId: string; eventTitle: string };
+  ChaseGame: { eventId: string; eventTitle: string };
 };

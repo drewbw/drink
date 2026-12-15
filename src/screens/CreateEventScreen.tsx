@@ -1,7 +1,6 @@
 import { MotionSurface } from '../components/MotionSurface';
 import { SmoothModal as Modal } from '../components/SmoothModal';
 import { AppAlert as Alert } from '../lib/dialogs';
-import { ProfileAvatar } from '../components/ProfileAvatar';
 import { goBackSafely } from '../navigation/actions';
 import { useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,6 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Entrance, IconButton, SpringPressable, WiggleIcon, WigglePressable } from '../components/Motion';
 import { EventCode } from '../components/EventCode';
+import { RoleFriendPicker } from '../components/RoleFriendPicker';
 import { addRegisteredEventPerson, createEvent, getEvent, removeEventPerson, CRASH_PAD, EVENT_TYPES, ROLE_LABELS, type DraftPerson, type DrinkEvent, type EventRole, type EventType } from '../lib/events';
 import { CRASH_PAD_TAGLINE, defaultStayDraft, saveStayDetails, type StayDraft } from '../lib/crashPad';
 import { CrashPadForm } from '../components/CrashPadForm';
@@ -475,43 +475,6 @@ function RoleActionSheet({ onClose, onFriends, onQr, role }: { onClose: () => vo
     <WigglePressable onPress={onFriends} style={styles.actionRow}><View style={styles.actionIcon}><WiggleIcon color={colors.inverse} name="people-outline" size={19} /></View><View style={styles.actionCopy}><Text style={styles.actionRowTitle}>Select friends</Text><Text style={styles.actionRowCaption}>Choose from your friends list</Text></View><WiggleIcon color={colors.ink} name="chevron-forward" size={17} /></WigglePressable>
     <WigglePressable onPress={onQr} style={styles.actionRow}><View style={styles.actionIcon}><WiggleIcon color={colors.inverse} name="qr-code-outline" size={19} /></View><View style={styles.actionCopy}><Text style={styles.actionRowTitle}>Role QR code</Text><Text style={styles.actionRowCaption}>Scanning joins directly as {role}</Text></View><WiggleIcon color={colors.ink} name="chevron-forward" size={17} /></WigglePressable>
   </MotionSurface></Pressable></Modal>;
-}
-
-function RoleFriendPicker({ friends, loading, onClose, onToggle, role, selectedIds }: {
-  friends: FriendProfile[];
-  loading: boolean;
-  onClose: () => void;
-  onToggle: (friend: FriendProfile) => void;
-  role: EventRole | null;
-  selectedIds: Set<string | undefined>;
-}) {
-  return (
-    <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}>
-      <View style={styles.modalBackdrop}>
-        <MotionSurface style={styles.pickerSheet}>
-          <View style={styles.pickerHeader}>
-            <View><Text style={styles.pickerEyebrow}>SELECT FRIENDS</Text><Text style={styles.pickerTitle}>{role ? ROLE_LABELS[role].plural : ''}</Text></View>
-            <IconButton accessibilityLabel="Close friend picker" color={colors.ink} name="close" onPress={onClose} size={20} style={styles.pickerClose} />
-          </View>
-          {loading ? <ActivityIndicator color={colors.ink} style={styles.loader} /> : (
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.friendList}>
-              {friends.length ? friends.map((friend) => {
-                const selected = selectedIds.has(friend.profile_id);
-                return (
-                  <Pressable key={friend.profile_id} onPress={() => onToggle(friend)} style={styles.friendRow}>
-                    <View style={styles.friendAvatar}><ProfileAvatar name={friend.display_name} uri={friend.avatar_url} size={36} /></View>
-                    <View style={styles.friendCopy}><Text style={styles.friendName}>{friend.display_name}</Text><Text style={styles.friendHandle}>@{friend.handle}</Text></View>
-                    <View style={[styles.selectCircle, selected && styles.selectCircleSelected]}>{selected ? <WiggleIcon color={colors.inverse} name="checkmark" size={16} /> : null}</View>
-                  </Pressable>
-                );
-              }) : <Text style={styles.emptyFriends}>No friends yet. Add friends from your profile, then they will appear here.</Text>}
-            </ScrollView>
-          )}
-          <Pressable onPress={onClose} style={styles.doneButton}><Text style={styles.doneText}>Done</Text></Pressable>
-        </MotionSurface>
-      </View>
-    </Modal>
-  );
 }
 
 const styles = StyleSheet.create({

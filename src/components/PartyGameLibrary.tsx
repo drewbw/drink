@@ -8,7 +8,7 @@ export const GAME_ART = {
   likely: require('../../assets/games/likely.png'), imposter: require('../../assets/games/imposter.png'),
   never: require('../../assets/games/never.png'), rather: require('../../assets/games/rather.png'),
   takes: require('../../assets/games/takes.png'), quickfire: require('../../assets/games/quickfire.png'),
-  charades: require('../../assets/games/charades.png'), taboo: require('../../assets/games/taboo.png'), mindmeld: require('../../assets/games/mindmeld.png'),
+  charades: require('../../assets/games/charades.png'), taboo: require('../../assets/games/taboo.png'), mindmeld: require('../../assets/games/mindmeld.png'), heist: require('../../assets/games/heist.png'),
 };
 export function GameCover({kind,compact=false}:{kind:GameKind;compact?:boolean}){
   return <Image accessible={false} source={GAME_ART[kind]} contentFit="cover" style={compact?styles.setupCover:styles.cover}/>;

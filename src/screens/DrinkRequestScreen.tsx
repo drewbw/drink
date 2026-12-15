@@ -33,7 +33,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'DrinkRequest'>;
 type Mode = 'build' | 'cocktails' | 'coffee' | 'recent';
 const MENU_TABS = [{ value: 'build', label: 'Your mix' }, { value: 'cocktails', label: 'Cocktails' }, { value: 'coffee', label: 'Coffee' }, { value: 'recent', label: 'Recent' }] as const;
 type Recipe = { name: string; alcohol: string | null; mixer: string | null; mixer2?: string | null; strength: DrinkStrength };
-/** A drink takes up to two mixers; a third tap swaps out the oldest pick. */
+/** With a spirit, a drink takes one mixer (a tap swaps it); alcohol free takes up to two (a third swaps the oldest). */
 const MAX_MIXERS = 2;
 const POUR_RANK = new Map<string, number>(TOP_POUR_KEYS.map((key, index) => [key, index]));
 // Guests reach for these first, so the mixer shelf runs left to right in this order.
@@ -57,8 +57,8 @@ function DrinkRequestContent({ navigation, route }: Props) {
   const [saved, setSaved] = useState<Recipe[]>([]);
   const [mode, setMode] = useState<Mode>('build');
   const [baseKey, setBaseKey] = useState<string | null>(null);
-  /** null until the default lands; [] means spirit only. Oldest pick first. */
-  const [mixerPicks, setMixerPicks] = useState<string[] | null>(null);
+  /** Nothing is picked until the guest picks it: no base (null) and no mixer ([]). Oldest pick first. */
+  const [mixerPicks, setMixerPicks] = useState<string[]>([]);
   const [mixerHint, setMixerHint] = useState(false);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (hintTimer.current) clearTimeout(hintTimer.current); }, []);
@@ -121,33 +121,39 @@ function DrinkRequestContent({ navigation, route }: Props) {
   }, [eventId, load]);
   const menu = useMemo(() => buildBarMenu(stock, fullMenu, true), [stock, fullMenu]);
   const pours = useMemo(() => [...menu.pours].sort((a, b) => (POUR_RANK.get(a.item_key) ?? 100) - (POUR_RANK.get(b.item_key) ?? 100)), [menu.pours]);
-  const base = baseKey === 'soft' ? null : menu.pours.find((item) => item.item_key === baseKey) ?? menu.pours.find((item) => item.item_key === 'bourbon' && inStock(item)) ?? menu.pours.find(inStock) ?? null;
+  const base = baseKey && baseKey !== 'soft' ? menu.pours.find((item) => item.item_key === baseKey) ?? null : null;
+  const soft = baseKey === 'soft';
+  const mixerLimit = base ? 1 : MAX_MIXERS;
   const beer = base?.item_key === 'beer';
-  const mixers = useMemo(() => [...menu.mixers, ...menu.waters.filter((item) => item.item_key !== ICE)]
+  // One tile per mixer: the same one can be stocked as a mixer and as a water, or added twice.
+  const mixers = useMemo(() => {
+    const seen = new Set<string>();
+    return [...menu.mixers, ...menu.waters.filter((item) => item.item_key !== ICE)].filter((item) => {
+      const keys = [item.item_key, item.name.trim().toLowerCase()];
+      if (keys.some((key) => seen.has(key))) return false;
+      keys.forEach((key) => seen.add(key));
+      return true;
+    })
     .map((item, index) => ({ item, index }))
     .sort((a, b) => (MIXER_RANK.get(a.item.item_key) ?? 100 + a.index) - (MIXER_RANK.get(b.item.item_key) ?? 100 + b.index))
-    .map(({ item }) => item), [menu]);
-  const fallbackMixer = mixers.find((item) => item.item_key === 'coke' && inStock(item)) ?? mixers.find(inStock) ?? null;
-  const pickedMixers = (mixerPicks ?? []).map((key) => mixers.find((item) => item.item_key === key)).filter((item): item is BarItem => Boolean(item)).slice(0, MAX_MIXERS);
-  // Alcohol free always needs something in the glass, so it falls back to the house mixer.
-  const chosenMixers = mixerPicks === null || (!base && !pickedMixers.length) ? (fallbackMixer ? [fallbackMixer] : []) : pickedMixers;
+    .map(({ item }) => item);
+  }, [menu]);
+  // With a spirit only the newest pick counts (one mixer); alcohol free keeps up to two.
+  const chosenMixers = [...new Set(mixerPicks)].map((key) => mixers.find((item) => item.item_key === key)).filter((item): item is BarItem => Boolean(item)).slice(-mixerLimit);
   const mixer = chosenMixers[0] ?? null;
   const mixer2 = chosenMixers[1] ?? null;
-  const baseItemKey = base?.item_key;
-  const mixerItemKey = mixer?.item_key;
-  useEffect(() => {
-    if (loading) return;
-    if (baseItemKey) setBaseKey((key) => key ?? baseItemKey);
-    if (mixerItemKey) setMixerPicks((keys) => keys ?? [mixerItemKey]);
-  }, [loading, baseItemKey, mixerItemKey]);
+  const pickBase = (key: string) => {
+    setBaseKey(key);
+    // A spirit takes one mixer: keep the newest pick.
+    if (key !== 'soft') setMixerPicks((keys) => keys.slice(-1));
+    void Haptics.selectionAsync();
+  };
   const toggleMixer = (key: string) => {
     const current = chosenMixers.map((item) => item.item_key);
     let next: string[];
-    if (current.includes(key)) {
-      next = current.filter((item) => item !== key);
-      // Without a base the glass needs at least one mixer, so the last one stays put.
-      if (!next.length && !base) { void Haptics.selectionAsync(); return; }
-    } else if (current.length >= MAX_MIXERS) {
+    if (current.includes(key)) next = current.filter((item) => item !== key);
+    else if (base) next = [key];
+    else if (current.length >= MAX_MIXERS) {
       next = [...current.slice(current.length - MAX_MIXERS + 1), key];
       if (hintTimer.current) clearTimeout(hintTimer.current);
       setMixerHint(true);
@@ -237,11 +243,11 @@ function DrinkRequestContent({ navigation, route }: Props) {
           </View>
           <SectionHeading title="Choose your base" detail="Swipe to explore" />
           <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
-            {pours.map((item) => <IngredientTile key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={base?.item_key === item.item_key} outOfStock={!inStock(item)} onPress={() => { setBaseKey(item.item_key); void Haptics.selectionAsync(); }} />)}
-            <IngredientTile label="Alcohol free" itemKey="soft" tint="#D8D8CF" selected={!base} onPress={() => { setBaseKey('soft'); void Haptics.selectionAsync(); }} />
+            {pours.map((item) => <IngredientTile key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={base?.item_key === item.item_key} outOfStock={!inStock(item)} onPress={() => pickBase(item.item_key)} />)}
+            <IngredientTile label="Alcohol free" itemKey="soft" tint="#D8D8CF" selected={soft || (!baseKey && Boolean(mixer))} onPress={() => pickBase('soft')} />
           </ScrollView>
           {!beer ? <>
-            <SectionHeading title="Add a mixer" detail={mixerHint ? 'Up to 2 mixers' : mixer ? [mixer.name, mixer2?.name].filter(Boolean).join(' & ') : 'Spirit only · pick up to 2'} />
+            <SectionHeading title="Add a mixer" detail={mixerHint ? 'Up to 2 mixers' : mixer ? [mixer.name, mixer2?.name].filter(Boolean).join(' & ') : base ? 'Pick one, or none' : 'Pick up to 2'} />
             <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
               {base ? <IngredientTile compact label="No mixer" itemKey={ice ? 'ice' : 'neat'} tint={tintFor(base.item_key)} selected={!mixer} onPress={() => { setMixerPicks([]); void Haptics.selectionAsync(); }} /> : null}
               {mixers.map((item) => { const pick = chosenMixers.findIndex((chosen) => chosen.item_key === item.item_key); return <IngredientTile compact multi key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={pick >= 0} order={mixer2 && pick >= 0 ? pick + 1 : undefined} outOfStock={!inStock(item)} onPress={() => toggleMixer(item.item_key)} />; })}

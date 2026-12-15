@@ -25,7 +25,9 @@ import { Entrance, SpringPressable, WiggleIcon } from '../components/Motion';
 import { HomePriorityAlerts } from '../components/HomePriorityAlerts';
 import { MotionSurface } from '../components/MotionSurface';
 import { CrashPadHomeCards } from '../components/CrashPadHomeCard';
-import { LiveEventCard } from '../components/LiveEventCard';
+import { LIVE_CARD_SLIM, LiveEventCard } from '../components/LiveEventCard';
+import { NearbyEventCard } from '../components/NearbyEventCard';
+import { getNearbyEvents, type NearbyEvent } from '../lib/nearbyEvents';
 import { RECAP_CARD_HEIGHT, RECAP_CARD_SLIM, RecapHomeCard } from '../components/RecapHomeCard';
 import { MEMORY_TILE_MAX, MEMORY_TILE_MIN, MomentMemoriesCard, MomentMemoriesViewer } from '../components/MomentMemories';
 import { dismissMemories, getMomentMemories, memoriesDismissed, type MomentMemory } from '../lib/momentMemories';
@@ -160,6 +162,7 @@ function HomeContent({ navigation }: Props) {
   // drink2 recap: on Home from 16 December until it expires (checked again each time Home comes back).
   const [recap, setRecap] = useState(() => recapYear());
   const openRecap = useCallback(() => navigation.navigate('Recap'), [navigation]);
+  const openLive = () => { if (activeEvent) navigation.navigate('EventDetails', { eventId: activeEvent.id, previewTitle: activeEvent.title }); };
   // "On this day": your moments from this day in past months and years, above the greeting; they open right here.
   const [memories, setMemories] = useState<MomentMemory[]>([]);
   const [memoryStart, setMemoryStart] = useState<number | null>(null);
@@ -188,22 +191,30 @@ function HomeContent({ navigation }: Props) {
   }, [memoriesHold]);
   const [salutation] = useMemo(() => greeting(new Date().getHours()), []);
   // The greeting never moves, so the floating cards fit themselves into the space beneath it. When they would
-  // reach it (a live event on top of the recap card, say), the recap card goes slim.
+  // reach it (a live event on top of the recap card, say), the recap card goes slim. When even that would reach it,
+  // the live event card goes slim too (fit 2), and only if that still reaches it do the two sit side by side as
+  // tiles (fit 3). The live card only ever changes shape when the recap card is out.
   const [areaHeight, setAreaHeight] = useState(0);
   const [greetingHeight, setGreetingHeight] = useState(0);
   const [fullStack, setFullStack] = useState(0);
+  const liveFull = useRef(0);
   const [fit, setFit] = useState(0);
   const fitRef = useRef(0);
   fitRef.current = fit;
   const festive = useMemo(() => isChristmasSeason(), []);
   // What the stack would take at full size, from what it takes now, and the first fit that clears the greeting.
   const slimSaves = recap ? RECAP_CARD_HEIGHT - RECAP_CARD_SLIM : 0;
-  const measureStack = (height: number) => setFullStack(height + (fitRef.current >= 1 ? slimSaves : 0));
+  // Slim, the live card saves what it takes over the slim height; side by side, it (and the gap under it) moves up
+  // beside the recap card.
+  const pairs = !!(recap && activeEvent);
+  const liveSaves = (step: number) => step === 2 ? Math.max(0, liveFull.current - LIVE_CARD_SLIM) : step >= 3 ? liveFull.current + 10 : 0;
+  const measureStack = (height: number) => setFullStack(height + (fitRef.current >= 1 ? slimSaves : 0) + liveSaves(fitRef.current));
   useEffect(() => {
     if (!areaHeight || !greetingHeight || !fullStack) return;
     const room = (areaHeight - greetingHeight) / 2 - 10;
-    setFit(fullStack <= room ? 0 : 1);
-  }, [areaHeight, greetingHeight, fullStack, slimSaves]);
+    const slim = fullStack - slimSaves;
+    setFit(fullStack <= room ? 0 : slim <= room || !pairs || !liveFull.current ? 1 : slim - liveSaves(2) <= room ? 2 : 3);
+  }, [areaHeight, greetingHeight, fullStack, slimSaves, pairs]);
   const naturalTop = areaY + 18 + Math.max(0, areaHeight - 36 - greetingHeight) / 2;
   const memoryMeasured = areaHeight > 0 && greetingHeight > 0;
   const memoryHeight = Math.max(MEMORY_TILE_MIN, Math.min(MEMORY_TILE_MAX, Math.floor(naturalTop - MEMORY_TOP - MEMORY_GAP)));
@@ -242,6 +253,13 @@ function HomeContent({ navigation }: Props) {
     finally { activeHold(); }
   }, [activeHold]);
   useFocusEffect(useCallback(() => { setLoadError(false); setRecap(recapYear()); void load(); void loadRequest(); void loadActive(); }, [load, loadActive, loadRequest]));
+  // A public event right where you are (only if location is already allowed: Home never asks for it).
+  const [nearby, setNearby] = useState<NearbyEvent | null>(null);
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    void getNearbyEvents().then((found) => { if (live) setNearby(found[0] ?? null); });
+    return () => { live = false; };
+  }, []));
 
   useEffect(() => {
     if (!supabase) return;
@@ -291,14 +309,23 @@ function HomeContent({ navigation }: Props) {
     <View>
       {/* Everything that comes and goes (a live event, stayovers, the recap card) floats in a stack just
           above Join an event, over the space under the greeting. It takes no room in the layout, so the greeting
-          always sits exactly where it does on a plain Home screen. It never takes the buttons' taps: only its cards
-          are pressable. */}
+          always sits exactly where it does on a plain Home screen. When room is short, the live event and the recap
+          card pair up in one row (fit 2). It never takes the buttons' taps: only its cards are pressable. */}
       <View onLayout={(e) => measureStack(e.nativeEvent.layout.height)} pointerEvents="box-none" style={styles.floating}>
-        {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
-          <LiveEventCard event={activeEvent} onPress={() => navigation.navigate('EventDetails', { eventId: activeEvent.id, previewTitle: activeEvent.title })} />
-        </Entrance> : null}
-        <CrashPadHomeCards />
-        {recap ? <Entrance delay={240} distance={20} style={styles.recapWrap}><RecapHomeCard year={recap} slim={fit >= 1} navigation={navigation} onPress={openRecap} /></Entrance> : null}
+        {activeEvent && fit >= 3 && recap ? <>
+          <CrashPadHomeCards />
+          <View style={styles.pair}>
+            <Entrance delay={225} distance={20} style={styles.pairLive}><LiveEventCard size="tile" event={activeEvent} onPress={openLive} /></Entrance>
+            <Entrance delay={240} distance={20} style={styles.pairRecap}><RecapHomeCard year={recap} slim tile navigation={navigation} onPress={openRecap} /></Entrance>
+          </View>
+        </> : <>
+          {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
+            <View onLayout={(e) => { if (fitRef.current < 2) liveFull.current = e.nativeEvent.layout.height; }}><LiveEventCard size={fit === 2 && recap ? 'slim' : 'full'} event={activeEvent} onPress={openLive} /></View>
+          </Entrance> : null}
+          <CrashPadHomeCards />
+          {nearby && !activeEvent ? <Entrance delay={230} distance={20} style={styles.liveWrap}><NearbyEventCard event={nearby} onJoin={() => navigation.navigate('JoinRole', { code: nearby.join_code })} /></Entrance> : null}
+          {recap ? <Entrance delay={240} distance={20} style={styles.recapWrap}><RecapHomeCard year={recap} slim={fit >= 1} navigation={navigation} onPress={openRecap} /></Entrance> : null}
+        </>}
       </View>
       <Entrance fade={false} delay={260} distance={22} style={styles.actions}>
         <EventButton dark icon="enter-outline" label="Join an event" onPress={() => navigation.navigate('JoinEvent')} />
@@ -423,7 +450,8 @@ const styles = StyleSheet.create({
   page: { flex: 1, minHeight: 0, paddingBottom: 8 },
   // Flat and edge to edge at all times: the page beside it moves, Home only drifts and dims behind it.
   swipeBackdrop: { flex: 1, backgroundColor: colors.canvas }, swipeCard: { flex: 1, backgroundColor: colors.canvas }, strip: { flex: 1, overflow: 'hidden' }, panel: { backgroundColor: colors.canvas },
-  liveWrap: { marginBottom: 10 }, floating: { position: 'absolute', left: 0, right: 0, bottom: '100%', paddingBottom: 8, zIndex: 3 }, recapWrap: { marginTop: 2, marginBottom: 2 }, bow: { top: -10, right: 43 }, ribbon: { position: 'absolute', top: 0, bottom: 0, right: 72, width: 12 },
+  liveWrap: { marginBottom: 10 }, floating: { position: 'absolute', left: 0, right: 0, bottom: '100%', paddingBottom: 8, zIndex: 3 },
+  pair: { flexDirection: 'row', alignItems: 'stretch', gap: 10, marginTop: 2, marginBottom: 2 }, pairLive: { flex: 1.25, minWidth: 0 }, pairRecap: { flex: 1, minWidth: 0 }, recapWrap: { marginTop: 2, marginBottom: 2 }, bow: { top: -10, right: 43 }, ribbon: { position: 'absolute', top: 0, bottom: 0, right: 72, width: 12 },
   eventButton: { minHeight: 74, borderRadius: 22, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface }, eventButtonDark: { backgroundColor: colors.ink }, eventIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, eventIconDark: { backgroundColor: colors.inverse }, eventButtonText: { flex: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, marginLeft: 12 }, eventButtonTextDark: { color: colors.inverse },
   backdrop: { flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, requestCard: { width: '100%', borderRadius: 28, padding: 24, backgroundColor: colors.canvas }, requestIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, requestLabel: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.3, marginTop: 20 }, requestTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 41, letterSpacing: -1.2, marginTop: 8 }, requestBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 18, marginTop: 8 }, requestActions: { flexDirection: 'row', gap: 8, marginTop: 22 }, noButton: { flex: 1, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }, noText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, yesButton: { flex: 1.4, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink }, yesText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
 });

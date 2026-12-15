@@ -97,7 +97,8 @@ export function useEnteringPicker() {
  */
 export type EntranceTempo = { delay: number; duration: number; distance: number; /** Pieces rise straight to rest and stop there, with no overshoot to settle back from. */ exact: boolean };
 const NORMAL_TEMPO: EntranceTempo = { delay: 1, duration: Number.POSITIVE_INFINITY, distance: Number.POSITIVE_INFINITY, exact: false };
-export const SHEET_TEMPO: EntranceTempo = { delay: .35, duration: 240, distance: 10, exact: true };
+/** Inside a sheet: sections only fade in (no rise), so nothing moves on its own once the sheet has landed. */
+export const SHEET_TEMPO: EntranceTempo = { delay: .35, duration: 240, distance: 0, exact: true };
 /** Home: its own timings, landing exactly. */
 export const HOME_TEMPO: EntranceTempo = { ...NORMAL_TEMPO, exact: true };
 const TempoContext = createContext<EntranceTempo>(NORMAL_TEMPO);

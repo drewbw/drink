@@ -191,6 +191,7 @@ const RootNavigator = memo(function RootNavigator({ userId, reducedMotion, initi
               <Stack.Screen name="BarStock" getComponent={lazyScreens.BarStock} />
               <Stack.Screen name="BarScan" getComponent={lazyScreens.BarScan} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
               <Stack.Screen name="PartyGames" getComponent={lazyScreens.PartyGames} options={{ gestureEnabled: false }} />
+              <Stack.Screen name="ChaseGame" getComponent={lazyScreens.ChaseGame} options={{ gestureEnabled: false }} />
               <Stack.Screen name="EventWrapped" getComponent={lazyScreens.EventWrapped} options={quiet({ animation: 'fade' as const, animationDuration: 280 })} />
               <Stack.Screen name="Recap" getComponent={lazyScreens.Recap} options={quiet({ animation: 'fade' as const, animationDuration: 320, gestureEnabled: false, contentStyle: { backgroundColor: '#0A0A09' } })} />
               <Stack.Screen name="CrashPad" getComponent={lazyScreens.CrashPad} getId={({ params }) => params.eventId} options={quiet({ animation: 'slide_from_bottom' as const, animationDuration: 320 })} />
@@ -268,7 +269,7 @@ function DrinkApp() {
     if (userId && resumeState.current.userId === userId && resumeState.current.ready) {
       const params = current?.params && 'eventId' in current.params ? current.params : null;
       if (current?.name === 'Home') void saveEventResume(userId, null).catch(() => undefined);
-      else if (params && typeof params.eventId === 'string' && ['EventDetails', 'DrinkRequest', 'BarStock', 'EventCamera', 'PartyGames'].includes(current?.name ?? ''))
+      else if (params && typeof params.eventId === 'string' && ['EventDetails', 'DrinkRequest', 'BarStock', 'EventCamera', 'PartyGames', 'ChaseGame'].includes(current?.name ?? ''))
         void saveEventResume(userId, { eventId: params.eventId, ...('openTab' in params ? { openTab: params.openTab } : {}) }).catch(() => undefined);
     }
     setActiveEventId(current?.params && 'eventId' in current.params && typeof current.params.eventId === 'string' ? current.params.eventId : null);

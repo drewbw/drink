@@ -15,5 +15,12 @@ export function sipInstruction(room:PartyRoom):string|null{
   }
   if(room.kind==='quickfire')return result.points?`${name(result.performer)}, choose someone for one sip.`:`${name(result.performer)}, one sip. The next player’s up.`;
   if(room.kind==='taboo')return (result.points??0)>=3?`${name(result.performer)}, three or more! Choose someone for one sip.`:`${name(result.performer)}, one sip. Three correct guesses beats it next turn.`;
+  if(room.kind==='heist'){
+    const cops=result.cops??[],picks=result.picks??{},gains=result.gains??{};
+    const busted=room.players.filter(p=>!cops.includes(p.id)&&picks[p.id]&&(result.guarded??[]).includes(picks[p.id])).map(p=>p.name);
+    const idle=room.players.filter(p=>cops.includes(p.id)&&!gains[p.id]).map(p=>p.name);
+    if(!busted.length&&!idle.length)return 'Nobody busted, nobody empty-handed. No sips.';
+    return [busted.length?`Busted: ${busted.join(' & ')}, one sip.`:'',idle.length?`${idle.join(' & ')} caught nobody: one sip.`:''].filter(Boolean).join(' ');
+  }
   return null;
 }

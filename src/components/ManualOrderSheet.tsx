@@ -340,7 +340,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
   const [mixerHint, setMixerHint] = useState(false);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (hintTimer.current) clearTimeout(hintTimer.current); }, []);
-  /** Same rules as the guest builder: tap to add or remove, at most two, a third swaps out the oldest. */
+  /** Same rules as the guest builder: with a spirit, one mixer (a tap swaps it); without, up to two (a third swaps the oldest). */
   const toggleMixer = (name: string) => {
     if (!pending?.built) return;
     const current = [pending.mixer, pending.mixer2].filter((value): value is string => Boolean(value));
@@ -349,7 +349,8 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
       next = current.filter((value) => value.toLowerCase() !== name.toLowerCase());
       // A built drink keeps at least one mixer here; Back goes to Neat or On the rocks.
       if (!next.length) { void Haptics.selectionAsync(); return; }
-    } else if (current.length >= 2) {
+    } else if (pending.alcohol) next = [name];
+    else if (current.length >= 2) {
       next = [current[1], name];
       if (hintTimer.current) clearTimeout(hintTimer.current);
       setMixerHint(true);
@@ -484,7 +485,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
               <View style={{ marginTop: 12 }}><FulfilmentPicker value={fulfilment} onChange={setFulfilment} disabled={sending} /></View>
               {pending.coffee ? <View style={styles.coffeePanel}><CoffeeOptions value={pending.coffee} onChange={setCoffee} stock={coffeeShelf} /></View> : <>
               {pending.built && pending.mixer ? <View style={styles.mixerBlock}>
-                <View style={styles.mixerHead}><Text style={styles.optionLabel}>MIXERS</Text><Text style={styles.mixerHint}>{mixerHint ? 'Up to 2 mixers' : pending.mixer2 ? `${pending.mixer} & ${pending.mixer2.toLowerCase()}` : 'Add a second, up to 2'}</Text></View>
+                <View style={styles.mixerHead}><Text style={styles.optionLabel}>MIXERS</Text><Text style={styles.mixerHint}>{mixerHint ? 'Up to 2 mixers' : pending.mixer2 ? `${pending.mixer} & ${pending.mixer2.toLowerCase()}` : pending.alcohol ? 'Tap to swap' : 'Add a second, up to 2'}</Text></View>
                 <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mixerShelf}>
                   {mixerChoices.map((item) => { const picks = [pending.mixer, pending.mixer2].filter(Boolean).map((name) => name!.toLowerCase()); const pick = picks.indexOf(item.name.toLowerCase()); return <IngredientTile compact multi key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={pick >= 0} order={pending.mixer2 && pick >= 0 ? pick + 1 : undefined} disabled={sending} onPress={() => toggleMixer(item.name)} />; })}
                 </ScrollView>

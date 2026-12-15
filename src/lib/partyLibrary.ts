@@ -1,4 +1,4 @@
-export type GameKind = 'likely' | 'imposter' | 'never' | 'rather' | 'takes' | 'quickfire' | 'charades' | 'taboo' | 'mindmeld';
+export type GameKind = 'likely' | 'imposter' | 'never' | 'rather' | 'takes' | 'quickfire' | 'charades' | 'taboo' | 'mindmeld' | 'heist';
 export type GameCategory = 'All games' | 'Get talking' | 'Guess & bluff' | 'Quick rounds';
 export type GameCard = { text: string; category: string; choices?: string[]; forbidden?: string[] };
 export const GAME_INFO = {
@@ -11,9 +11,10 @@ export const GAME_INFO = {
   charades: { title: 'Charades', eyebrow: 'Actions speak louder', description: 'Act it out. Get the room guessing.', icon: 'videocam-outline', color: '#B0CFC1', min: 2, category: 'Quick rounds', minutes: '5–12 min', mode: 'act', rules: 'Pass the phone to the actor. They secretly read the card and start a 60-second turn. Act without speaking or spelling. Mark each correct guess, or pass to a new card. One point per correct guess; everyone gets equal turns.' },
   taboo: { title: 'Taboo', eyebrow: 'Say it another way', description: 'Three correct guesses lets you pass the sip.', icon: 'volume-mute-outline', color: '#DBA9A0', min: 2, category: 'Quick rounds', minutes: '5–12 min', mode: 'taboo', rules: 'The clue-giver privately sees a word and five forbidden clues. Describe the word without saying it, any forbidden clue, or part of the answer. The group checks the rules. Correct guesses earn a point. Pass anything; each turn is 60 seconds.' },
   mindmeld: { title: 'Mind Meld', eyebrow: 'Get on the same wavelength', description: 'One prompt. Can you think of the same answer?', icon: 'infinite-outline', color: '#BDBFDC', min: 2, category: 'Guess & bluff', minutes: '5–10 min', mode: 'text', rules: 'Without discussing it, everyone types one short answer to the same prompt. Reveal together. Each person with your answer earns you a point. Spelling and wording must match; capitals and extra spaces don’t matter.' },
+  heist: { title: 'Heist', eyebrow: 'Grab it or guard it', description: 'Robbers pick a target. Cops pick a stakeout. Bluff loudly.', icon: 'shield-half-outline', color: '#A9BCDD', min: 3, category: 'Guess & bluff', minutes: '5–15 min', mode: 'heist', rules: 'Each round the cops rotate: one cop for every three players. Four targets are on the map, each worth 1 to 4 loot. Robbers privately pick one to hit; cops privately pick one to stake out. Talk, bluff and make deals before you lock in. Everything is revealed together. A robber at an unguarded target banks its loot, plus 1 if another robber hit it too. A robber at a staked-out target is busted and banks nothing. A cop earns the target’s loot for every robber they bust. Most loot after the last round wins.' },
 } as const;
 // Keep legacy game definitions so an already-running room can finish normally.
-export const GAME_KINDS: GameKind[] = ['likely','never','imposter','rather','quickfire','taboo'];
+export const GAME_KINDS: GameKind[] = ['likely','never','imposter','heist','rather','quickfire','taboo'];
 export const isAvailableGame = (kind: GameKind) => GAME_KINDS.includes(kind);
 export const SIP_RULES: Partial<Record<GameKind,string>> = {
   likely: 'Most votes? Take one sip. Tied players each take one.',
@@ -22,6 +23,7 @@ export const SIP_RULES: Partial<Record<GameKind,string>> = {
   rather: 'The smaller side takes one sip. An even split means a sip together; a unanimous vote means nobody sips.',
   quickfire: 'Three valid answers: choose someone to take one sip. Missed it: take one yourself.',
   taboo: 'Score three or more: choose someone to take one sip. Fewer than three: take one yourself.',
+  heist: 'Busted robbers take one sip. A cop who catches nobody takes one too.',
 };
 export function gameRulesFor(kind:GameKind){return GAME_INFO[kind].rules+(SIP_RULES[kind]?` Optional sip rule: ${SIP_RULES[kind]} Any drink works. Skip the sip or the card whenever you want.`:'');}
 export const GAME_CATEGORIES: GameCategory[] = ['All games', 'Get talking', 'Guess & bluff', 'Quick rounds'];

@@ -15,6 +15,7 @@ import { isAnyModalPresented } from '../lib/motionActivity';
 import { getSessionUser } from '../lib/supabase';
 import { colors, fonts } from '../theme';
 import { useMarketEnabled } from '../lib/marketSwitch';
+import { screenTimeMs, trackScreenTime } from '../lib/screenTime';
 
 // Bump the version to show a future announcement to everyone again.
 const SEEN_KEY = 'drink2:premium-notice-v1:';
@@ -24,8 +25,10 @@ const SEEN_KEY = 'drink2:premium-notice-v1:';
  */
 const SETTLE_MS = 1500;
 const TICK_MS = 125;
+/** New accounts settle in first: the notice waits for this much time in the app (foreground only, any screen). */
+const SCREEN_TIME_MS = 10 * 60_000;
 
-/** "Attention": a one-time slide-up announcement of the Premium plan, shown once per account on this device. */
+/** "Attention": a one-time slide-up announcement of the Premium plan, shown once per account on this device after 10 minutes in the app. */
 export function PremiumNotice() {
   const marketOn = useMarketEnabled();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -41,6 +44,13 @@ export function PremiumNotice() {
     let clearFor = 0;
     const tick = () => {
       if (cancelled) return;
+      const id = userId.current;
+      const waitMs = POPUP_SHOWCASE || !id ? 0 : SCREEN_TIME_MS - screenTimeMs(id);
+      if (waitMs > 0) {
+        clearFor = 0;
+        timer = setTimeout(tick, Math.min(waitMs + TICK_MS, 30_000));
+        return;
+      }
       const clear = navigation.isFocused() && AppState.currentState === 'active' && !isAnyModalPresented() && !getDialog() && (!POPUP_SHOWCASE || showcaseTurn('premium'));
       clearFor = clear ? clearFor + TICK_MS : 0;
       if (clearFor >= SETTLE_MS) {
@@ -58,6 +68,8 @@ export function PremiumNotice() {
       const seen = POPUP_SHOWCASE ? null : await AsyncStorage.getItem(SEEN_KEY + id).catch(() => 'error');
       if (cancelled) return;
       if (seen) { decided.current = true; return; }
+      await trackScreenTime(id);
+      if (cancelled) return;
       userId.current = id;
       timer = setTimeout(tick, TICK_MS);
     })();

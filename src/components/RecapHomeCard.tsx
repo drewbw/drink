@@ -29,7 +29,7 @@ type Focus = { isFocused: () => boolean; addListener: (event: 'focus' | 'blur', 
  * Home's way into the recap, there from 16 December until it expires: the story's charcoal, wide type and the live
  * Heatwave. The live heat comes in a beat after Home has settled and moves only while Home is on screen.
  */
-export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onPress, slim = false }: { year: number; navigation: Focus; onPress: () => void; slim?: boolean }) {
+export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onPress, slim = false, tile = false }: { year: number; navigation: Focus; onPress: () => void; slim?: boolean; tile?: boolean }) {
   const reduced = useReducedMotion();
   const [fontsReady] = useFonts({ Unbounded_800ExtraBold });
   // Read ahead of the tap, so the story opens with its numbers already there.
@@ -61,17 +61,17 @@ export const RecapHomeCard = memo(function RecapHomeCard({ year, navigation, onP
   const [live, setLive] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setLive(true), 700); return () => clearTimeout(timer); }, []);
 
-  return <SpringPressable accessibilityRole="button" accessibilityLabel={`Your ${year} drink2 recap. Your year in drinks.`} onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); onPress(); }} style={[styles.card, slim && styles.cardSlim]}>
+  return <SpringPressable accessibilityRole="button" accessibilityLabel={`Your ${year} drink2 recap. Your year in drinks.`} onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); onPress(); }} style={[styles.card, slim && styles.cardSlim, tile && styles.cardTile]}>
     <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, heat, { opacity: lit ? 1 : 0 }]}>
       <Image source={HEAT} contentFit="cover" contentPosition="right" transition={400} onLoad={() => setLit(true)} style={StyleSheet.absoluteFill} />
     </Reanimated.View>
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>{live ? <HeatwaveStage look={RECAP_SCENES.card} lookKey="card" backgroundColor={RECAP_INK} paused={reduced || !focused || !onHome} dom={STAGE} /> : null}</View>
     <LinearGradient pointerEvents="none" colors={[`${RECAP_INK}F2`, `${RECAP_INK}99`, `${RECAP_INK}00`]} locations={[0, .55, 1]} start={{ x: 0, y: .5 }} end={{ x: 1, y: .5 }} style={styles.veil} />
     <View style={styles.copy}>
-      <Text style={styles.kicker}>YOUR {year} RECAP</Text>
-      <Text numberOfLines={slim ? 1 : 2} adjustsFontSizeToFit={slim} style={[styles.title, fontsReady && styles.titleWide, slim && styles.titleSlim]}>{slim ? 'Your year in drinks' : 'Your year\nin drinks'}</Text>
+      <Text numberOfLines={1} style={styles.kicker}>{tile ? `${year}` : `YOUR ${year} RECAP`}</Text>
+      <Text numberOfLines={slim ? 1 : 2} adjustsFontSizeToFit={slim} style={[styles.title, fontsReady && styles.titleWide, slim && styles.titleSlim]}>{tile ? 'Recap' : slim ? 'Your year in drinks' : 'Your year\nin drinks'}</Text>
     </View>
-    <View style={[styles.go, slim && styles.goSlim]}><Ionicons name="play" size={slim ? 14 : 16} color={RECAP_INK} style={styles.play} /></View>
+    <View style={[styles.go, slim && styles.goSlim, tile && styles.goTile]}><Ionicons name="play" size={tile ? 12 : slim ? 14 : 16} color={RECAP_INK} style={styles.play} /></View>
   </SpringPressable>;
 });
 
@@ -80,6 +80,9 @@ const styles = StyleSheet.create({
   cardSlim: { height: RECAP_CARD_SLIM, borderRadius: 20 },
   titleSlim: { fontSize: 15, lineHeight: 21, marginTop: 3 },
   goSlim: { width: 36, height: 36, borderRadius: 18 },
+  // Half width, beside the live event card.
+  cardTile: { paddingLeft: 16, paddingRight: 12, gap: 10 },
+  goTile: { width: 32, height: 32, borderRadius: 16 },
   veil: { position: 'absolute', left: 0, top: 0, bottom: 0, width: '80%' },
   copy: { flex: 1, minWidth: 0 },
   kicker: { color: '#FFFFFFB3', fontFamily: fonts.bold, fontSize: 10, lineHeight: 14, letterSpacing: 1.4 },

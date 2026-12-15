@@ -56,7 +56,9 @@ export const SHEET_PAGE_SPRING = { damping: 24, stiffness: 230, mass: 1 } as con
  * arrive on. It is moving from its first frame, 90% up in ~150ms and at rest in ~250ms, exactly where it belongs:
  * no overshoot to settle back from.
  */
-export const SHEET_PAGE_ARRIVE = { stiffness: 800, damping: 57, mass: 1, overshootClamping: true, energyThreshold: 1.2e-4 } as const;
+/** A sheet's open: one solid rise on the platform sheet curve (fast off the mark, a long soft landing), no spring, so
+ *  it can never overshoot or settle at the top. The content rides with it (no trail on the way in). */
+export const SHEET_PAGE_ARRIVE = { duration: 420, curve: [.32, .72, 0, 1] as const };
 /** How far below the page its skirt reaches (comfortably more than the overshoot). */
 export const SHEET_PAGE_SKIRT = 72;
 /** SheetPage content trails the page by up to `max` px (soft-clamped) and settles on `spring` right behind it (critically damped: it closes the gap once and stops, no wobble). */

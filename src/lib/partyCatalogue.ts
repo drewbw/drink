@@ -3,6 +3,7 @@ import { likelySocial, neverSocial, ratherSocial, quickfireSocial } from './part
 import { takeStatements } from './partyOpinions';
 import { mindmeldPrompts } from './partyMindMeld';
 import { charadesCards, wordplayCards } from './partyWordplay';
+import { heistCards } from './partyHeist';
 import { type GameCard, type GameKind, normalisePartyAnswer } from './partyLibrary';
 
 function unique(cards: GameCard[]): GameCard[] {
@@ -16,6 +17,6 @@ export const PARTY_CATALOGUE: Record<GameKind, GameCard[]> = {
   rather: ratherSocial.map(card => { const choices=card.text.split(' | '); return { ...card, text:`${choices[0]} or ${choices[1]}?`, choices }; }),
   takes: unique(takeStatements),
   quickfire: unique(quickfireSocial.map(card => ({ ...card, text:`Name three ${card.text}.` }))),
-  charades: unique(charadesCards), taboo: unique(wordplayCards), mindmeld: unique(mindmeldPrompts),
+  charades: unique(charadesCards), taboo: unique(wordplayCards), mindmeld: unique(mindmeldPrompts), heist: heistCards,
 };
 export const PARTY_CARD_COUNT=Object.values(PARTY_CATALOGUE).reduce((total,cards)=>total+cards.length,0);

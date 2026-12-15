@@ -34,7 +34,8 @@ export function EntranceNative({ children, fade = true, delay = 0, distance = 18
   const motion = useAnimatedStyle(() => ({
     // Soft arrivals always fade, even where the full entrance would only rise.
     opacity: fade || soft ? opacity.value : 1,
-    transform: [{ translateY: distance * (1 - rise.value) }, { scale: .985 + .015 * Math.min(1, rise.value) }],
+    // A fade-only arrival (distance 0) doesn't swell either.
+    transform: distance ? [{ translateY: distance * (1 - rise.value) }, { scale: .985 + .015 * Math.min(1, rise.value) }] : [],
   }));
   return <Reanimated.View style={[style, motion]}>{children}</Reanimated.View>;
 }

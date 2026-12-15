@@ -7,7 +7,7 @@ begin
  perform set_config('request.jwt.claim.sub',a::text,true);set local role authenticated;
  select id into e from public.create_event_atomic('Library QA','party',now()+interval '5 minutes','private','host',jsonb_build_array(jsonb_build_object('user_id',b,'name','Game B','role','guest'),jsonb_build_object('user_id',c,'name','Game C','role','guest')),'Pacific/Auckland');
  foreach k in array array['takes','charades','mindmeld'] loop
-  bad:=false;begin perform public.party_action(e,'create',jsonb_build_object('kind',k,'rounds',5));exception when others then bad:=sqlerrm='Choose one of the six current games';end;assert bad,'retired game cannot be created';
+  bad:=false;begin perform public.party_action(e,'create',jsonb_build_object('kind',k,'rounds',5));exception when others then bad:=sqlerrm='Choose one of the current games';end;assert bad,'retired game cannot be created';
  end loop;
  foreach k in array array['rather'] loop
   perform set_config('request.jwt.claim.sub',a::text,true);
@@ -69,6 +69,6 @@ begin
  reset role;
  assert not has_function_privilege('authenticated','private.party_deal(private.party_rooms)','EXECUTE'),'dealer helper inaccessible';
  assert not has_function_privilege('authenticated','private.party_finish_turn(private.party_rooms)','EXECUTE'),'score helper inaccessible';
- assert (select count(*) from private.party_cards where active)=2066,'server catalogue matches device';
+ assert (select count(*) from private.party_cards where active)=2090,'server catalogue matches device';
 end $$;
 select 'PARTY_LIBRARY_DATABASE_REGRESSIONS_OK' result;

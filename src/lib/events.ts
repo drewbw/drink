@@ -370,10 +370,14 @@ export async function joinEventByCode(code: string) {
   return joined as Pick<DrinkEvent, 'title' | 'event_type' | 'starts_at' | 'join_code'> & { event_id: string };
 }
 
+/** New events have 5-character codes (e.g. K7QM4); older ones keep 8. */
 export function extractJoinCode(value: string) {
-  const direct = value.trim().toUpperCase();
-  const queryMatch = direct.match(/[?&]CODE=([A-Z0-9]{8})/);
+  const trimmed = value.trim();
+  const direct = trimmed.toUpperCase();
+  if (/^[A-Z0-9]{5}$|^[A-Z0-9]{8}$/.test(direct)) return direct;
+  const queryMatch = direct.match(/[?&]CODE=([A-Z0-9]{5}|[A-Z0-9]{8})(?:$|[^A-Z0-9])/);
   if (queryMatch) return queryMatch[1];
-  const codeMatch = direct.match(/(?:^|[^A-Z0-9])([A-Z0-9]{8})(?:$|[^A-Z0-9])/);
-  return codeMatch?.[1] ?? (direct.length === 8 ? direct : null);
+  // In pasted text, a code is written in capitals, so ordinary words ("event", "party") are never taken for one.
+  const codeMatch = trimmed.match(/(?:^|[^A-Za-z0-9])([A-Z0-9]{5}|[A-Z0-9]{8})(?:$|[^A-Za-z0-9])/);
+  return codeMatch?.[1] ?? null;
 }

@@ -1,10 +1,11 @@
 import { PARTY_CATALOGUE } from './partyCatalogue';
+import { HEIST_PICKS, tallyHeist } from './partyHeist';
 import { GAME_INFO, isAvailableGame, isBinaryGame, isPerformanceGame, normalisePartyAnswer, type GameKind } from './partyLibrary';
 export { GAME_INFO, type GameKind } from './partyLibrary';
 export type GamePack = 'light';
 export type GamePhase = 'lobby' | 'roles' | 'clues' | 'vote' | 'reveal' | 'finished' | 'perform-ready' | 'perform';
 export type PartyPlayer = { id: string; name: string; avatar?: string | null; score: number };
-export type PartyResult = { counts: Record<string, number>; winners: string[]; imposter?: string; word?: string; caught?: boolean; yes?: number; no?: number; skipped: number; matches?: { answer: string; players: string[] }[]; points?: number; performer?: string; passed?: number };
+export type PartyResult = { counts: Record<string, number>; winners: string[]; imposter?: string; word?: string; caught?: boolean; yes?: number; no?: number; skipped: number; matches?: { answer: string; players: string[] }[]; points?: number; performer?: string; passed?: number; cops?: string[]; picks?: Record<string, string>; guarded?: string[]; gains?: Record<string, number> };
 export type PartyRoom = {
   id: string; kind: GameKind; pack: GamePack; host: string; phase: GamePhase;
   round: number; rounds: number; players: PartyPlayer[]; prompt: string; category: string;
@@ -37,7 +38,7 @@ export function cleanPlayerNames(names: string[], minimum = 3) {
 }
 export function createLocalParty(kind: GameKind, pack: GamePack, names: string[], rounds: number, random = Math.random): LocalParty {
   if (!GAME_INFO[kind]) throw Error('Choose a supported game.');
-  if (!isAvailableGame(kind)) throw Error('Choose one of the six current games.');
+  if (!isAvailableGame(kind)) throw Error('Choose one of the current games.');
   if (pack !== 'light') throw Error('Choose a supported question pack.');
   if (!(isPerformanceGame(kind) ? [1,2,3] : [5,10,15]).includes(rounds)) throw Error(isPerformanceGame(kind) ? 'Choose 1, 2 or 3 turns each.' : 'Choose 5, 10 or 15 rounds.');
   const players = cleanPlayerNames(names,GAME_INFO[kind].min).map((name, i) => ({ id: `local-${i}`, name, score: 0 }));
@@ -89,13 +90,13 @@ export function tallyParty(kind: GameKind, players: PartyPlayer[], ballots: Reco
 export function submitLocalVote(room: LocalParty, player: string, vote: string): LocalParty {
   if (room.phase !== 'vote' || !room.players.some(p => p.id === player) || room.submitted.includes(player)) throw Error('This answer is already sealed.');
   vote=vote.trim().replace(/\s+/g,' ');
-  const valid=room.kind==='mindmeld'?vote.length>0&&Array.from(vote).length<=40&&!/[\u0000-\u001f]/.test(vote):room.kind==='never'?['yes','no','skip'].includes(vote):isBinaryGame(room.kind)?['a','b','skip'].includes(vote):vote==='skip'||room.players.some(p=>p.id===vote&&(room.kind!=='imposter'||p.id!==player));
+  const valid=room.kind==='heist'?vote==='skip'||HEIST_PICKS.includes(vote):room.kind==='mindmeld'?vote.length>0&&Array.from(vote).length<=40&&!/[\u0000-\u001f]/.test(vote):room.kind==='never'?['yes','no','skip'].includes(vote):isBinaryGame(room.kind)?['a','b','skip'].includes(vote):vote==='skip'||room.players.some(p=>p.id===vote&&(room.kind!=='imposter'||p.id!==player));
   if(!valid)throw Error('Choose a valid answer.');
   const ballots = { ...room.ballots, [player]: vote };
   const submitted = [...room.submitted, player];
   if (submitted.length < room.players.length) return { ...room, ballots, submitted, version: room.version + 1 };
-  const result = tallyParty(room.kind, room.players, ballots, room.secret);
-  const players=room.players.map(p=>({...p,score:p.score+(room.kind==='likely'?Number(result.winners.includes(ballots[p.id])):room.kind==='imposter'?(p.id===room.secret.imposter?(result.caught?0:2):(result.caught?1:0)):room.kind==='mindmeld'?Math.max(0,(result.matches?.find(group=>group.players.includes(p.id))?.players.length??1)-1):0)}));
+  const result: PartyResult = room.kind==='heist' ? tallyHeist(room.players, ballots, room.round) : tallyParty(room.kind, room.players, ballots, room.secret);
+  const players=room.players.map(p=>({...p,score:p.score+(room.kind==='heist'?(result.gains?.[p.id]??0):room.kind==='likely'?Number(result.winners.includes(ballots[p.id])):room.kind==='imposter'?(p.id===room.secret.imposter?(result.caught?0:2):(result.caught?1:0)):room.kind==='mindmeld'?Math.max(0,(result.matches?.find(group=>group.players.includes(p.id))?.players.length??1)-1):0)}));
   return { ...room, players, ballots:{}, submitted, result, phase: 'reveal', version: room.version + 1 };
 }
 function finishPerformance(room:LocalParty):LocalParty{

@@ -23,3 +23,7 @@ Each generation combined that direction with its own subject and palette:
 | `mindmeld.png` | Interlocking chrome and ivory speech bubbles with a lime sphere; periwinkle backdrop. |
 
 The original generated outputs are retained under the Codex image library for this chat (`01a15302-f8b7-7392-ae45-c4fd407bba08`). The files in this directory are the project deliverables and are the only paths referenced by the app.
+
+## Cops & Robbers
+
+`heist.png` is a stand-in drawn as vector art (shield, siren orb, coins and gem on a midnight-blue backdrop), not one of the generated 3D covers above. Replace it with a generation that follows the shared direction when one is available; keep the filename.

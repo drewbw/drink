@@ -56,7 +56,14 @@ function statusLabel(event: DrinkEvent, now: number) {
   return `Starts ${new Intl.DateTimeFormat('en-NZ', { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(event.starts_at))}`;
 }
 
-export function LiveEventCard({ event, onPress }: { event: DrinkEvent; onPress: () => void }) {
+/** The slim card's height, the same as the slim recap card's. */
+export const LIVE_CARD_SLIM = 72;
+
+/** slim: status and title only, at the slim recap card's height, for when Home is short of room while the recap is out.
+ *  tile: the same at half width, beside the recap card. */
+export function LiveEventCard({ event, onPress, size = 'full' }: { event: DrinkEvent; onPress: () => void; size?: 'full' | 'slim' | 'tile' }) {
+  const compact = size !== 'full';
+  const tile = size === 'tile';
   const ambient = useAmbientMotion();
   const reduced = useReducedMotion();
   const live = event.status === 'live';
@@ -151,7 +158,7 @@ export function LiveEventCard({ event, onPress }: { event: DrinkEvent; onPress: 
     onPressOut={() => press(false)}
     onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); onPress(); }}
   >
-    <Animated.View style={[styles.card, { transform: [{ scaleX: squishX }, { scaleY: squishY }] }]}>
+    <Animated.View style={[styles.card, compact && styles.cardCompact, { transform: [{ scaleX: squishX }, { scaleY: squishY }] }]}>
       <View style={styles.copy}>
         <View style={styles.statusRow}>
           {live ? <View style={styles.dotWrap}>
@@ -159,34 +166,40 @@ export function LiveEventCard({ event, onPress }: { event: DrinkEvent; onPress: 
             <View style={styles.dot} />
           </View> : null}
           <Text numberOfLines={1} style={[styles.status, live && styles.statusLive]}>{live ? 'LIVE' : status.toUpperCase()}</Text>
-          {meta ? <Text numberOfLines={1} style={styles.meta}>  ·  {meta}</Text> : null}
+          {meta && !tile ? <Text numberOfLines={1} style={styles.meta}>  ·  {meta}</Text> : null}
         </View>
-        <Text numberOfLines={1} style={styles.title}>{event.title}</Text>
-        <View style={styles.statsRow}>
+        <Text numberOfLines={tile ? 2 : 1} style={[styles.title, compact && styles.titleCompact, tile && styles.titleTile]}>{event.title}</Text>
+        {compact ? null : <View style={styles.statsRow}>
           {pill ? <Animated.View style={[styles.pill, { transform: [{ scale: pop }] }]}>
             {pill.busy ? <View style={styles.pillDot} /> : null}
             <Ionicons name={pill.icon} size={12} color={pill.busy ? colors.inverse : colors.onInk} />
             <Text numberOfLines={1} style={[styles.pillText, pill.busy && styles.pillTextBusy]}>{pill.label}</Text>
           </Animated.View> : null}
           {quiet.length ? <Text numberOfLines={1} style={styles.stats}>{quiet.join('  ·  ')}</Text> : null}
-        </View>
+        </View>}
       </View>
-      {faces.length ? <View style={styles.faces}>
+      {faces.length && !compact ? <View style={styles.faces}>
         {faces.slice(0, 3).map((face, index) => <View key={face.key} style={[styles.face, index > 0 && styles.faceOverlap, { zIndex: 3 - index }]}>
           <ProfileAvatar name={face.name} uri={face.uri} size={24} />
         </View>)}
       </View> : null}
-      <View style={styles.go}>
+      {tile ? null : <View style={[styles.go, compact && styles.goCompact]}>
         <Animated.View style={{ transform: [{ translateX: nudge.interpolate({ inputRange: [0, 1], outputRange: [0, 3] }) }] }}>
           <Ionicons name="chevron-forward" size={18} color={colors.ink} />
         </Animated.View>
-      </View>
+      </View>}
     </Animated.View>
   </SpringPressable>;
 }
 
 const styles = StyleSheet.create({
   card: { borderRadius: 22, backgroundColor: colors.ink, paddingLeft: 18, paddingRight: 14, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  // Matches the slim recap card beside it: same height and corners.
+  cardCompact: { height: LIVE_CARD_SLIM, borderRadius: 20, paddingLeft: 18, paddingRight: 14, paddingVertical: 0, gap: 10 },
+  titleCompact: { fontSize: 16, lineHeight: 21, letterSpacing: -.4 },
+  // Half width: no button, and a long name gets a second line instead of being cut short.
+  titleTile: { fontSize: 14, lineHeight: 18, letterSpacing: -.2, marginTop: 4 },
+  goCompact: { width: 32, height: 32, borderRadius: 16 },
   copy: { flex: 1, minWidth: 0 },
   statusRow: { flexDirection: 'row', alignItems: 'center', minHeight: 14 },
   dotWrap: { width: 7, height: 7, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
