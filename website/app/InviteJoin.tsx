@@ -252,7 +252,7 @@ export function InviteJoin({ token, appUrl }: { token: string; appUrl: string })
   }, [joined, preview?.event_id, preview?.access.removed, session?.user.id]);
 
   return <main className="invite-shell web-guest-shell">
-    <header className="site-header"><Brand /><div className="web-header-actions"><a className="quiet-link" href={handoffUrl} onClick={(event) => { if (!handoffReady) event.preventDefault(); }}>Open app</a><AppLink /></div></header>
+    <header className="site-header"><Brand /><div className="web-header-actions"><a className="quiet-link" href={handoffUrl} onClick={(event) => { if (!handoffReady) event.preventDefault(); }}>Open app</a></div></header>
     {!joined ? <section className="invite-panel invite-account-panel">
       <div className="invite-copy">
         <p className="eyebrow">{preview?.title ?? "YOU’RE INVITED"}</p>
