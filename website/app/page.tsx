@@ -2,7 +2,9 @@
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AppIcon, type AppIconName } from "./AppIcons";
+import { EventFeatures } from "./EventFeatures";
+import { Icon } from "./AppLink";
+import { NightArt } from "./NightArt";
 import Heatwave from "./Heatwave";
 import { GOOGLE_PLAY_URL } from "./PlayLink";
 import "./home.css";
@@ -24,11 +26,6 @@ function GooglePlayLogo() {
       <path fill="#FBBC04" d="m19.8 10.4 5.1 2.9c1.3.8 1.3 2.6 0 3.4l-5.1 2.9-4.4-4.6Z" />
     </svg>
   );
-}
-
-/** A feature's icon, as the app shows it: the glyph in a dark rounded square. */
-function FeatureIcon({ name, light = false }: { name: AppIconName; light?: boolean }) {
-  return <span className={`hm-icon${light ? " hm-icon-light" : ""}`}><AppIcon name={name} size={24} /></span>;
 }
 
 /** A number that climbs to its value once it scrolls into view (instantly with reduced motion). */
@@ -76,7 +73,7 @@ export default function Home() {
   if (invite) return <Suspense fallback={null}><InviteJoin token={invite.token} appUrl={invite.appUrl} /></Suspense>;
 
   return (
-    <main className="hm">
+    <main className="hm" id="top">
       <header className="hm-header">
         <Link className="hm-wordmark" href="/" aria-label="drink2 home">drink2</Link>
         <nav className="hm-nav" aria-label="Primary">
@@ -89,11 +86,11 @@ export default function Home() {
 
       <section className="hm-hero" aria-labelledby="hm-title">
         <div className="hm-hero-copy">
-          <h1 id="hm-title">The night, together.</h1>
-          <p className="hm-lead">Invite your people, keep the drinks flowing and hold on to the best moments. One app for the whole night.</p>
+          <h1 id="hm-title">Your party, on tap.</h1>
+          <p className="hm-lead">Build a drinks menu, share a QR code and let guests order from their phones.</p>
           <div className="hm-actions">
-            <a className="hm-button" href={GOOGLE_PLAY_URL} target="_blank" rel="noopener noreferrer"><GooglePlayLogo />Get the app</a>
-            <a className="hm-link" href="#how">How it works</a>
+            <a className="hm-button" href={GOOGLE_PLAY_URL} target="_blank" rel="noopener noreferrer"><GooglePlayLogo />Get it on Google Play</a>
+            <a className="hm-link" href="#how">How it works <Icon name="arrow" /></a>
           </div>
         </div>
       </section>
@@ -108,92 +105,91 @@ export default function Home() {
         <div className="hm-recap-copy">
           <p className="hm-recap-kicker">Live at the bar</p>
           <h2 id="hm-recap-title">Every drink,<br />live.</h2>
-          <p className="hm-recap-lead">Watch the night unfold as it happens: every order, every pour, and exactly how long the queue is.</p>
+          <p className="hm-recap-lead">See what’s been poured, what’s up next and how long guests are waiting.</p>
           <div className="hm-stats">
             <div><p className="hm-stat hm-lime"><Count to={86} /></p><p className="hm-stat-label">drinks poured</p></div>
             <div><p className="hm-stat hm-lavender"><Count to={4} suffix=" min" /></p><p className="hm-stat-label">average wait</p></div>
             <div><p className="hm-stat hm-cyan">11 PM</p><p className="hm-stat-label">busiest hour</p></div>
           </div>
-          <p className="hm-recap-note">An example night.</p>
+          <p className="hm-recap-note">Sample event data</p>
         </div>
       </section>
 
       <section className="hm-section" id="how" aria-labelledby="hm-how-title">
-        <p className="hm-eyebrow">How it works</p>
-        <h2 id="hm-how-title" className="hm-heading">Three steps to<br />a better night.</h2>
-        <div className="hm-steps">
-          <article className="hm-step">
-            <FeatureIcon name="qr-code-outline" />
-            <h3>Send the invite</h3>
-            <p>Create your event and share a link or a QR code. Guests are in within seconds.</p>
-          </article>
-          <article className="hm-step">
-            <FeatureIcon name="wine-outline" />
-            <h3>Order from your phone</h3>
-            <p>Guests pick a drink and it lands in the bar&apos;s queue, so the bartender always knows what&apos;s next.</p>
-          </article>
-          <article className="hm-step">
-            <FeatureIcon name="aperture-outline" />
-            <h3>Keep the moments</h3>
-            <p>Share photos through the night, then look back on it together with your recap.</p>
-          </article>
-        </div>
+        <h2 id="hm-how-title" className="hm-heading">How it works</h2>
+        <ol className="hm-steps">
+          <li className="hm-step">
+            <div className="hm-art"><NightArt kind="invite" /></div>
+            <h3>Invite your guests</h3>
+            <p>Create an event and share the invite link or QR code.</p>
+          </li>
+          <li className="hm-step">
+            <div className="hm-art"><NightArt kind="drink" /></div>
+            <h3>Take orders</h3>
+            <p>Guests pick a drink on their phones. Orders go straight to the bar.</p>
+          </li>
+          <li className="hm-step">
+            <div className="hm-art"><NightArt kind="camera" /></div>
+            <h3>Relive the party</h3>
+            <p>Share photos as you go, then look back at the recap together.</p>
+          </li>
+        </ol>
       </section>
 
       <section className="hm-section hm-guests" id="guests" aria-labelledby="hm-guests-title">
         <div className="hm-guests-copy">
-          <p className="hm-eyebrow">Join as a guest</p>
-          <h2 id="hm-guests-title" className="hm-heading">No app?<br />No problem.</h2>
-          <p className="hm-guests-lead">Guests can join right from their browser. Scan the QR code or tap the invite link, add your name, and order drinks straight to the bar. Nothing to download.</p>
-          <ul className="hm-guests-points">
-            <li><AppIcon name="checkmark-circle" size={24} />Join with just your name</li>
-            <li><AppIcon name="checkmark-circle" size={24} />Order from the bar&apos;s menu</li>
-            <li><AppIcon name="checkmark-circle" size={24} />Follow your drink as it&apos;s made</li>
-          </ul>
+          <h2 id="hm-guests-title" className="hm-heading">No app?<br /><span>No problem.
+              <svg aria-hidden="true" viewBox="0 0 420 38" preserveAspectRatio="none">
+                <path d="M3 27Q150 -6 407 8L415 15Q203 10 18 36Z" />
+              </svg>
+            </span></h2>
+          <p className="hm-guests-lead">Scan the QR code or tap your invite link to order right from your browser.</p>
         </div>
         <figure className="hm-guest-shot">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/guest-join.png" alt="The drink2 web page a guest sees after scanning an invite: Join on the web, with just their name." width={390} height={844} />
+          <div className="hm-phone" role="img" aria-label="Guest invitation with a Join on the web button and an option to sign in.">
+            <div className="hm-phone-bar">
+              <strong>drink2</strong>
+              <span>Get the app <Icon name="external" /></span>
+            </div>
+            <div className="hm-phone-content">
+              <small>Guest invitation</small>
+              <strong>You’re on<br />the list.</strong>
+              <p>Join and order drinks with just your name.</p>
+              <div>Join on the web <Icon name="arrow" /></div>
+              <span>Sign in with my account</span>
+            </div>
+          </div>
         </figure>
       </section>
 
-      <section className="hm-section hm-section-tight" aria-labelledby="hm-more-title">
-        <p className="hm-eyebrow">Everything for the night</p>
-        <h2 id="hm-more-title" className="hm-heading">Made for the people<br />behind the bar, too.</h2>
-        <div className="hm-tiles">
-          <article className="hm-tile hm-tile-dark">
-            <FeatureIcon name="glass-cocktail" light />
-            <h3>Mix</h3>
-            <p>Cocktail recipes matched to what&apos;s already on your shelf.</p>
-          </article>
-          <article className="hm-tile">
-            <FeatureIcon name="beer-outline" />
-            <h3>Bar stock</h3>
-            <p>Track what&apos;s left as you pour, with a heads-up before anything runs out.</p>
-          </article>
-          <article className="hm-tile">
-            <FeatureIcon name="aperture-outline" />
-            <h3>Moments</h3>
-            <p>Photos and videos from the night, shared with the people who were there.</p>
-          </article>
-          <article className="hm-tile">
-            <FeatureIcon name="dice-outline" />
-            <h3>Party games</h3>
-            <p>Games for the whole room, built right into your event.</p>
-          </article>
-        </div>
-      </section>
+      <EventFeatures />
 
       <section className="hm-download" id="download" aria-labelledby="hm-download-title">
-        <h2 id="hm-download-title">Make a night<br />of it.</h2>
-        <p>drink2 is coming soon to Google Play. Guests can already join any event from the web.</p>
-        <span className="hm-button hm-button-light" aria-disabled="true">Coming soon to Google Play</span>
+        <h2 id="hm-download-title">Make a night <em>of it.</em></h2>
+        <p>Guests can already join from their browser.</p>
+        <a className="hm-button hm-button-light" href={GOOGLE_PLAY_URL} target="_blank" rel="noopener noreferrer"><GooglePlayLogo />Get it on Google Play</a>
       </section>
 
       <footer className="hm-footer">
-        <Link className="hm-wordmark" href="/" aria-label="drink2 home">drink2</Link>
-        <nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
-        <p>© 2026 drink2</p>
+        <div className="hm-footer-links">
+          <nav aria-label="Explore drink2">
+            <a href="#how">How it works</a>
+            <a href="#guests">Join as a guest</a>
+            <a href="#features">Event features</a>
+            <a href="#live">Live bar</a>
+          </nav>
+          <a className="hm-up" href="#top" aria-label="Back to top"><Icon name="arrow" size={24} /></a>
+        </div>
+        <div className="hm-signature" role="img" aria-label="drink2">
+          <div className="hm-seal" aria-hidden="true"><NightArt kind="drink" /></div>
+        </div>
+        <div className="hm-footer-base">
+          <small>© 2026 drink2</small>
+          <nav aria-label="Legal">
+            <a href="/privacy">Privacy</a>
+            <a href="/terms">Terms</a>
+          </nav>
+        </div>
       </footer>
     </main>
   );

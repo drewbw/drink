@@ -17,11 +17,13 @@ test("renders the drink2 homepage", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   const html = await response.text();
-  assert.match(html, /<title>drink2 — The night, together.<\/title>/);
-  assert.match(html, /The night,/);
+  assert.match(html, /<title>drink2 — Your party, on tap\.<\/title>/);
+  assert.ok(html.includes('<h1 id="hm-title">Your party, on tap.</h1>'));
   assert.match(html, /Every drink,/);
   assert.match(html, /No app\?/);
   assert.match(html, /Google Play/);
+  assert.match(html, /href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.drink2\.mobile"[^>]*>.*?Get it on Google Play<\/a>/s);
+  assert.doesNotMatch(html, /coming soon/i);
   assert.match(html, /href="\/privacy"/);
   assert.match(html, /href="\/terms"/);
 });

@@ -5,7 +5,7 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 import { Brand } from "./Brand";
 import { WebEvent } from "./WebEvent";
-import { AppLink } from "./AppLink";
+import { AppLink, Icon } from "./AppLink";
 import "./web-guest.css";
 
 type Access = { role: string | null; restriction: "kicked" | "banned" | null; join_status: string | null; removed: boolean };
@@ -266,7 +266,7 @@ export function InviteJoin({ token, appUrl }: { token: string; appUrl: string })
         </> : (!session || session.user.is_anonymous) && !guestChosen ? <>
           <h1>Your people.<br />Your night.</h1>
           <p className="short-copy">Join and order drinks right here. All you need is your name.</p>
-          <button className="primary" type="button" onClick={chooseWebGuest}>Join on the web <span aria-hidden="true">→</span></button>
+          <button className="primary" type="button" onClick={chooseWebGuest}>Join on the web <Icon name="arrow" size={24} /></button>
           <div className="invite-choices"><button className="account-link" type="button" onClick={() => setAuthMode("signin")}>Sign in with my account</button></div>
         </> : session ? <>
           <h1>{busy ? "Joining the event." : "Your invitation."}</h1>
@@ -275,7 +275,7 @@ export function InviteJoin({ token, appUrl }: { token: string; appUrl: string })
           <h1>What should<br />we call you?</h1>
           <form className="join-form" onSubmit={enterGuest}>
             <label htmlFor="guest-name">Your name</label>
-            <div className="name-row"><input id="guest-name" autoCapitalize="words" autoComplete="name" maxLength={50} value={name} onChange={(event) => setName(event.target.value)} placeholder="Alex" /><button aria-label="Join event as a guest" disabled={busy || name.trim().length < 2} type="submit">{busy ? <span className="spinner" /> : "→"}</button></div>
+            <div className="name-row"><input id="guest-name" autoCapitalize="words" autoComplete="name" maxLength={50} value={name} onChange={(event) => setName(event.target.value)} placeholder="Alex" /><button aria-label="Join event as a guest" disabled={busy || name.trim().length < 2} type="submit">{busy ? <span className="spinner" /> : <Icon name="arrow" size={24} />}</button></div>
           </form>
           <button className="account-link" onClick={() => setAuthMode("signin")} type="button">Already have an account? Sign in</button>
           <p className="privacy-note">By joining, you agree to the <a href="/terms">terms</a> and <a href="/privacy">privacy policy</a>.</p>
