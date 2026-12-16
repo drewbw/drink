@@ -4,6 +4,7 @@ export const FLAG_ASSETS: Record<string, number> = {
   AU: require('../../assets/flags/au.png'),
   BR: require('../../assets/flags/br.png'),
   CA: require('../../assets/flags/ca.png'),
+  CH: require('../../assets/flags/ch.png'),
   CK: require('../../assets/flags/ck.png'),
   CL: require('../../assets/flags/cl.png'),
   CN: require('../../assets/flags/cn.png'),
@@ -36,5 +37,5 @@ export const FLAG_ASSETS: Record<string, number> = {
   ZA: require('../../assets/flags/za.png'),
 };
 export const FLAG_RATIOS: Record<string, number> = {
-  AR: 1.3333, AU: 1.3333, BR: 1.3333, CA: 1.3333, CK: 1.3333, CL: 1.3333, CN: 1.3333, DE: 1.3333, DK: 1.3333, ES: 1.3333, FJ: 1.3333, FR: 1.3333, GB: 1.3333, ID: 1.3333, IE: 1.3333, IN: 1.3333, IT: 1.3333, JP: 1.3333, KR: 1.3333, MX: 1.3333, MY: 1.3333, NL: 1.3333, NO: 1.3333, NZ: 1.3333, PH: 1.3333, PT: 1.3333, SE: 1.3333, SG: 1.3333, TH: 1.3333, TO: 1.3333, US: 1.3333, VN: 1.3333, WS: 1.3333, ZA: 1.3333,
+  AR: 1.3333, AU: 1.3333, BR: 1.3333, CA: 1.3333, CH: 1.3333, CK: 1.3333, CL: 1.3333, CN: 1.3333, DE: 1.3333, DK: 1.3333, ES: 1.3333, FJ: 1.3333, FR: 1.3333, GB: 1.3333, ID: 1.3333, IE: 1.3333, IN: 1.3333, IT: 1.3333, JP: 1.3333, KR: 1.3333, MX: 1.3333, MY: 1.3333, NL: 1.3333, NO: 1.3333, NZ: 1.3333, PH: 1.3333, PT: 1.3333, SE: 1.3333, SG: 1.3333, TH: 1.3333, TO: 1.3333, US: 1.3333, VN: 1.3333, WS: 1.3333, ZA: 1.3333,
 };

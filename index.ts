@@ -2,6 +2,8 @@ import { registerRootComponent } from 'expo';
 import * as SplashScreen from 'expo-splash-screen';
 
 import App from './App';
+// Registers the Cops & Robbers background location task. A task must be defined before the app renders.
+import './src/lib/chaseBackground';
 import { hideNativeSplash } from './src/components/BootScreen';
 
 // Hold the native splash until BootScreen (the same lockup, drawn in JS) has laid out; it hides it then. The timer

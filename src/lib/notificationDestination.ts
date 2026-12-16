@@ -5,6 +5,7 @@ export type NotificationDestination =
   | { screen: 'EventDetails'; eventId: string; openTab?: 'orders' | 'stock'; notificationRequestId?: string }
   | { screen: 'EventWrapped'; eventId: string }
   | { screen: 'CrashPad'; eventId: string }
+  | { screen: 'ChaseGame'; eventId: string }
   | { screen: 'DrinkRequest'; eventId: string; eventTitle: string; roundId: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,6 +35,7 @@ export function getNotificationDestination(data: Record<string, unknown>): Notif
   if (typeof eventId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventId)) return null;
   if (data.notificationKind === 'bartender-round' && typeof data.roundId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.roundId)) return { screen: 'DrinkRequest', eventId, roundId: data.roundId, eventTitle: typeof data.eventTitle === 'string' ? data.eventTitle.slice(0, 120) : 'Event bar' };
   if (String(data.notificationKind).startsWith('stay-') || data.screen === 'CrashPad') return { screen: 'CrashPad', eventId };
+  if (data.notificationKind === 'chase-alert' || data.screen === 'ChaseGame') return { screen: 'ChaseGame', eventId };
   if (data.notificationKind === 'event-ended' || data.screen === 'EventWrapped') return { screen: 'EventWrapped', eventId };
 
   if (data.notificationKind === 'stock-empty') return { screen: 'EventDetails', eventId, openTab: 'stock' };

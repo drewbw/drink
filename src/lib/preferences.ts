@@ -59,6 +59,7 @@ export function notificationEnabled(kind: unknown) {
   if (!current.push_enabled) return false;
   switch (kind) {
     case 'app-update': return true;
+    case 'chase-alert': return true;
     case 'referral': return true;
     case 'price-drop': return current.price_drops;
     case 'moment-post': return current.moment_posts;

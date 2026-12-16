@@ -219,7 +219,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       ] },
       { type: 'sub', text: 'Party games' },
       { type: 'p', text: 'Open **Games** from the Overview. Play **pass the phone** (no connection needed once you start) or open an **online lobby** that everyone joins from their own phone.' },
-      { type: 'p', text: 'Games include Most Likely To, Imposter, Heist, Never Have I Ever, Would You Rather, Hot Takes, Quickfire, Charades, Taboo and Mind Meld. Sip rules are optional, and you can skip any question. Cops & Robbers is a real-world chase played outside: robbers get a head start, cops get a location ping on a timer, and your location is only used while a chase is running.' },
+      { type: 'p', text: 'Games include Most Likely To, Imposter, Heist, Never Have I Ever, Would You Rather, Hot Takes, Quickfire, Charades, Taboo and Mind Meld. Sip rules are optional, and you can skip any question. Cops & Robbers is a real-world chase played outside: the host draws a boundary on the map, robbers get a head start, and cops get a location ping on a timer. A robber who spends 20 seconds outside the boundary is caught. Your location is only used while a chase is running, keeps updating with your phone locked, and stops when the chase ends.' },
       { type: 'sub', text: 'Event stats' },
       { type: 'p', text: 'The chart icon at the top of an event opens playful stats, like the sugar consumed and how tall a tower of cups would be. They’re estimates for fun, not a measure of what anyone drank.' },
     ],

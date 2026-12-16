@@ -37,8 +37,8 @@
 }
 .hm-hero::before {
   content: ""; position: absolute; inset: 0; z-index: -1;
-  background-image: linear-gradient(#1111 1px, transparent 1px),
-                    linear-gradient(90deg, #1111 1px, transparent 1px);
+  background-image: linear-gradient(rgb(17 17 17 / 4%) 1px, transparent 1px),
+                    linear-gradient(90deg, rgb(17 17 17 / 4%) 1px, transparent 1px);
   background-size: var(--cell) var(--cell);
   background-position: center;
   mask-image: linear-gradient(transparent, black 14%, black 90%, transparent);

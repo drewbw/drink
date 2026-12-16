@@ -9,7 +9,7 @@ export const COUNTRIES: Array<{ code: string; name: string }> = [
   { code: 'CK', name: 'Cook Islands' }, { code: 'CN', name: 'China' }, { code: 'JP', name: 'Japan' }, { code: 'KR', name: 'South Korea' },
   { code: 'SG', name: 'Singapore' }, { code: 'MY', name: 'Malaysia' }, { code: 'TH', name: 'Thailand' }, { code: 'VN', name: 'Vietnam' },
   { code: 'ID', name: 'Indonesia' }, { code: 'FR', name: 'France' }, { code: 'DE', name: 'Germany' }, { code: 'IT', name: 'Italy' },
-  { code: 'ES', name: 'Spain' }, { code: 'PT', name: 'Portugal' }, { code: 'NL', name: 'Netherlands' }, { code: 'SE', name: 'Sweden' },
+  { code: 'ES', name: 'Spain' }, { code: 'PT', name: 'Portugal' }, { code: 'NL', name: 'Netherlands' }, { code: 'CH', name: 'Switzerland' }, { code: 'SE', name: 'Sweden' },
   { code: 'NO', name: 'Norway' }, { code: 'DK', name: 'Denmark' }, { code: 'BR', name: 'Brazil' }, { code: 'MX', name: 'Mexico' },
   { code: 'AR', name: 'Argentina' }, { code: 'CL', name: 'Chile' },
 ];

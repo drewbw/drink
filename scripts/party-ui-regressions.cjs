@@ -97,13 +97,15 @@ module.exports=async({test,sourceModule,React,create,act,common,native,pause})=>
   const same=(actual,expected,message)=>assert.equal(JSON.stringify(actual),JSON.stringify(expected),message);
   const chaseDeps=(server,alerts,extra={})=>dependencies({
     '../lib/chaseApi':{getChaseSnapshot:async()=>server.snapshot(),chaseAction:async(_event,operation,payload)=>server.act(operation,payload)},
-    '../lib/chaseLocation':{useChaseLocation:()=>({access:'granted',fix:{lat:0,lng:0,accuracy:6,at:server.fixAt},heading:0,request:async()=>true})},
-    '../components/ChaseRadar':{ChaseRadar:'ChaseRadar'},'../lib/dialogs':{AppAlert:{alert:(...args)=>alerts.push(args)}},
+    '../lib/chaseLocation':{useChaseLocation:()=>({access:'granted',fix:{lat:0,lng:0,accuracy:6,at:server.fixAt},heading:0,precise:true,request:async()=>true})},
+    '../components/ChaseRadar':{ChaseRadar:'ChaseRadar'},'../components/ConfettiRain':{ConfettiRain:'ConfettiRain'},'../components/ChaseMap':{ChaseMap:'ChaseMap',chaseMapAvailable:()=>!!server.maps},'./ChaseMap':{ChaseMap:'ChaseMap',chaseMapAvailable:()=>!!server.maps},'../lib/motionPreferences':{useReducedMotion:()=>true},'../lib/chaseRadio':{RADIO_MAX_SECONDS:15,useChaseRadio:(...args)=>{server.radio=args;return{state:'idle',speaker:null,error:'',start:async()=>{},stop:async()=>{}};}},
+    '../lib/chaseBackground':{startChaseTracking:async tracking=>{(server.tracked??=[]).push(tracking);return true;},stopChaseTracking:async()=>{server.stopped=(server.stopped??0)+1;},setChaseScreenReporting(){}},'../lib/dialogs':{AppAlert:{alert:(...args)=>alerts.push(args)}},
     'expo-keep-awake':{activateKeepAwakeAsync:async()=>{},deactivateKeepAwake:async()=>{}},...extra});
   const mountChase=async deps=>{const {ChaseGameScreen}=sourceModule('src/screens/ChaseGameScreen.tsx',deps);let tree;await act(async()=>{tree=create(React.createElement(ChaseGameScreen,{navigation,route:{params:{eventId:'e',eventTitle:'Friday'}}}));});await act(async()=>{await pause(260);});return tree;};
   const chasePlayers=roles=>[['u0','Drew'],['u1','Olivia']].map(([id,name],i)=>({id,name,avatar:null,role:roles[i],caught_at:null,caught_by:null}));
   const chaseRoom=(over={})=>({id:'r1',host:'u0',phase:'lobby',head_start:300,ping_every:300,duration:1800,cops:1,recruit:true,players:chasePlayers([null,null]),started_at:null,hunt_at:null,ends_at:null,ended_at:null,outcome:null,version:1,role:null,ping_no:null,ping_at:null,next_ping_at:null,pings:[],reported_at:null,...over});
   const iso=ms=>new Date(Date.now()+ms).toISOString();
+  const payload_radius=calls=>calls.find(([operation])=>operation==='settings')?.[1]?.boundary?.radius;
   const liveRoom=(role,over={})=>chaseRoom({phase:'live',players:chasePlayers(role==='cop'?['cop','robber']:['robber','cop']),started_at:iso(-400000),hunt_at:iso(-100000),ends_at:iso(1700000),role,ping_no:0,ping_at:iso(-100000),next_ping_at:iso(200000),version:2,...over});
   await test('a chase runs from setup to lobby to a cop reading the ping and making the last catch',async()=>{
     const calls=[],alerts=[];let room=null;
@@ -113,27 +115,118 @@ module.exports=async({test,sourceModule,React,create,act,common,native,pause})=>
       if(operation==='caught')room={...room,phase:'finished',outcome:'cops',ended_at:new Date().toISOString(),version:3,pings:[],players:room.players.map(p=>p.id===payload.player?{...p,caught_at:new Date().toISOString(),caught_by:'u0'}:p)};
       return this.snapshot();}};
     const tree=await mountChase(chaseDeps(server,alerts));
-    let text=JSON.stringify(tree.toJSON());assert.ok(text.includes('Robbers get a head start'));assert.ok(text.includes('Cops get a ping'));
+    let text=JSON.stringify(tree.toJSON());assert.ok(text.includes('How to play'));assert.ok(text.includes('Hunt length'));
     await press(tree,'Open the lobby');await act(async()=>{await pause(20);});
-    same(calls[0],['create',{id:undefined,head_start:300,ping_every:300,duration:1800,cops:1,recruit:true}]);
+    same(calls[0],['create',{id:undefined,head_start:300,ping_every:300,duration:1800,cops:1,recruit:true,cop_pings:false,cop_ping_every:300,zone:true}]);
     text=JSON.stringify(tree.toJSON());assert.ok(text.includes('Waiting for the crew'));assert.ok(text.includes('Olivia'));
     await press(tree,'Start the chase · 1 cop, 1 robber');await act(async()=>{await pause(20);});
-    text=JSON.stringify(tree.toJSON());assert.ok(text.includes('on the run'));assert.ok(text.includes('110 m · north'),'the ping is read as a distance and direction from the cop');assert.ok(text.includes('Next ping in '));
+    text=JSON.stringify(tree.toJSON());assert.ok(text.includes('on the run'));assert.ok(text.includes('110 m · north'),'the ping is read as a distance and direction from the cop');assert.ok(text.includes('Next ping'));assert.ok(text.includes('Hunt ends'));
     const radar=tree.root.findAll(n=>n.type==='ChaseRadar')[0];assert.equal(radar.props.pings.length,1);same(radar.props.me.lat,0);
-    assert.ok(!calls.some(([operation])=>operation==='report'),'a cop never uploads a location');
+    assert.ok(calls.some(([operation])=>operation==='settings'&&payload_radius(calls)===250),'the first fix draws a 250 m boundary around the host');
+    assert.ok(calls.some(([operation])=>operation==='report'),'cops report too, so a robber can be warned when one is close');
     const mark=tree.root.findAll(n=>typeof n.type==='string'&&n.props.accessibilityLabel==='Mark Olivia as caught'&&typeof n.props.onPress==='function')[0];await act(async()=>mark.props.onPress());
     assert.equal(alerts.length,1);assert.match(alerts[0][1],/last robber/);assert.ok(!calls.some(([operation])=>operation==='caught'),'a catch is confirmed first');
     await act(async()=>{alerts[0][2].find(button=>button.text==='Caught').onPress();await pause(20);});
     same(calls.at(-1),['caught',{id:'r1',player:'u1'}]);
-    text=JSON.stringify(tree.toJSON());assert.ok(text.includes('Cops win.'));assert.ok(text.includes('You won'));assert.ok(text.includes('1 catch'));assert.ok(text.includes('Set up another chase'));
+    text=JSON.stringify(tree.toJSON());assert.ok(text.includes('Cops win'));assert.ok(text.includes('You won'));assert.ok(text.includes('Catches'));assert.ok(text.includes('To spare'));assert.ok(text.includes('Set up another chase'));
+    await act(async()=>tree.unmount());
+  });
+  await test('the hunt map shows the boundary and every pinged robber, and tracking runs in the background',async()=>{
+    const alerts=[];const boundary={lat:0,lng:0,radius:250};
+    let room=liveRoom('cop',{boundary,pings:[{id:'u1',lat:.001,lng:0,accuracy:8,seen_at:iso(-101000)}]});
+    const server={maps:true,fixAt:Date.now(),snapshot:()=>({user_id:'u0',title:'Friday',event_open:true,server_now:new Date().toISOString(),room}),act(){return this.snapshot();}};
+    const tree=await mountChase(chaseDeps(server,alerts));
+    assert.equal(tree.root.findAll(n=>n.type==='ChaseRadar').length,0,'the map replaces the radar');
+    const map=tree.root.findAll(n=>n.type==='ChaseMap')[0];same(map.props.boundary,boundary);assert.equal(map.props.pings.length,1);assert.equal(map.props.players.length,2);
+    assert.ok(JSON.stringify(tree.toJSON()).includes('out of date'),'an old position is called out');
+    assert.ok(JSON.stringify(tree.toJSON()).includes('Police radio'));same(server.radio,['e','r1',false,'cop'],'cops get their own channel');
+    same(server.tracked[0],{eventId:'e',roomId:'r1',endsAt:Date.parse(room.ends_at),boundary,robber:false,huntAt:Date.parse(room.hunt_at),zone:false,path:null});
+    room={...room,phase:'finished',outcome:'cops',ended_at:new Date().toISOString(),version:9,pings:[]};
+    await act(async()=>{await pause(5300);});assert.ok(server.stopped>=1,'tracking stops when the chase is over');
+    await act(async()=>tree.unmount());
+  });
+  await test('a robber outside the boundary gets a 20 second countdown and is told why they were caught',async()=>{
+    const calls=[],alerts=[];const boundary={lat:1,lng:1,radius:100};let room=liveRoom('robber',{boundary});
+    const server={maps:true,fixAt:Date.now(),snapshot:()=>({user_id:'u0',title:'Friday',event_open:true,server_now:new Date().toISOString(),room}),act(operation,payload){calls.push([operation,payload]);
+      if(operation==='report'&&calls.filter(([o])=>o==='report').length>=2)room={...room,role:'cop',version:5,players:room.players.map(p=>p.id==='u0'?{...p,caught_at:new Date().toISOString(),out:true}:p)};
+      return this.snapshot();}};
+    const tree=await mountChase(chaseDeps(server,alerts));
+    assert.ok(calls.filter(([o])=>o==='report').length>=2,'leaving the boundary is reported at once');
+    assert.equal(alerts.at(-1)[0],'Out of bounds');
+    assert.ok(JSON.stringify(tree.toJSON()).includes('Police radio'),'the line makes a recruit of them');
+    await act(async()=>tree.unmount());
+    room=liveRoom('robber',{boundary});calls.length=0;server.act=function(operation,payload){calls.push([operation,payload]);return this.snapshot();};
+    const second=await mountChase(chaseDeps(server,alerts));const text=JSON.stringify(second.toJSON());
+    assert.ok(text.includes('Out of bounds'));assert.ok(text.includes('0:20')||text.includes('0:19'));assert.ok(text.includes('Get back inside the boundary'));
+    same(second.root.findAll(n=>n.type==='ChaseMap')[0].props.boundary,boundary);
+    same(server.tracked.at(-1).robber,true);
+    await act(async()=>second.unmount());
+  });
+  await test('the host sets the boundary in the lobby and guests see it',async()=>{
+    const calls=[],alerts=[];let room=chaseRoom({boundary:{lat:0,lng:0,radius:250}});
+    const server={maps:true,fixAt:Date.now(),snapshot:()=>({user_id:'u0',title:'Friday',event_open:true,server_now:new Date().toISOString(),room}),act(operation,payload){calls.push([operation,payload]);if(payload.boundary)room={...room,boundary:payload.boundary.points?{lat:0,lng:0,radius:157,...payload.boundary}:payload.boundary};return this.snapshot();}};
+    let tree=await mountChase(chaseDeps(server,alerts));
+    assert.equal(calls.length,0,'a boundary that is already set is left alone');
+    const map=tree.root.findAll(n=>n.type==='ChaseMap')[0];same(map.props.boundary,{lat:0,lng:0,radius:250});
+    await act(async()=>{map.props.onPick({lat:.5,lng:.25});await pause(20);});same(calls.at(-1),['boundary',{id:'r1',boundary:{lat:.5,lng:.25,radius:250}}]);
+    const size=tree.root.findAll(n=>n.props.accessibilityLabel==='Boundary size'&&typeof n.props.onChange==='function')[0];
+    await act(async()=>{size.props.onChange('500');await pause(20);});same(calls.at(-1),['boundary',{id:'r1',boundary:{lat:.5,lng:.25,radius:500}}]);
+    await act(async()=>{size.props.onChange('0');await pause(20);});same(calls.at(-1)[1].boundary.radius,0);assert.ok(JSON.stringify(tree.toJSON()).includes('No boundary'));
+    // Drawing: corners are dropped on the map and nothing is saved until the shape is used.
+    const sizes=()=>tree.root.findAll(n=>n.props.accessibilityLabel==='Boundary size'&&typeof n.props.onChange==='function')[0];
+    const chaseMap=()=>tree.root.findAll(n=>n.type==='ChaseMap')[0];const before=calls.length;
+    await act(async()=>{sizes().props.onChange('draw');});same(chaseMap().props.draft,[]);
+    assert.equal(find(tree,'Use this boundary').props.disabled,true,'a shape needs three corners');
+    for(const at of [{lat:.001,lng:.001},{lat:.001,lng:-.001},{lat:-.001,lng:-.001},{lat:9,lng:9}])await act(async()=>{chaseMap().props.onPick(at);});
+    await press(tree,'Undo');assert.equal(chaseMap().props.draft.length,3);assert.equal(calls.length,before,'drawing is local until it is used');
+    await press(tree,'Use this boundary');await act(async()=>{await pause(20);});
+    same(calls.at(-1),['boundary',{id:'r1',boundary:{points:[{lat:.001,lng:.001},{lat:.001,lng:-.001},{lat:-.001,lng:-.001}]}}]);
+    assert.equal(chaseMap().props.draft,null);assert.ok(JSON.stringify(tree.toJSON()).includes('Drawn area'));assert.equal(sizes().props.value,'draw');
+    // The pen: the host hands it to a player.
+    await press(tree,'Let someone else draw it');const sheet=tree.root.findAll(n=>n.type==='NativeActionSheet'&&n.props.title==='Who draws the boundary?')[0];assert.ok(sheet.props.visible);assert.equal(sheet.props.actions[0].label,'Olivia');
+    await act(async()=>{sheet.props.actions[0].onPress();await pause(20);});same(calls.at(-1),['settings',{id:'r1',drawer:'u1'}]);
+    await act(async()=>tree.unmount());
+    room=chaseRoom({host:'u1',drawer:'u0',boundary:{lat:0,lng:0,radius:100}});calls.length=0;
+    tree=await mountChase(chaseDeps(server,alerts));assert.ok(JSON.stringify(tree.toJSON()).includes('You’re drawing it'));
+    assert.equal(typeof tree.root.findAll(n=>n.type==='ChaseMap')[0].props.onPick,'function','the player with the pen can move the boundary');
+    assert.equal(tree.root.findAll(n=>n.props.accessibilityLabel==='Boundary size').length,1);assert.ok(!find(tree,'Let someone else draw it'),'only the host hands the pen on');
+    await act(async()=>tree.unmount());
+    room=chaseRoom({host:'u1',boundary:{lat:0,lng:0,radius:100}});calls.length=0;
+    tree=await mountChase(chaseDeps(server,alerts));const guest=tree.root.findAll(n=>n.type==='ChaseMap')[0];
+    assert.equal(guest.props.onPick,undefined,'only the host moves the boundary');assert.equal(tree.root.findAll(n=>n.props.accessibilityLabel==='Boundary size').length,0);
+    assert.ok(JSON.stringify(tree.toJSON()).includes('Within 100 m'));assert.equal(calls.length,0);
+    await act(async()=>tree.unmount());
+  });
+  await test('the host can let robbers see the cops, and the timer for it only appears when that is on',async()=>{
+    const calls=[],alerts=[];let room=null;
+    const server={maps:true,fixAt:Date.now(),snapshot:()=>({user_id:'u0',title:'Friday',event_open:true,server_now:new Date().toISOString(),room}),act(operation,payload){calls.push([operation,payload]);if(operation==='create')room=chaseRoom({boundary:{lat:0,lng:0,radius:250},cop_pings:payload.cop_pings,cop_ping_every:payload.cop_ping_every});return this.snapshot();}};
+    let tree=await mountChase(chaseDeps(server,alerts,{'../components/LiquidSwitch':{LiquidSwitch:'LiquidSwitch'},'../components/LiquidSegmented':{LiquidSegmented:'LiquidSegmented'}}));
+    const toggle=()=>tree.root.findAll(n=>n.type==='LiquidSwitch'&&n.props.label==='Robbers see where the cops are')[0];
+    const timer=()=>tree.root.findAll(n=>n.type==='LiquidSegmented'&&n.props.accessibilityLabel==='Cops shown every')[0];
+    assert.equal(toggle().props.value,false);assert.equal(timer(),undefined,'no timer while the setting is off');
+    await act(async()=>toggle().props.onChange(true));assert.equal(timer().props.value,'300');
+    await act(async()=>timer().props.onChange('120'));
+    await press(tree,'Open the lobby');await act(async()=>{await pause(20);});
+    same(calls[0],['create',{id:undefined,head_start:300,ping_every:300,duration:1800,cops:1,recruit:true,cop_pings:true,cop_ping_every:120,zone:true}]);
+    assert.equal(toggle().props.value,true);assert.equal(timer().props.value,'120');
+    await act(async()=>{toggle().props.onChange(false);await pause(20);});same(calls.at(-1)[1].cop_pings,false);
+    await act(async()=>tree.unmount());
+    // On the run with the setting on: the cops are on the robber's map.
+    room=liveRoom('robber',{cop_pings:true,cop_ping_every:120,cop_fixes:[{id:'u1',lat:.001,lng:0,accuracy:8,seen_at:iso(-2000)}]});
+    tree=await mountChase(chaseDeps(server,alerts));const map=tree.root.findAll(n=>n.type==='ChaseMap')[0];
+    assert.equal(map.props.cops,true);assert.equal(map.props.pings.length,1);assert.equal(map.props.pings[0].id,'u1');
+    await act(async()=>tree.unmount());
+    room=liveRoom('robber',{cop_pings:false,cop_fixes:[]});tree=await mountChase(chaseDeps(server,alerts));
+    assert.equal(tree.root.findAll(n=>n.type==='ChaseMap')[0].props.pings,undefined,'and off the map when the setting is off');
     await act(async()=>tree.unmount());
   });
   await test('a robber reports their location, sees no radar and can turn themselves in',async()=>{
     const calls=[],alerts=[];let room=liveRoom('robber');
     const server={fixAt:Date.now(),snapshot:()=>({user_id:'u0',title:'Friday',event_open:true,server_now:new Date().toISOString(),room}),act(operation,payload){calls.push([operation,payload]);return this.snapshot();}};
     const tree=await mountChase(chaseDeps(server,alerts));
-    const text=JSON.stringify(tree.toJSON());assert.ok(text.includes('You’re on the run'));assert.ok(text.includes('Location live'));assert.ok(text.includes('1 of 1'));
+    const text=JSON.stringify(tree.toJSON());assert.ok(text.includes('You win in'));assert.ok(text.includes('Next ping'));assert.ok(text.includes(' still free'));
     assert.equal(tree.root.findAll(n=>n.type==='ChaseRadar').length,0,'robbers get no radar');
+    assert.ok(text.includes('Robber radio'));assert.ok(text.includes('No other robbers on the radio'));same(server.radio,['e','r1',false,'robber'],'a lone robber has nobody to radio');
     same(calls.filter(([operation])=>operation==='report'),[['report',{id:'r1',lat:0,lng:0,accuracy:6}]],'one report per new fix');
     await press(tree,'I’ve been caught');
     const sheet=tree.root.findAll(n=>n.type==='NativeActionSheet'&&n.props.title==='Who caught you?')[0];assert.ok(sheet.props.visible);assert.equal(sheet.props.actions[0].label,'Olivia');
@@ -144,7 +237,7 @@ module.exports=async({test,sourceModule,React,create,act,common,native,pause})=>
     const alerts=[];let room=liveRoom('cop',{hunt_at:iso(200000),ping_no:null,ping_at:null,next_ping_at:null});
     const server={fixAt:Date.now(),snapshot:()=>({user_id:'u0',title:'Friday',event_open:true,server_now:new Date().toISOString(),room}),act(){return this.snapshot();}};
     let tree=await mountChase(chaseDeps(server,alerts));
-    let text=JSON.stringify(tree.toJSON());assert.ok(text.includes('A cop'));assert.ok(text.includes('until you’re released'));assert.ok(text.includes('The cop: Drew'));assert.equal(tree.root.findAll(n=>n.type==='ChaseRadar').length,0);
+    let text=JSON.stringify(tree.toJSON());assert.ok(text.includes('A cop'));assert.ok(text.includes('until you’re released'));assert.ok(!text.includes('Stay where you are'),'the reveal carries no fine print');assert.equal(tree.root.findAll(n=>n.type==='ChaseRadar').length,0);
     await act(async()=>tree.unmount());
     room=liveRoom('robber',{hunt_at:iso(200000),ping_no:null,ping_at:null,next_ping_at:null});
     tree=await mountChase(chaseDeps(server,alerts));text=JSON.stringify(tree.toJSON());assert.ok(text.includes('A robber'));assert.ok(text.includes('until the cops are released'));

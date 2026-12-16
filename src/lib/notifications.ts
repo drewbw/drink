@@ -198,6 +198,17 @@ export async function showLocalDrinkNotification(title: string, body: string, ev
   });
 }
 
+/** A Cops & Robbers alert raised by this phone (out of bounds) while the chase screen is not the one showing it. */
+export async function showChaseAlert(title: string, body: string, eventId: string) {
+  if (!Notifications || !notificationEnabled('chase-alert')) return;
+  await configureNotificationChannels();
+  const audible = getPreferences().notification_sound;
+  await Notifications.scheduleNotificationAsync({
+    content: { title, body, sound: audible ? 'bell.wav' : false, data: { eventId, screen: 'ChaseGame', notificationKind: 'chase-alert' } },
+    trigger: Platform.OS === 'android' ? { channelId: audible ? BELL_CHANNEL : SILENT_CHANNEL } : null,
+  });
+}
+
 /** Bartender confirmation is an in-app effect; the guest receives a server-generated push. */
 export async function showDeliveredDrinkNotification(_drinkName: string, _eventId: string) { playSound('success'); }
 

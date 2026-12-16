@@ -498,6 +498,7 @@ function DrinkApp() {
     else if (pendingNotification.screen === 'PriceMarket') { if (isMarketEnabled()) navigationRef.navigate('PriceMarket', { productId: pendingNotification.productId, requestKey: Date.now() }); }
     else if (pendingNotification.screen === 'EventWrapped') navigationRef.navigate('EventWrapped', { eventId: pendingNotification.eventId });
     else if (pendingNotification.screen === 'CrashPad') navigationRef.navigate('CrashPad', { eventId: pendingNotification.eventId });
+    else if (pendingNotification.screen === 'ChaseGame') navigationRef.navigate('ChaseGame', { eventId: pendingNotification.eventId, eventTitle: '' });
     else if (pendingNotification.screen === 'DrinkRequest') navigationRef.navigate('DrinkRequest', { eventId: pendingNotification.eventId, eventTitle: pendingNotification.eventTitle, roundId: pendingNotification.roundId });
     else if (pendingNotification.screen === 'EventDetails') navigationRef.navigate('EventDetails', { eventId: pendingNotification.eventId, openTab: pendingNotification.openTab, notificationRequestId: pendingNotification.notificationRequestId });
     else navigationRef.navigate(pendingNotification.screen);

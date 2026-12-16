@@ -13,7 +13,8 @@
         "EXPO_PUBLIC_SUPABASE_URL": "https://aanlrvuwtmunkbmejoeg.supabase.co",
         "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_peC3YWZqVIEWev77cuN4xw_EcfjLn23",
         "EXPO_PUBLIC_GOOGLE_AUTH_WEB_CLIENT_ID": "481998175815-dc57apb7e8k0fmctb5lj2jm3k38smc8d.apps.googleusercontent.com",
-        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_aCeOGxFzEIxMcUFkAKjaaxDHsLN"
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_aCeOGxFzEIxMcUFkAKjaaxDHsLN",
+        "GOOGLE_MAPS_API_KEY": "AIzaSyDLavatVAGgNLCyzifJyBaj4fUq87zxuyg"
       }
     },
     "preview": {
@@ -25,7 +26,8 @@
         "EXPO_PUBLIC_SUPABASE_URL": "https://aanlrvuwtmunkbmejoeg.supabase.co",
         "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_peC3YWZqVIEWev77cuN4xw_EcfjLn23",
         "EXPO_PUBLIC_GOOGLE_AUTH_WEB_CLIENT_ID": "481998175815-dc57apb7e8k0fmctb5lj2jm3k38smc8d.apps.googleusercontent.com",
-        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_aCeOGxFzEIxMcUFkAKjaaxDHsLN"
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_aCeOGxFzEIxMcUFkAKjaaxDHsLN",
+        "GOOGLE_MAPS_API_KEY": "AIzaSyDLavatVAGgNLCyzifJyBaj4fUq87zxuyg"
       }
     },
     "production": {
@@ -40,7 +42,8 @@
         "EXPO_PUBLIC_SUPABASE_URL": "https://aanlrvuwtmunkbmejoeg.supabase.co",
         "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_peC3YWZqVIEWev77cuN4xw_EcfjLn23",
         "EXPO_PUBLIC_GOOGLE_AUTH_WEB_CLIENT_ID": "481998175815-dc57apb7e8k0fmctb5lj2jm3k38smc8d.apps.googleusercontent.com",
-        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_aCeOGxFzEIxMcUFkAKjaaxDHsLN"
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_aCeOGxFzEIxMcUFkAKjaaxDHsLN",
+        "GOOGLE_MAPS_API_KEY": "AIzaSyDLavatVAGgNLCyzifJyBaj4fUq87zxuyg"
       }
     }
   },

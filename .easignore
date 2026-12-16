@@ -45,3 +45,7 @@ website/
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+
+# Screen recordings and local preview output at the project root
+/*.mp4
+.preview-build/
