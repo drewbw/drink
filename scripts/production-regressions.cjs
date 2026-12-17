@@ -195,6 +195,19 @@ async function test(name, run) {
     assert.equal(valid.extra.firebaseConfigured, true);
     assert.equal(valid.android.googleServicesFile, './google-services.json');
   });
+  await test('Android never ships a media playback foreground service', async () => {
+    // Play Console demands a declaration (with a video) for every foreground service type in the manifest.
+    // expo-audio adds the media playback one unless told not to, and nothing here plays in the background.
+    const { expo } = require('../app.json');
+    const audio = expo.plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === 'expo-audio');
+    assert.equal(audio?.[1]?.enableBackgroundPlayback, false, 'expo-audio background playback stays off');
+    assert.notEqual(audio?.[1]?.enableBackgroundRecording, true, 'background recording would add a microphone foreground service');
+    assert.ok(expo.android.blockedPermissions.includes('android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'));
+    const withAudio = require('expo-audio/plugin/build/withAudio').default;
+    const declared = withAudio({ name: 'drink2', slug: 'drink2', android: { package: 'com.drink2.mobile' } }, audio[1]).android.permissions.join(' ');
+    assert.doesNotMatch(declared, /FOREGROUND_SERVICE/, 'the audio plugin adds no foreground service');
+    for (const file of ['src/lib/sounds.ts', 'src/lib/sendSound.ts', 'src/lib/chaseRadio.ts', 'src/lib/recapAudio.ts']) assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /shouldPlayInBackground:\s*true/, file);
+  });
   await test('order view and pins survive a new module/session and stay scoped to the account', async () => {
     const storage = new Map();
     const asyncStorage = { getItem: async (key) => storage.get(key) ?? null, setItem: async (key, value) => { storage.set(key, value); } };
