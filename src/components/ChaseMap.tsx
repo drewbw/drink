@@ -40,8 +40,10 @@ type Props = {
   height: number; me: (Fix & { accuracy?: number | null }) | null; boundary: ChaseBoundary | null;
   /** The closing zone: where the line is now, and where it is heading. Everything outside it is storm. */
   zone?: ChaseBoundary | null; nextZone?: ChaseBoundary | null;
-  /** The other side at their last ping. Each is drawn as their profile bubble, grey once the position is out of date. */
+  /** The other side at their last ping. Each is their picture on a barb whose tip is the spot, grey once the position is out of date. */
   pings?: ChasePing[]; players?: ChasePlayer[]; now?: number;
+  /** Your own side as they are now: the other cops for a cop, the other robbers for a robber. Drawn in your side's colour. */
+  mates?: ChasePing[];
   /** The bubbles are cops (seen by a robber) rather than robbers (seen by a cop). */
   cops?: boolean;
   /** A tap on the map: moving the boundary, or dropping the next corner of a drawing. */
@@ -98,9 +100,11 @@ const page = (key: string) => `<!doctype html><html><head><meta charset="utf-8">
 <style>${LEAFLET_CSS}
 html,body,#map{height:100%;margin:0;padding:0;background:#20261f;overflow:hidden}
 .leaflet-container{background:#20261f;outline:0;-webkit-tap-highlight-color:transparent}
-.av{width:44px;height:44px;border-radius:50%;box-sizing:border-box;border:4px solid #fff;background:#fff;overflow:hidden;display:flex;align-items:center;justify-content:center;font:600 16px -apple-system,Roboto,Helvetica,sans-serif;color:#11110F}
+.av{width:44px;height:44px;border-radius:50%;box-sizing:border-box;border:2px solid #fff;background:#fff;overflow:hidden;display:flex;align-items:center;justify-content:center;font:600 16px -apple-system,Roboto,Helvetica,sans-serif;color:#11110F}
 .av img{width:100%;height:100%;object-fit:cover;display:block}
 .av.stale img,.av.stale span{opacity:.38;filter:grayscale(1)}
+.pin{position:relative;width:44px;height:55px}
+.pin:after{content:'';position:absolute;left:50%;bottom:0;margin-left:-7px;border-left:7px solid transparent;border-right:7px solid transparent;border-top:13px solid currentColor}
 .me{width:20px;height:20px;border-radius:50%;background:#1673E6;border:3px solid #fff;box-sizing:border-box}
 .corner{width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid #11110F;box-sizing:border-box}
 </style></head><body><div id="map"></div><script>${LEAFLET_JS}</script><script>
@@ -112,11 +116,13 @@ html,body,#map{height:100%;margin:0;padding:0;background:#20261f;overflow:hidden
   document.addEventListener('touchstart',function(){finger=true;post({type:'touch',on:true})},{passive:true,capture:true});
   var lift=function(e){if(e.touches&&e.touches.length)return;finger=false;post({type:'touch',on:false})};
   document.addEventListener('touchend',lift,{passive:true,capture:true});document.addEventListener('touchcancel',lift,{passive:true,capture:true});
-  window.update=function(s){pending=s;if(engine)engine.update(s)};
+  var got=false,safe=function(f){try{f()}catch(e){post({type:'error',message:String(e)})}};
+  var sized=function(){var m=document.getElementById('map');return !!m&&m.clientWidth>0&&m.clientHeight>0};
+  window.update=function(s){got=true;pending=s;if(engine)engine.update(s)};
   window.fitNow=function(){if(engine)engine.fitNow()};
   var avatar=function(b){
     var inner=b.photo?'<img src="'+b.photo.replace(/"/g,'')+'">':'<span>'+b.initial.replace(/[<>&]/g,'')+'</span>';
-    return '<div class="av'+(b.stale?' stale':'')+'" style="border-color:'+b.ring+';'+(b.colour?'background:'+b.colour:'')+'">'+inner+'</div>';
+    return '<div class="pin" style="color:'+b.ring+'"><div class="av'+(b.stale?' stale':'')+'" style="border-color:'+b.ring+';'+(b.colour?'background:'+b.colour:'')+'">'+inner+'</div></div>';
   };
   var lookOf=function(b){return [b.ring,b.stale,b.photo,b.colour,b.initial].join('|')};
   var start=function(make,name){engine=make();post({type:'engine',name:name});if(pending)engine.update(pending)};
@@ -132,28 +138,35 @@ html,body,#map{height:100%;margin:0;padding:0;background:#20261f;overflow:hidden
     map.on('dragstart',function(){follow=false});
     map.on('zoomstart',function(){if(finger)follow=false});
     map.on('click',function(e){post({type:'pick',lat:e.latlng.lat,lng:e.latlng.lng})});
-    var fit=function(){if(!last)return;map.fitBounds(last.bounds,{animate:fitted,duration:last.slow?.9:.4,padding:[0,0]});fitted=true};
+    var wait=null,fit=function(){
+      if(!last)return;
+      if(!sized()){clearTimeout(wait);wait=setTimeout(fit,200);return}
+      map.invalidateSize();map.fitBounds(last.bounds,{animate:fitted,duration:last.slow?.9:.4,padding:[0,0]});fitted=true;
+    };
     var style=function(s){return{color:s.stroke,opacity:s.strokeOpacity,weight:s.width,stroke:s.width>0,fill:!!s.fill,fillColor:s.fill||'#000',fillOpacity:s.fillOpacity||0,interactive:false,lineJoin:'round'}};
-    var icon=function(html,size){return L.divIcon({className:'',iconSize:[size,size],iconAnchor:[size/2,size/2],html:html})};
-    window.addEventListener('resize',function(){map.invalidateSize()});
-    return {fitNow:function(){follow=true;fit()},update:function(s){
+    var icon=function(html,size,tall){return L.divIcon({className:'',iconSize:[size,tall||size],iconAnchor:[size/2,tall||size/2],html:html})};
+    return {fitNow:function(){follow=true;fit()},refit:function(){map.invalidateSize();if(follow)fit()},update:function(s){
+      // The framing comes first and every piece is drawn on its own: one shape or pin that will not draw must not
+      // cost the rest of the map.
+      if(s.fit){last=s.fit;if(s.fit.key!==frame){frame=s.fit.key;if(follow)safe(fit)}}
       drawn.clearLayers();
-      s.shapes.forEach(function(x){
+      s.shapes.forEach(function(x){safe(function(){
         (x.kind==='circle'?L.circle(x.at,Object.assign({radius:x.radius},style(x))):x.kind==='line'?L.polyline(x.at,style(x)):L.polygon(x.at,style(x))).addTo(drawn);
+      })});
+      s.corners.forEach(function(c){safe(function(){L.marker(c,{interactive:false,keyboard:false,icon:icon('<div class="corner"></div>',16)}).addTo(drawn)})});
+      safe(function(){
+        if(s.me){
+          if(s.me.accuracy>12)L.circle(s.me.at,{radius:s.me.accuracy,color:'#1673E6',weight:1,opacity:.5,fillColor:'#1673E6',fillOpacity:.12,interactive:false}).addTo(drawn);
+          if(!me)me=L.marker(s.me.at,{interactive:false,keyboard:false,zIndexOffset:500,icon:icon('<div class="me"></div>',20)}).addTo(map);else me.setLatLng(s.me.at);
+        }else if(me){map.removeLayer(me);me=null}
       });
-      s.corners.forEach(function(c){L.marker(c,{interactive:false,keyboard:false,icon:icon('<div class="corner"></div>',16)}).addTo(drawn)});
-      if(s.me){
-        if(s.me.accuracy>12)L.circle(s.me.at,{radius:s.me.accuracy,color:'#1673E6',weight:1,opacity:.5,fillColor:'#1673E6',fillOpacity:.12,interactive:false}).addTo(drawn);
-        if(!me)me=L.marker(s.me.at,{interactive:false,keyboard:false,zIndexOffset:500,icon:icon('<div class="me"></div>',20)}).addTo(map);else me.setLatLng(s.me.at);
-      }else if(me){map.removeLayer(me);me=null}
       var keep={};
-      s.bubbles.forEach(function(b){
+      s.bubbles.forEach(function(b){safe(function(){
         keep[b.id]=1;var look=lookOf(b),m=bubbles[b.id];
-        if(!m){m=bubbles[b.id]=L.marker(b.at,{interactive:false,keyboard:false,zIndexOffset:1000,icon:icon(avatar(b),44)}).addTo(map);m._look=look}
-        else{m.setLatLng(b.at);if(m._look!==look){m.setIcon(icon(avatar(b),44));m._look=look}}
-      });
+        if(!m){m=bubbles[b.id]=L.marker(b.at,{interactive:false,keyboard:false,zIndexOffset:1000,icon:icon(avatar(b),44,55)}).addTo(map);m._look=look}
+        else{m.setLatLng(b.at);if(m._look!==look){m.setIcon(icon(avatar(b),44,55));m._look=look}}
+      })});
       Object.keys(bubbles).forEach(function(id){if(!keep[id]){map.removeLayer(bubbles[id]);delete bubbles[id]}});
-      if(s.fit){last=s.fit;if(s.fit.key!==frame){frame=s.fit.key;if(follow)fit()}}
     }};
   }
 
@@ -166,36 +179,44 @@ html,body,#map{height:100%;margin:0;padding:0;background:#20261f;overflow:hidden
     map.addListener('zoom_changed',function(){if(finger)follow=false});
     map.addListener('click',function(e){if(e.latLng)post({type:'pick',lat:e.latLng.lat(),lng:e.latLng.lng()})});
     // A piece of HTML pinned to a spot on the map: the bubbles, your dot and the drawing's corners.
-    function Pin(at,html,size,z){this.at=new g.LatLng(at[0],at[1]);this.html=html;this.size=size;this.z=z;this.div=null;this.setMap(map)}
+    function Pin(at,html,size,z,tall){this.at=new g.LatLng(at[0],at[1]);this.html=html;this.size=size;this.tall=tall||0;this.z=z;this.div=null;this.setMap(map)}
     Pin.prototype=new g.OverlayView();
-    Pin.prototype.onAdd=function(){var d=this.div=document.createElement('div');d.style.cssText='position:absolute;pointer-events:none;width:'+this.size+'px;height:'+this.size+'px;z-index:'+this.z;d.innerHTML=this.html;this.getPanes().markerLayer.appendChild(d)};
-    Pin.prototype.draw=function(){var pr=this.getProjection();if(!pr||!this.div)return;var p=pr.fromLatLngToDivPixel(this.at);if(p){this.div.style.left=(p.x-this.size/2)+'px';this.div.style.top=(p.y-this.size/2)+'px'}};
+    Pin.prototype.onAdd=function(){var d=this.div=document.createElement('div');d.style.cssText='position:absolute;pointer-events:none;width:'+this.size+'px;height:'+(this.tall||this.size)+'px;z-index:'+this.z;d.innerHTML=this.html;this.getPanes().markerLayer.appendChild(d)};
+    Pin.prototype.draw=function(){var pr=this.getProjection();if(!pr||!this.div)return;var p=pr.fromLatLngToDivPixel(this.at);if(p){this.div.style.left=(p.x-this.size/2)+'px';this.div.style.top=(p.y-(this.tall||this.size/2))+'px'}};
     Pin.prototype.onRemove=function(){if(this.div&&this.div.parentNode)this.div.parentNode.removeChild(this.div);this.div=null};
     Pin.prototype.move=function(at){this.at=new g.LatLng(at[0],at[1]);this.draw()};
     Pin.prototype.paint=function(html){this.html=html;if(this.div)this.div.innerHTML=html};
     var style=function(s){return{strokeColor:s.stroke,strokeOpacity:s.width>0?s.strokeOpacity:0,strokeWeight:s.width,fillColor:s.fill||'#000000',fillOpacity:s.fill?s.fillOpacity||0:0,clickable:false,map:map}};
-    var fit=function(){if(!last)return;var b=last.bounds;map.fitBounds({south:b[0][0],west:b[0][1],north:b[1][0],east:b[1][1]},0)};
-    return {fitNow:function(){follow=true;fit()},update:function(s){
+    var wait=null,fit=function(){
+      if(!last)return;
+      if(!sized()){clearTimeout(wait);wait=setTimeout(fit,200);return}
+      var b=last.bounds;map.fitBounds({south:b[0][0],west:b[0][1],north:b[1][0],east:b[1][1]},0);
+    };
+    return {fitNow:function(){follow=true;fit()},refit:function(){if(follow)fit()},update:function(s){
+      // The framing comes first and every piece is drawn on its own: one shape or pin that will not draw must not
+      // cost the rest of the map.
+      if(s.fit){last=s.fit;if(s.fit.key!==frame){frame=s.fit.key;if(follow)safe(fit)}}
       drawn.forEach(function(x){x.setMap(null)});drawn=[];
-      s.shapes.forEach(function(x){
+      s.shapes.forEach(function(x){safe(function(){
         var o=style(x);
         if(x.kind==='circle'){o.center=pt(x.at);o.radius=x.radius;drawn.push(new g.Circle(o))}
         else if(x.kind==='line'){o.path=x.at.map(pt);drawn.push(new g.Polyline(o))}
         else{o.paths=typeof x.at[0][0]==='number'?x.at.map(pt):x.at.map(function(r){return r.map(pt)});drawn.push(new g.Polygon(o))}
+      })});
+      s.corners.forEach(function(c){safe(function(){drawn.push(new Pin(c,'<div class="corner"></div>',16,3))})});
+      safe(function(){
+        if(s.me){
+          if(s.me.accuracy>12)drawn.push(new g.Circle({center:pt(s.me.at),radius:s.me.accuracy,strokeColor:'#1673E6',strokeOpacity:.5,strokeWeight:1,fillColor:'#1673E6',fillOpacity:.12,clickable:false,map:map}));
+          if(!me)me=new Pin(s.me.at,'<div class="me"></div>',20,5);else me.move(s.me.at);
+        }else if(me){me.setMap(null);me=null}
       });
-      s.corners.forEach(function(c){drawn.push(new Pin(c,'<div class="corner"></div>',16,3))});
-      if(s.me){
-        if(s.me.accuracy>12)drawn.push(new g.Circle({center:pt(s.me.at),radius:s.me.accuracy,strokeColor:'#1673E6',strokeOpacity:.5,strokeWeight:1,fillColor:'#1673E6',fillOpacity:.12,clickable:false,map:map}));
-        if(!me)me=new Pin(s.me.at,'<div class="me"></div>',20,5);else me.move(s.me.at);
-      }else if(me){me.setMap(null);me=null}
       var keep={};
-      s.bubbles.forEach(function(b){
+      s.bubbles.forEach(function(b){safe(function(){
         keep[b.id]=1;var look=lookOf(b),m=bubbles[b.id];
-        if(!m){m=bubbles[b.id]=new Pin(b.at,avatar(b),44,10);m._look=look}
+        if(!m){m=bubbles[b.id]=new Pin(b.at,avatar(b),44,10,55);m._look=look}
         else{m.move(b.at);if(m._look!==look){m.paint(avatar(b));m._look=look}}
-      });
+      })});
       Object.keys(bubbles).forEach(function(id){if(!keep[id]){bubbles[id].setMap(null);delete bubbles[id]}});
-      if(s.fit){last=s.fit;if(s.fit.key!==frame){frame=s.fit.key;if(follow)fit()}}
     }};
   }
 
@@ -214,6 +235,10 @@ html,body,#map{height:100%;margin:0;padding:0;background:#20261f;overflow:hidden
     setTimeout(function(){if(!engine)fallback('slow')},9000);
   }
   post({type:'ready'});
+  // Ask until a scene lands: a 'ready' that was missed or dropped must not leave the map on the whole world.
+  var ask=setInterval(function(){if(got)clearInterval(ask);else post({type:'ready'})},700);
+  // Frame again when the map gets its size or changes it; a fit made into an empty box frames nothing.
+  window.addEventListener('resize',function(){if(engine&&engine.refit)engine.refit()});
 })();
 </script></body></html>`;
 
@@ -221,7 +246,7 @@ const PAGE = page(GOOGLE_KEY);
 
 export function ChaseMap(props: Props) { return <MapBoundary height={props.height}><Inner {...props} /></MapBoundary>; }
 
-function Inner({ height, me, boundary, zone = null, nextZone = null, pings = [], players = [], now = Date.now(), cops = false, onPick, draft = null, onTouching }: Props) {
+function Inner({ height, me, boundary, zone = null, nextZone = null, pings = [], mates = [], players = [], now = Date.now(), cops = false, onPick, draft = null, onTouching }: Props) {
   const WebView = loadWeb()!.WebView;
   const view = useRef<InstanceType<WebViewModule['WebView']> | null>(null);
   const [ready, setReady] = useState(false);
@@ -243,27 +268,33 @@ function Inner({ height, me, boundary, zone = null, nextZone = null, pings = [],
     if (safe && me && metresOutside(safe, { lat: me.lat, lng: me.lng, accuracy: 0 }) > 0) shapes.push({ kind: 'line', at: [ll(me), ll(nearestEdge(safe, me))], stroke: '#FFFFFF', strokeOpacity: 1, width: 3 });
     if (draft && draft.length >= 3) shapes.push({ kind: 'polygon', at: draft.map(ll), stroke: '#FFFFFF', strokeOpacity: 1, width: 3, fill: '#FFFFFF', fillOpacity: .16 });
     if (draft && draft.length === 2) shapes.push({ kind: 'line', at: draft.map(ll), stroke: '#FFFFFF', strokeOpacity: 1, width: 3 });
-    const bubbles = located.map<Bubble>(ping => {
+    const placed = (list: ChasePing[]) => list.filter((p): p is ChasePing & Fix => p.lat !== null && p.lng !== null);
+    const bubbles = [...placed(mates).map(ping => ({ ping, mate: true })), ...located.map(ping => ({ ping, mate: false }))].map<Bubble>(({ ping, mate }) => {
       const player = players.find(p => p.id === ping.id), stale = pingStale(ping, now), template = getAvatarTemplate(player?.avatar);
-      if (ping.accuracy && ping.accuracy > 12) shapes.push({ kind: 'circle', at: ll(ping), radius: ping.accuracy, stroke: '#FFFFFF', strokeOpacity: stale ? .5 : .9, width: 1, fill: stale ? STALE : cops ? CHASE_TINT.cop : CHASE_TINT.robber, fillOpacity: stale ? .25 : .4 });
       return {
-        id: ping.id, at: ll(ping), stale, ring: stale ? STALE : cops ? CHASE_TINT.cop : CHASE_TINT.robber,
+        id: ping.id, at: ll(ping), stale, ring: stale ? STALE : cops !== mate ? CHASE_TINT.cop : CHASE_TINT.robber,
         photo: !template && player?.avatar && /^https?:\/\//.test(player.avatar) ? player.avatar : null,
         colour: template?.color ?? null, initial: Array.from(player?.name?.trim() || '?')[0].toLocaleUpperCase(),
       };
     });
     // With a zone, the frame is the zone and you: it tightens as the zone closes, with the storm showing round the edge.
     const area = zone ?? boundary;
-    const bounds = boundsAround([...(area ? circleCorners(area) : []), ...(zone ? [] : located), ...(me ? [me] : [])], zone ? .0009 : .003);
+    // A position far outside the play area (a rough or plain wrong fix) is left out of the frame: one bad reading
+    // must never zoom the map out until the boundary is a speck.
+    const near = (at: Fix) => !area || metresOutside(boundary ?? area, { ...at, accuracy: 0 }) <= 0 || metresOutside(area, { ...at, accuracy: 0 }) <= Math.max(150, area.radius * 1.5);
+    const meNear = !!me && near(me);
+    const bounds = boundsAround([...(area ? circleCorners(area) : []), ...(zone ? [] : located.filter(near)), ...(me && meNear ? [me] : [])], zone ? .0009 : .003);
     // Reframe when what is drawn changes (a new ping, a moved boundary, the first fix), never on every step you take.
     // A closing zone reframes in steps of about a tenth of its size, not on every tick.
-    const key = `${boundary?.lat},${boundary?.lng},${boundary?.radius}|${zone ? Math.round(Math.log(Math.max(1, zone.radius)) / Math.log(1.1)) : ''}|${zone ? '' : located.map(p => `${p.id}:${p.lat},${p.lng}`).join(';')}|${me ? 1 : 0}`;
+    const key = `${boundary?.lat},${boundary?.lng},${boundary?.radius}|${zone ? Math.round(Math.log(Math.max(1, zone.radius)) / Math.log(1.1)) : ''}|${zone ? '' : located.map(p => `${p.id}:${p.lat},${p.lng}`).join(';')}|${meNear ? 1 : 0}`;
     return { shapes, corners: (draft ?? []).map(ll), bubbles, me: me ? { at: ll(me), accuracy: me.accuracy ?? 0 } : null, fit: bounds ? { key, bounds, slow: !!zone } : null };
-  }, [boundary, zone, nextZone, pings, players, now, cops, draft, me]);
+  }, [boundary, zone, nextZone, pings, mates, players, now, cops, draft, me]);
 
   // The same scene is not sent twice: the clock ticks every second, the map only hears when something moved.
   const json = useMemo(() => JSON.stringify(scene), [scene]);
-  useEffect(() => { if (ready) view.current?.injectJavaScript(`window.update(${json});true;`); }, [ready, json]);
+  const latest = useRef(json); latest.current = json;
+  const send = useCallback(() => view.current?.injectJavaScript(`window.update&&window.update(${latest.current});true;`), []);
+  useEffect(() => { if (ready) send(); }, [ready, json, send]);
   // No imagery after a while means no connection to it: say so instead of leaving a dark box.
   useEffect(() => { if (!ready || imagery !== 'loading') return; const timer = setTimeout(() => setImagery(current => current === 'loading' ? 'failed' : current), 12000); return () => clearTimeout(timer); }, [ready, imagery]);
 
@@ -272,18 +303,20 @@ function Inner({ height, me, boundary, zone = null, nextZone = null, pings = [],
   const onMessage = useCallback((event: { nativeEvent: { data: string } }) => {
     let message: { type?: string; lat?: number; lng?: number; on?: boolean; name?: string };
     try { message = JSON.parse(event.nativeEvent.data); } catch { return; }
-    if (message.type === 'ready') setReady(true);
+    // The page asks again until a scene lands, and again after any reload, so it is answered here and now rather
+    // than through state that a late load event could have reset.
+    if (message.type === 'ready') { setReady(true); send(); }
     else if (message.type === 'tiles') setImagery('shown');
     else if (message.type === 'engine') setEngine(message.name === 'google' ? 'google' : 'esri');
     else if (message.type === 'touch') touching.current?.(!!message.on);
     else if (message.type === 'pick' && typeof message.lat === 'number' && typeof message.lng === 'number') pick.current?.({ lat: message.lat, lng: message.lng });
-  }, []);
+  }, [send]);
 
   return <View style={[styles.frame, { height }]} onTouchStart={() => onTouching?.(true)} onTouchEnd={() => onTouching?.(false)} onTouchCancel={() => onTouching?.(false)}>
     <WebView ref={view} source={{ html: PAGE, baseUrl: 'https://localhost/' }} originWhitelist={['*']} style={styles.web} containerStyle={styles.web}
       javaScriptEnabled domStorageEnabled scrollEnabled={false} bounces={false} overScrollMode="never" nestedScrollEnabled setSupportMultipleWindows={false}
       showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} textZoom={100} cacheEnabled
-      onMessage={onMessage} onLoadStart={() => setReady(false)} />
+      onMessage={onMessage} />
     <Pressable accessibilityRole="button" accessibilityLabel="Fit the map to the chase" hitSlop={8} onPress={() => view.current?.injectJavaScript('window.fitNow&&window.fitNow();true;')} style={styles.fit}><Ionicons name="scan-outline" size={18} color={colors.ink} /></Pressable>
     {engine === 'esri' ? <View pointerEvents="none" style={styles.credit}><Text style={styles.creditText}>Imagery © Esri</Text></View> : null}
     {imagery === 'failed' ? <View pointerEvents="none" style={styles.notice}><Text style={styles.tipText}>Satellite imagery isn’t loading. Check your connection.</Text></View> : null}

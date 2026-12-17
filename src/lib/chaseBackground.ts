@@ -2,7 +2,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { chaseAction } from './chaseApi';
-import { metresOutside, OUT_GRACE_SECONDS, zoneAt, type ChaseBoundary, type ZonePath } from './chase';
+import { metresOutside, OUT_GRACE_SECONDS, zoneAt, type ChaseBoundary, type ZonePath, type ZoneSpeed, type ZoneStyle } from './chase';
 import { showChaseAlert } from './notifications';
 
 /**
@@ -16,7 +16,7 @@ const TASK = 'drink2-chase-location', KEY = 'drink2:chase-tracking';
 // Loaded with care: a build from before background tracking has no task manager, and must still start.
 let TaskManager: typeof import('expo-task-manager') | null = null;
 try { TaskManager = require('expo-task-manager') as typeof import('expo-task-manager'); } catch { /* The chase screen still reports while it is open. */ }
-export type ChaseTracking = { eventId: string; roomId: string; endsAt: number; boundary: ChaseBoundary | null; robber: boolean; /** Set when the boundary is a closing zone. */ huntAt?: number; zone?: boolean; path?: ZonePath | null };
+export type ChaseTracking = { eventId: string; roomId: string; endsAt: number; boundary: ChaseBoundary | null; robber: boolean; /** Set when the boundary is a closing zone. */ huntAt?: number; zone?: boolean; path?: ZonePath | null; speed?: ZoneSpeed; style?: ZoneStyle };
 
 let tracking: ChaseTracking | null | undefined;
 let screenReporting = false, sentAt = 0, warned = false;
@@ -38,7 +38,7 @@ async function onLocations(locations: Location.LocationObject[]) {
   if (!last) return;
   const fix = { lat: last.coords.latitude, lng: last.coords.longitude, accuracy: last.coords.accuracy ?? null };
   if (screenReporting && AppState.currentState === 'active') return;
-  const line = current.boundary && current.zone && current.huntAt ? zoneAt(current.boundary, current.huntAt, current.endsAt, Date.now(), current.path).current : current.boundary;
+  const line = current.boundary && current.zone && current.huntAt ? zoneAt(current.boundary, current.huntAt, current.endsAt, Date.now(), current.path, current.speed, current.style).current : current.boundary;
   const out = current.robber && !!line && metresOutside(line, fix) > 0;
   if (!out) warned = false;
   else if (!warned) { warned = true; void showChaseAlert('Out of bounds', `Get back inside the boundary within ${OUT_GRACE_SECONDS} seconds or you’re caught.`, current.eventId).catch(() => undefined); }

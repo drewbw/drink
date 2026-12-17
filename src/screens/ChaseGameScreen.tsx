@@ -26,9 +26,9 @@ import { useChaseLocation, type ChaseFix, type LocationAccess } from '../lib/cha
 import { setChaseScreenReporting, startChaseTracking, stopChaseTracking } from '../lib/chaseBackground';
 import { RADIO_MAX_SECONDS, useChaseRadio } from '../lib/chaseRadio';
 import {
-  BOUNDARY_RADII, CHASE_DEFAULTS, CHASE_RULES, CHASE_TINT, DEFAULT_BOUNDARY_RADIUS, DURATIONS, HEAD_STARTS, MAX_CORNERS, MIN_CORNERS, OUT_GRACE_SECONDS, PING_INTERVALS, activeBoundary, boundaryLabel, bearingDegrees, chaseResults, chaseStage, clock, compassPoint, copCount,
+  BOUNDARY_RADII, CHASE_DEFAULTS, CHASE_RULES, CHASE_TINT, DEFAULT_BOUNDARY_RADIUS, DURATIONS, HEAD_STARTS, MAX_CORNERS, MIN_CORNERS, OUT_GRACE_SECONDS, PING_INTERVALS, ZONE_SPEEDS, ZONE_STYLES, activeBoundary, boundaryLabel, bearingDegrees, chaseResults, chaseStage, clock, compassPoint, copCount,
   distanceMetres, formatDistance, freeRobbers, graceLeft, isHunter, metresOutside, minutesLabel, nextPingAt, pingStale, radiusLabel, roomZone, secondsUntil, settingsOf,
-  type ChaseBoundary, type ChasePlayer, type Fix, type ChaseRoom, type ChaseSettings, type ChaseSnapshot,
+  type ChaseBoundary, type ChasePlayer, type Fix, type ChaseRoom, type ChaseSettings, type ChaseSnapshot, type ZoneSpeed, type ZoneStyle,
 } from '../lib/chase';
 import { goBackSafely } from '../navigation/actions';
 import type { RootStackParamList } from '../navigation/types';
@@ -121,7 +121,7 @@ export function ChaseGameScreen({ navigation, route }: Props) {
   const boundary = room ? activeBoundary(room) : null;
   const boundaryRef = useRef<ChaseBoundary | null>(null);
   boundaryRef.current = boundary;
-  const huntAt = room?.hunt_at ? Date.parse(room.hunt_at) : 0, zoned = !!room?.zone, pathKey = JSON.stringify(room?.zone_path ?? null);
+  const huntAt = room?.hunt_at ? Date.parse(room.hunt_at) : 0, zoned = !!room?.zone, pathKey = JSON.stringify(room?.zone_path ?? null), zoneSpeed = room?.zone_speed ?? 'normal', zoneStyle = room?.zone_style ?? 'stages';
   const boundaryKey = boundary ? `${boundary.lat},${boundary.lng},${boundary.radius}` : '';
   // With the zone on, the line that counts is wherever it has closed to by now.
   const line = (room ? roomZone(room, serverNow)?.current : null) ?? boundary;
@@ -171,9 +171,9 @@ export function ChaseGameScreen({ navigation, route }: Props) {
   useEffect(() => {
     if (!reporting || !focused || !roomId || location.access !== 'granted') return;
     let current = true;
-    void startChaseTracking({ eventId, roomId, endsAt, boundary: boundaryRef.current, robber: running, huntAt, zone: zoned, path: room?.zone_path ?? null }).then(ok => { if (current && alive.current) setBackground(ok); });
+    void startChaseTracking({ eventId, roomId, endsAt, boundary: boundaryRef.current, robber: running, huntAt, zone: zoned, path: room?.zone_path ?? null, speed: zoneSpeed, style: zoneStyle }).then(ok => { if (current && alive.current) setBackground(ok); });
     return () => { current = false; };
-  }, [reporting, running, focused, roomId, endsAt, huntAt, zoned, pathKey, boundaryKey, location.access, eventId]);
+  }, [reporting, running, focused, roomId, endsAt, huntAt, zoned, pathKey, zoneSpeed, zoneStyle, boundaryKey, location.access, eventId]);
   // It stops when the chase is over for this player, not when the screen closes.
   const known = !!snapshot;
   useEffect(() => { if (known && !reporting) { setBackground(false); void stopChaseTracking(); } }, [known, reporting]);
@@ -286,7 +286,14 @@ function Rules({ value, onChange, disabled = false, boundary = true }: { value: 
         if (zone && !boundary) { AppAlert.alert('Draw a boundary first', 'The zone closes in on the boundary. Set one on the map, then switch the zone on.'); return; }
         onChange({ ...value, zone });
       }} />
+      {value.zone && boundary ? <View style={[g.setting, { paddingTop: 4, paddingBottom: 10 }]}>
+        <Text style={g.settingTitle}>Zone speed</Text>
+        <LiquidSegmented accessibilityLabel="Zone speed" disabled={disabled} height={52} fontSize={14} options={ZONE_SPEEDS.map(speed => ({ value: speed, label: speed === 'slow' ? 'Slow' : speed === 'fast' ? 'Fast' : 'Normal' }))} value={value.zone_speed} onChange={next => onChange({ ...value, zone_speed: next as ZoneSpeed })} />
+        <Text style={g.settingTitle}>Zone closes</Text>
+        <LiquidSegmented accessibilityLabel="How the zone closes" disabled={disabled} height={52} fontSize={14} options={ZONE_STYLES.map(style => ({ value: style, label: style === 'smooth' ? 'Smoothly' : 'In stages' }))} value={value.zone_style} onChange={next => onChange({ ...value, zone_style: next as ZoneStyle })} />
+      </View> : null}
       <LiquidSwitch label="Caught robbers join the cops" icon="people-outline" value={value.recruit} onChange={recruit => { if (!disabled) onChange({ ...value, recruit }); }} />
+      <LiquidSwitch label="Robbers see each other" icon="locate-outline" value={value.robber_mates} onChange={robber_mates => { if (!disabled) onChange({ ...value, robber_mates }); }} />
       <LiquidSwitch label="Robbers see where the cops are" icon="eye-outline" value={value.cop_pings} onChange={cop_pings => { if (!disabled) onChange({ ...value, cop_pings }); }} />
     </View>
     {value.cop_pings ? segment('Cops shown every', 'cop_ping_every', PING_INTERVALS) : null}
@@ -379,7 +386,7 @@ function Lobby({ room, me, busy, fix, onJoin, onAct }: { room: ChaseRoom; me: st
         : host ? <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${p.name} from the lobby`} hitSlop={6} onPress={() => onAct('remove', { player: p.id })} disabled={busy} style={g.remove}><Ionicons name="close" size={18} color={colors.ink} /></Pressable> : null}
     </View>)}</View>
     {joined ? <BoundaryField room={room} me={me} fix={fix} busy={busy} onAct={onAct} onTouching={setTouching} /> : null}
-    {host ? <View style={g.inset}><Rules value={settingsOf(room)} disabled={busy} boundary={!!activeBoundary(room)} onChange={next => onAct('settings', { head_start: next.head_start, ping_every: next.ping_every, duration: next.duration, cops: next.cops, recruit: next.recruit, cop_pings: next.cop_pings, cop_ping_every: next.cop_ping_every, zone: next.zone })} /></View>
+    {host ? <View style={g.inset}><Rules value={settingsOf(room)} disabled={busy} boundary={!!activeBoundary(room)} onChange={next => onAct('settings', { head_start: next.head_start, ping_every: next.ping_every, duration: next.duration, cops: next.cops, recruit: next.recruit, cop_pings: next.cop_pings, cop_ping_every: next.cop_ping_every, zone: next.zone, robber_mates: next.robber_mates, zone_speed: next.zone_speed, zone_style: next.zone_style })} /></View>
       : <View style={g.board}>
         <View style={[g.stats, { borderTopWidth: 0, paddingTop: 14, paddingBottom: 14 }]}>{([[minutesLabel(room.head_start), 'Head start'], [minutesLabel(room.ping_every), 'Ping every'], [minutesLabel(room.duration), 'Hunt']] as const).map(([value, label], index) => <View key={label} style={[g.stat, index > 0 && g.statDivided, index > 0 && { borderColor: colors.line }]}><Text style={g.statValue}>{value}</Text><Text style={[g.statLabel, { color: colors.muted }]}>{label}</Text></View>)}</View>
         <View style={g.boardRow}><Text style={g.boardName}>{[`${cops} ${cops === 1 ? 'cop' : 'cops'}`, room.recruit ? 'caught robbers join them' : null, room.zone && activeBoundary(room) ? 'shrinking zone' : null, room.cop_pings ? `cops shown every ${minutesLabel(room.cop_ping_every ?? 300)}` : null].filter(Boolean).join(' · ')}</Text></View>
@@ -475,7 +482,7 @@ function Hunt({ eventId, room, me, now, fix, heading, beyond, access, precise, h
   const name = (id: string | null) => room.players.find(p => p.id === id)?.name;
   const confirm = (p: ChasePlayer) => AppAlert.alert(`Caught ${p.name}?`, free.length === 1 ? 'That’s the last robber. The cops win.' : room.recruit ? `${p.name} joins the cops.` : `${p.name} is out of the chase.`, [{ text: 'Not yet', style: 'cancel' }, { text: 'Caught', onPress: () => onAct('caught', { player: p.id }) }]);
   return <ScrollView scrollEnabled={!touching} contentContainerStyle={g.panel} showsVerticalScrollIndicator={false}>
-    {mapped ? <ChaseMap height={Math.round(Math.min(460, Math.max(250, height * .42)))} me={fix} boundary={activeBoundary(room)} zone={zone?.current} nextZone={zone?.next} pings={room.pings} players={room.players} now={now} onTouching={setTouching} /> : null}
+    {mapped ? <ChaseMap height={Math.round(Math.min(460, Math.max(250, height * .42)))} me={fix} boundary={activeBoundary(room)} zone={zone?.current} nextZone={zone?.next} pings={room.pings} mates={room.mates} players={room.players} now={now} onTouching={setTouching} /> : null}
     <GameCard cop room={room} now={now} endLabel="Hunt ends" />
     {mapped ? null : <ChaseRadar size={Math.min(width - 56, 340)} me={fix} heading={heading} pings={room.pings} players={room.players} pingNo={room.ping_no} />}
     <LocationNote access={access} precise={precise} fix={fix} onFix={onFixLocation} forCop />
@@ -532,7 +539,7 @@ function Run({ eventId, me, room, now, fix, outLeft, background, access, precise
   const robbers = room.players.filter(p => p.role === 'robber'), free = freeRobbers(room), hunters = room.players.filter(p => isHunter(room, p));
   return <ScrollView scrollEnabled={!touching} contentContainerStyle={g.panel} showsVerticalScrollIndicator={false}>
     {outLeft !== null ? <OutOfBounds left={outLeft} /> : null}
-    {chaseMapAvailable() ? <ChaseMap height={Math.round(Math.min(460, Math.max(250, height * .42)))} me={fix} boundary={activeBoundary(room)} zone={zone?.current} nextZone={zone?.next} pings={room.cop_pings ? room.cop_fixes : undefined} players={room.players} now={now} cops onTouching={setTouching} /> : null}
+    {chaseMapAvailable() ? <ChaseMap height={Math.round(Math.min(460, Math.max(250, height * .42)))} me={fix} boundary={activeBoundary(room)} zone={zone?.current} nextZone={zone?.next} pings={room.cop_pings ? room.cop_fixes : undefined} mates={room.mates} players={room.players} now={now} cops onTouching={setTouching} /> : null}
     <GameCard cop={false} room={room} now={now} endLabel="You win in" />
     <LocationNote access={access} precise={precise} fix={fix} onFix={onFixLocation} />
     {background ? null : <View style={c.note}><Ionicons name="phone-portrait-outline" size={16} color={colors.ink} /><Text style={[s.hint, { flex: 1, color: colors.ink }]}>Keep this screen open or the cops see you as “no signal”.</Text></View>}

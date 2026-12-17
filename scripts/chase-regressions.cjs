@@ -92,6 +92,24 @@ check(result.robbers[0].survived === 600 && !result.robbers[0].escaped && result
   check(near(z.current.points[0].lat * 1e6, .001 * .125 * 1e6) && z.current.points.length === 3, 'a drawn boundary closes in on its centre, corner by corner');
   check(c.roomZone({ boundary: ring, zone: false, hunt_at: iso(h), ends_at: iso(e) }, h) === null && c.roomZone({ boundary: { ...ring, radius: 0 }, zone: true, hunt_at: iso(h), ends_at: iso(e) }, h) === null && c.roomZone({ boundary: ring, zone: true, hunt_at: null, ends_at: null }, h) === null, 'no zone when it is off, there is no boundary, or the chase has not started');
   check(c.metresOutside(c.zoneAt(ring, h, e, e).current, { lat: 0, lng: .0005, accuracy: 5 }) > 0 && c.metresOutside(ring, { lat: 0, lng: .0005, accuracy: 5 }) < 0, 'a spot that was inside is outside once the zone has closed');
+  // Speed and style. The defaults are the sums above; the pace is how many of the four stages fit in the hunt.
+  const same = (x, y) => near(x.current.radius, y.current.radius) && x.closing === y.closing && x.changeAt === y.changeAt;
+  check([h - 1, h + 100000, h + 300000, h + 900000, e].every(t => same(c.zoneAt(ring, h, e, t), c.zoneAt(ring, h, e, t, null, 'normal', 'stages'))), 'normal speed in stages is the zone as it always was');
+  z = c.zoneAt(ring, h, e, h + 800000, null, 'fast');
+  check(near(z.current.radius, 12.5) && z.next === null && !z.closing, 'fast, it is fully closed halfway through the hunt');
+  z = c.zoneAt(ring, h, e, h + 150000, null, 'fast');
+  check(z.closing && z.changeAt === h + 200000 && near(z.next.radius, 250 * .05 ** .25), 'and each stage takes half as long');
+  z = c.zoneAt(ring, h, e, e, null, 'slow');
+  check(near(z.current.radius, 250 * .05 ** .5) && z.next === null, 'slow, it gets through two of the four stages by the end');
+  z = c.zoneAt(ring, h, e, h + 300000, null, 'slow');
+  check(!z.closing && z.current.radius === 250 && z.changeAt === h + 400000, 'and holds twice as long before each move');
+  z = c.zoneAt(ring, h, e, h + 100000, null, 'normal', 'smooth');
+  check(z.closing && z.current.radius < 250 && z.current.radius > z.next.radius && z.changeAt === h + 400000, 'smooth, it is closing from the first second of the hunt');
+  check(near(c.zoneAt(ring, h, e, h + 200000, null, 'normal', 'smooth').current.radius, 250 + (250 * .05 ** .25 - 250) * .5), 'halfway through a stage it is halfway to the next line');
+  check(near(c.zoneAt(ring, h, e, e, null, 'normal', 'smooth').current.radius, 12.5) && near(c.zoneAt(ring, h, e, h + 800000, null, 'fast', 'smooth').current.radius, 12.5), 'and it ends on the same circle');
+  check(c.zoneAt(ring, h, e, h - 5000, null, 'normal', 'smooth').changeAt === h, 'before the hunt, a smooth zone starts closing as the cops are released');
+  z = c.roomZone({ boundary: ring, zone: true, zone_speed: 'fast', zone_style: 'smooth', hunt_at: iso(h), ends_at: iso(e) }, h + 800000);
+  check(near(z.current.radius, 12.5), 'a room hands its speed and style to the zone');
 }
 {
   const edge = c.nearestEdge({ lat: 0, lng: 0, radius: 100 }, { lat: 0, lng: .003 });

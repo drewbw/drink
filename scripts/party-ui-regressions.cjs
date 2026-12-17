@@ -117,7 +117,7 @@ module.exports=async({test,sourceModule,React,create,act,common,native,pause})=>
     const tree=await mountChase(chaseDeps(server,alerts));
     let text=JSON.stringify(tree.toJSON());assert.ok(text.includes('How to play'));assert.ok(text.includes('Hunt length'));
     await press(tree,'Open the lobby');await act(async()=>{await pause(20);});
-    same(calls[0],['create',{id:undefined,head_start:300,ping_every:300,duration:1800,cops:1,recruit:true,cop_pings:false,cop_ping_every:300,zone:true}]);
+    same(calls[0],['create',{id:undefined,head_start:300,ping_every:300,duration:1800,cops:1,recruit:true,cop_pings:false,cop_ping_every:300,zone:true,robber_mates:true,zone_speed:'normal',zone_style:'stages'}]);
     text=JSON.stringify(tree.toJSON());assert.ok(text.includes('Waiting for the crew'));assert.ok(text.includes('Olivia'));
     await press(tree,'Start the chase · 1 cop, 1 robber');await act(async()=>{await pause(20);});
     text=JSON.stringify(tree.toJSON());assert.ok(text.includes('on the run'));assert.ok(text.includes('110 m · north'),'the ping is read as a distance and direction from the cop');assert.ok(text.includes('Next ping'));assert.ok(text.includes('Hunt ends'));
@@ -140,7 +140,7 @@ module.exports=async({test,sourceModule,React,create,act,common,native,pause})=>
     const map=tree.root.findAll(n=>n.type==='ChaseMap')[0];same(map.props.boundary,boundary);assert.equal(map.props.pings.length,1);assert.equal(map.props.players.length,2);
     assert.ok(JSON.stringify(tree.toJSON()).includes('out of date'),'an old position is called out');
     assert.ok(JSON.stringify(tree.toJSON()).includes('Police radio'));same(server.radio,['e','r1',false,'cop'],'cops get their own channel');
-    same(server.tracked[0],{eventId:'e',roomId:'r1',endsAt:Date.parse(room.ends_at),boundary,robber:false,huntAt:Date.parse(room.hunt_at),zone:false,path:null});
+    same(server.tracked[0],{eventId:'e',roomId:'r1',endsAt:Date.parse(room.ends_at),boundary,robber:false,huntAt:Date.parse(room.hunt_at),zone:false,path:null,speed:'normal',style:'stages'});
     room={...room,phase:'finished',outcome:'cops',ended_at:new Date().toISOString(),version:9,pings:[]};
     await act(async()=>{await pause(5300);});assert.ok(server.stopped>=1,'tracking stops when the chase is over');
     await act(async()=>tree.unmount());
@@ -207,7 +207,7 @@ module.exports=async({test,sourceModule,React,create,act,common,native,pause})=>
     await act(async()=>toggle().props.onChange(true));assert.equal(timer().props.value,'300');
     await act(async()=>timer().props.onChange('120'));
     await press(tree,'Open the lobby');await act(async()=>{await pause(20);});
-    same(calls[0],['create',{id:undefined,head_start:300,ping_every:300,duration:1800,cops:1,recruit:true,cop_pings:true,cop_ping_every:120,zone:true}]);
+    same(calls[0],['create',{id:undefined,head_start:300,ping_every:300,duration:1800,cops:1,recruit:true,cop_pings:true,cop_ping_every:120,zone:true,robber_mates:true,zone_speed:'normal',zone_style:'stages'}]);
     assert.equal(toggle().props.value,true);assert.equal(timer().props.value,'120');
     await act(async()=>{toggle().props.onChange(false);await pause(20);});same(calls.at(-1)[1].cop_pings,false);
     await act(async()=>tree.unmount());

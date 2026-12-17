@@ -20,6 +20,10 @@ export type ChaseRoom = {
   boundary?: ChaseBoundary | null;
   /** Whether free robbers are shown where the cops are, and how often. Each cop as they were at the last cop ping. */
   cop_pings?: boolean; cop_ping_every?: number; cop_fixes?: ChasePing[]; next_cop_ping_at?: string | null;
+  /** Your own side as they are now, not held back to a ping: the other cops for a cop, the other free robbers for a robber when the host allows it. */
+  mates?: ChasePing[]; robber_mates?: boolean;
+  /** How fast the zone closes, and whether it does so in stages or without a pause. */
+  zone_speed?: ZoneSpeed; zone_style?: ZoneStyle;
   /** The boundary closes in on its centre in stages through the hunt. */
   zone?: boolean;
   /** Where the zone ends up at each stage, picked by the server when the chase starts. */
@@ -30,12 +34,12 @@ export type ChaseRoom = {
   out_since?: string | null;
 };
 export type ChaseSnapshot = { user_id: string; title: string; event_open: boolean; can_manage?: boolean; server_now?: string; room: ChaseRoom | null };
-export type ChaseSettings = Pick<ChaseRoom, 'head_start' | 'ping_every' | 'duration' | 'cops' | 'recruit'> & { cop_pings: boolean; cop_ping_every: number; zone: boolean };
+export type ChaseSettings = Pick<ChaseRoom, 'head_start' | 'ping_every' | 'duration' | 'cops' | 'recruit'> & { cop_pings: boolean; cop_ping_every: number; zone: boolean; robber_mates: boolean; zone_speed: ZoneSpeed; zone_style: ZoneStyle };
 export type Fix = { lat: number; lng: number };
 
-export const CHASE_DEFAULTS: ChaseSettings = { head_start: 300, ping_every: 300, duration: 1800, cops: 1, recruit: true, cop_pings: false, cop_ping_every: 300, zone: true };
+export const CHASE_DEFAULTS: ChaseSettings = { head_start: 300, ping_every: 300, duration: 1800, cops: 1, recruit: true, cop_pings: false, cop_ping_every: 300, zone: true, robber_mates: true, zone_speed: 'normal', zone_style: 'stages' };
 /** The rules of a room, with the defaults standing in for anything an older server does not send. */
-export const settingsOf = (room: ChaseRoom): ChaseSettings => ({ head_start: room.head_start, ping_every: room.ping_every, duration: room.duration, cops: room.cops, recruit: room.recruit, cop_pings: room.cop_pings ?? false, cop_ping_every: room.cop_ping_every ?? 300, zone: room.zone ?? false });
+export const settingsOf = (room: ChaseRoom): ChaseSettings => ({ head_start: room.head_start, ping_every: room.ping_every, duration: room.duration, cops: room.cops, recruit: room.recruit, cop_pings: room.cop_pings ?? false, cop_ping_every: room.cop_ping_every ?? 300, zone: room.zone ?? false, robber_mates: room.robber_mates ?? false, zone_speed: room.zone_speed ?? 'normal', zone_style: room.zone_style ?? 'stages' });
 export const HEAD_STARTS = [60, 120, 300, 600], PING_INTERVALS = [60, 120, 300, 600], DURATIONS = [900, 1800, 2700, 3600];
 export const CHASE_TINT = { cop: '#A9BCDD', robber: '#E9B8A6' } as const;
 export const CHASE_RULES = 'Badges are dealt at random. Robbers get a head start to run and hide. Once the cops are released, every cop sees on the map where each free robber was at the last ping, and a fresh ping lands on a timer. Tag a robber to catch them: either of you can mark it. A robber who stays outside the boundary for 20 seconds is caught. With the zone on, the boundary closes in on its centre in stages through the hunt, so everyone ends up in the middle. Cops win by catching everyone; robbers win if anyone is still free when the clock runs out. Play on foot, stay off roads and private property. Your location keeps updating with the phone locked, and stops when the chase ends.';
@@ -104,28 +108,39 @@ const placed = (b: ChaseBoundary, scale: number, offset: Fix): ChaseBoundary => 
   lat: b.lat + offset.lat, lng: b.lng + offset.lng, radius: b.radius * scale,
   ...(b.points?.length ? { points: b.points.map(p => ({ lat: b.lat + offset.lat + (p.lat - b.lat) * scale, lng: b.lng + offset.lng + (p.lng - b.lng) * scale })) } : {}),
 });
+/** How fast the zone closes: half the stages by the end of the hunt, all of them, or all of them by halfway. */
+export type ZoneSpeed = 'slow' | 'normal' | 'fast';
+/** In stages it holds, then closes; smooth, it never stops closing. */
+export type ZoneStyle = 'stages' | 'smooth';
+export const ZONE_SPEEDS: ZoneSpeed[] = ['slow', 'normal', 'fast'], ZONE_STYLES: ZoneStyle[] = ['stages', 'smooth'];
+export const ZONE_PACE: Record<ZoneSpeed, number> = { slow: .5, normal: 1, fast: 2 };
 /**
- * Each stage holds for its first half, then slides and shrinks in a straight line to the next zone. The path puts each
- * zone somewhere random inside the one before; without one (an older chase) it closes on the centre.
+ * In stages, each stage holds for its first half, then slides and shrinks in a straight line to the next zone; smooth,
+ * it slides the whole time. The path puts each zone somewhere random inside the one before; without one (an older
+ * chase) it closes on the centre. The speed sets how many of the stages fit in the hunt.
  */
-export function zoneAt(boundary: ChaseBoundary, huntAt: number, endsAt: number, now: number, path?: ZonePath | null): ChaseZone {
-  const final = Math.min(1, ZONE_FINAL_RADIUS / boundary.radius), span = endsAt - huntAt, stage = span / ZONE_STAGES;
+export function zoneAt(boundary: ChaseBoundary, huntAt: number, endsAt: number, now: number, path?: ZonePath | null, speed: ZoneSpeed = 'normal', style: ZoneStyle = 'stages'): ChaseZone {
+  const final = Math.min(1, ZONE_FINAL_RADIUS / boundary.radius), span = endsAt - huntAt;
   const route = path?.length === ZONE_STAGES + 1 ? path : null, none = { lat: 0, lng: 0 };
   const scale = (k: number) => final ** (k / ZONE_STAGES), offset = (k: number) => route?.[k] ?? none;
   const between = (k: number, e: number) => placed(boundary, scale(k) + (scale(k + 1) - scale(k)) * e, {
     lat: offset(k).lat + (offset(k + 1).lat - offset(k).lat) * e, lng: offset(k).lng + (offset(k + 1).lng - offset(k).lng) * e,
   });
   const at = (k: number) => placed(boundary, scale(k), offset(k));
-  if (!(span > 0) || now < huntAt) return { current: boundary, next: at(1), closing: false, changeAt: huntAt + stage / 2 };
-  const p = Math.min(1, (now - huntAt) / span);
-  if (p >= 1) return { current: at(ZONE_STAGES), next: null, closing: false, changeAt: endsAt };
-  const k = Math.min(ZONE_STAGES - 1, Math.floor(p * ZONE_STAGES)), q = p * ZONE_STAGES - k, closing = q >= .5;
-  return { current: between(k, Math.max(0, q - .5) * 2), next: at(k + 1), closing, changeAt: huntAt + stage * (closing ? k + 1 : k + .5) };
+  // The pace is how many of the four stages fit in the hunt: two when slow, all four, or all four in the first half.
+  const stages = ZONE_STAGES * (ZONE_PACE[speed] ?? 1), last = Math.min(ZONE_STAGES, stages), smooth = style === 'smooth';
+  /** When the zone is `g` stages in. */
+  const when = (g: number) => huntAt + span * g / stages;
+  if (!(span > 0) || now < huntAt) return { current: boundary, next: at(1), closing: false, changeAt: smooth ? huntAt : when(.5) };
+  const g = Math.min(1, (now - huntAt) / span) * stages;
+  if (now >= endsAt || g >= last) return { current: at(last), next: null, closing: false, changeAt: endsAt };
+  const k = Math.min(ZONE_STAGES - 1, Math.floor(g)), q = g - k, closing = smooth || q >= .5;
+  return { current: between(k, smooth ? q : Math.max(0, q - .5) * 2), next: at(k + 1), closing, changeAt: when(closing ? k + 1 : k + .5) };
 }
 /** The zone for a room, or null when it has none (switched off, no boundary, or the chase has not started). */
-export function roomZone(room: Pick<ChaseRoom, 'boundary' | 'zone' | 'zone_path' | 'hunt_at' | 'ends_at'>, now: number) {
+export function roomZone(room: Pick<ChaseRoom, 'boundary' | 'zone' | 'zone_path' | 'zone_speed' | 'zone_style' | 'hunt_at' | 'ends_at'>, now: number) {
   const boundary = activeBoundary(room);
-  return boundary && room.zone && room.hunt_at && room.ends_at ? zoneAt(boundary, Date.parse(room.hunt_at), Date.parse(room.ends_at), now, room.zone_path) : null;
+  return boundary && room.zone && room.hunt_at && room.ends_at ? zoneAt(boundary, Date.parse(room.hunt_at), Date.parse(room.ends_at), now, room.zone_path, room.zone_speed ?? 'normal', room.zone_style ?? 'stages') : null;
 }
 /** Metres past the line; zero or less is inside. A fix gets the benefit of its own uncertainty, up to 25 m, as on the server. */
 export function metresOutside(boundary: ChaseBoundary, fix: Fix & { accuracy?: number | null }) {

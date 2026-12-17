@@ -8,7 +8,7 @@ function parse(data: unknown): ChaseSnapshot {
   if (!value?.user_id || (value.room && !Array.isArray(value.room.players))) throw Error('The chase could not be loaded. Please try again.');
   if (value.room && !Array.isArray(value.room.pings)) value.room.pings = [];
   // A server from before boundaries simply has none.
-  if (value.room) { value.room.boundary ??= null; value.room.out_since ??= null; value.room.drawer ??= null; value.room.cop_pings ??= false; value.room.cop_ping_every ??= 300; value.room.zone ??= false; value.room.zone_path ??= null; if (!Array.isArray(value.room.cop_fixes)) value.room.cop_fixes = []; }
+  if (value.room) { value.room.boundary ??= null; value.room.out_since ??= null; value.room.drawer ??= null; value.room.cop_pings ??= false; value.room.cop_ping_every ??= 300; value.room.zone ??= false; value.room.zone_speed ??= 'normal'; value.room.zone_style ??= 'stages'; value.room.robber_mates ??= false; value.room.zone_path ??= null; if (!Array.isArray(value.room.cop_fixes)) value.room.cop_fixes = []; if (!Array.isArray(value.room.mates)) value.room.mates = []; }
   return value;
 }
 export async function getChaseSnapshot(eventId: string) {
