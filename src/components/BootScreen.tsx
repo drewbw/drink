@@ -60,7 +60,11 @@ export function hideNativeSplash() {
   try { SplashScreen.hide(); } catch { /* no native splash module */ }
 }
 
-/** The JS continuation of the native splash: same background, same lockup, same place. */
+// The launch screens show the wordmark alone, at the size and centre it has inside the full lockup: assets/splash-icon.png
+// is this same outline, 512/7683.2 of the lockup's units per pixel on its 1024px canvas, centred.
+const BOOT_WORDMARK_HEIGHT = (WIDTH * WORDMARK_BOX.height) / VIEW_WIDTH;
+
+/** The JS continuation of the native splash: same background, same wordmark, same place. */
 export function BootScreen() {
   // Only a slow start earns a spinner; a normal launch is the lockup alone, exactly like the native splash.
   const [slow, setSlow] = useState(false);
@@ -69,7 +73,7 @@ export function BootScreen() {
     // The native splash stays up until this identical screen has laid out, so the hand-off is invisible.
     <View style={styles.screen} onLayout={hideNativeSplash}>
       <StatusBar style="dark" />
-      <BootLockup />
+      <BrandWordmark height={BOOT_WORDMARK_HEIGHT} />
       {slow ? <ActivityIndicator color={colors.faint} size="small" style={styles.spinner} /> : null}
     </View>
   );

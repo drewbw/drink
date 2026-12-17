@@ -183,6 +183,8 @@ function EventDetailsContent({ navigation, route }: Props) {
   }, [returnHome]));
   const [event, setEvent] = useState<DrinkEvent | null>(null);
   const [people, setPeople] = useState<DashboardPerson[]>([]);
+  // Who ordered, by face: the bar's tickets show each guest's profile photo.
+  const avatarByUser = useMemo(() => new Map(people.filter((person) => person.user_id).map((person) => [person.user_id as string, person.avatar_url ?? null])), [people]);
   const [bartenderStats, setBartenderStats] = useState<BartenderStat[]>([]);
   const [dashboard, setDashboard] = useState<EventDashboard | null>(null);
   const [invites, setInvites] = useState<EventInvite[]>([]);
@@ -721,7 +723,7 @@ function EventDetailsContent({ navigation, route }: Props) {
 
       <View style={styles.eventBody}>
       <TabBar onChange={setTab} tab={tab} tabs={tabs} />
-      </View></View>} refreshing={refreshing} onRefresh={() => void refresh()} runnerMode={runnerMode} onRunner={() => setRunnerMode((value) => !value)} currentUserId={currentUserId} dashboard={dashboard} event={event} onBar={openBar} onPickup={pickup} onUndo={takeBack} onCancel={confirmCancel} onComplete={complete} onManual={() => setManualOpen(true)} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onServeEnd={serveEnd} onServeStart={serveStart} requests={requests}>
+      </View></View>} refreshing={refreshing} onRefresh={() => void refresh()} runnerMode={runnerMode} onRunner={() => setRunnerMode((value) => !value)} currentUserId={currentUserId} avatars={avatarByUser} dashboard={dashboard} event={event} onBar={openBar} onPickup={pickup} onUndo={takeBack} onCancel={confirmCancel} onComplete={complete} onManual={() => setManualOpen(true)} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onServeEnd={serveEnd} onServeStart={serveStart} requests={requests}>
         <Entrance key={`${tab}-${route.params.galleryRefreshKey ?? 0}`} distance={12} duration={330}>
         {tab === 'overview' ? <OverviewTab onGames={() => navigation.navigate('PartyGames', { eventId: event.id, eventTitle: event.title })} onPerson={openPerson} onKick={kickPerson} currentUserId={currentUserId} bartenders={bartenderStats} canEnd={dashboard.can_manage || alone} dashboard={dashboard} ending={ending} event={event} hasStockedAlcohol={hasStockedAlcohol} incoming={incoming} delivered={delivered} isOwner={event.owner_id === currentUserId} leaving={leaving} nudged={Boolean(incoming && nudgedId === incoming.request_id)} nudging={nudging} onBarTab={() => setTab('stock')} onCancelOrder={() => { if (incoming) confirmCancel(incoming.request_id); }} onEnd={confirmEnd} onGallery={() => setTab('gallery')} onLeave={confirmLeave} onNudge={() => { if (incoming) void nudge(incoming.request_id); }} onOrders={() => setTab('orders')} onRequest={() => navigation.navigate('DrinkRequest', { eventId: event.id, eventTitle: event.title, fullMenu: event.guests_can_order_anything })} onVoice={voiceReady ? () => setVoiceOpen(true) : undefined} onTop={() => setTab('top')} onWrapped={() => navigation.navigate('EventWrapped', { eventId: event.id })} openCount={openCount} people={people} photos={photos} /> : null}
         {tab === 'gallery' ? <InlineEventGallery canUpload={event.status !== 'completed' && event.status !== 'cancelled'} eventId={event.id} title={event.title} initialPhotos={photos} userId={currentUserId} manage={dashboard.can_manage} onCamera={() => navigation.navigate('EventCamera', { eventId: event.id })} /> : null}
@@ -1055,7 +1057,7 @@ function OverviewTab({ onGames, onPerson, onKick, currentUserId, bartenders, can
   </>;
 }
 
-function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRefresh, runnerMode, onRunner, dashboard, event, onBar, onCancel, onComplete, onManual, onRequest, onServeEnd, onServeStart, onUndo, onPickup, requests }: { header: ReactNode; children: ReactNode; showOrders: boolean; refreshing: boolean; onRefresh: () => void; runnerMode: boolean; onRunner: () => void; currentUserId: string | null; dashboard: EventDashboard; event: DrinkEvent; onBar: () => void; onCancel: (id: string) => void; onComplete: (id: string) => Promise<boolean>; onManual: () => void; onRequest: () => void; onServeEnd: (id: string) => void; onServeStart: (id: string) => void; onUndo: (id: string) => Promise<boolean>; onPickup: (id: string) => Promise<void>; requests: DrinkRequest[] }) {
+function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRefresh, runnerMode, onRunner, avatars, dashboard, event, onBar, onCancel, onComplete, onManual, onRequest, onServeEnd, onServeStart, onUndo, onPickup, requests }: { header: ReactNode; children: ReactNode; showOrders: boolean; refreshing: boolean; onRefresh: () => void; runnerMode: boolean; onRunner: () => void; currentUserId: string | null; avatars: Map<string, string | null>; dashboard: EventDashboard; event: DrinkEvent; onBar: () => void; onCancel: (id: string) => void; onComplete: (id: string) => Promise<boolean>; onManual: () => void; onRequest: () => void; onServeEnd: (id: string) => void; onServeStart: (id: string) => void; onUndo: (id: string) => Promise<boolean>; onPickup: (id: string) => Promise<void>; requests: DrinkRequest[] }) {
   const { view, setView, ready } = useOrderMemory();
   const [gridLimit, setGridLimit] = useState(ORDER_GRID_BATCH);
   const [collapsingTickets, setCollapsingTickets] = useState<Set<string>>(() => new Set());
@@ -1076,6 +1078,8 @@ function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRe
   // Mirrors complete_drink_request: whoever picks the ticket up finishes it.
   const canComplete = () => dashboard.can_manage;
   const open = useMemo(() => requests.filter((request) => request.request_status === 'assigned' || (guest && request.request_status === 'completed' && request.fulfilment_mode === 'pickup')), [guest, requests]);
+  // A walk-up typed as an @handle is looked up, so the ticket shows that person's name and photo instead of an "@".
+  const tagged = useTaggedPeople(open);
   const clearing = open.length > 0 && open.every(({ request_id }) => collapsingTickets.has(request_id));
   const showAllClear = !open.length || clearing;
   const clearOpacity = useRef(new Animated.Value(0)).current;
@@ -1154,7 +1158,7 @@ function OrdersTab({ header: eventHeader, children, showOrders, refreshing, onRe
     ListHeaderComponent={<View>{eventHeader}<View style={[styles.content, !showOrders && styles.overviewContent]}>{showOrders ? <Animated.View style={entryMotion}>{header}</Animated.View> : children}</View></View>}
     renderItem={({ item: row, index: rowIndex }) => <Animated.View style={[grid ? styles.orderGridWrap : styles.orderRow, !grid && guest && styles.guestRowGap, entryMotion]}>{row.map((request, column) => <View key={request.request_id} style={grid ? [styles.orderGridCell, guest && styles.guestGridGap] : styles.orderCell}><OrderSlot
       actions={actions} canComplete={!guest && canComplete() && event.status !== 'completed' && event.status !== 'cancelled'}
-      compact={grid} guest={guest} index={grid ? column : rowIndex} request={request}
+      compact={grid} guest={guest} index={grid ? column : rowIndex} request={request} avatar={tagged.get(taggedHandle(request) ?? '')?.avatar ?? orderAvatar(request, avatars)} who={tagged.get(taggedHandle(request) ?? '')?.name}
     /></View>)}</Animated.View>}
     ListFooterComponent={showOrders ? <>
       <AnimatedDisclosure open={showAllClear} timing={ORDER_EMPTY_TIMING}>
@@ -1181,6 +1185,10 @@ type OrderCardProps = {
   onUndo: () => Promise<boolean>;
   onPickup: () => Promise<void>;
   request: DrinkRequest;
+  /** The guest's profile photo, when the ticket is theirs. */
+  avatar?: string | null;
+  /** The name to show in place of a typed @handle, once the handle is found. */
+  who?: string;
 };
 
 type OrderActions = {
@@ -1188,7 +1196,7 @@ type OrderActions = {
   serveEnd: (id: string) => void; pickup: (id: string) => Promise<void>; undo: (id: string) => Promise<boolean>;
 };
 /** One ticket in the queue: binds the shared actions to its request, so the card's own props never change needlessly. */
-const OrderSlot = memo(function OrderSlot({ actions, request, ...card }: Pick<OrderCardProps, 'canComplete' | 'compact' | 'guest' | 'index' | 'request'> & { actions: OrderActions }) {
+const OrderSlot = memo(function OrderSlot({ actions, request, ...card }: Pick<OrderCardProps, 'avatar' | 'who' | 'canComplete' | 'compact' | 'guest' | 'index' | 'request'> & { actions: OrderActions }) {
   const id = request.request_id;
   const bound = useMemo(() => ({
     onCancel: () => actions.cancel(id), onComplete: () => actions.complete(id), onServeStart: () => actions.serveStart(id),
@@ -1197,7 +1205,7 @@ const OrderSlot = memo(function OrderSlot({ actions, request, ...card }: Pick<Or
   return <OrderCard {...card} {...bound} request={request} />;
 });
 
-function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, onCollapseStart, onServeEnd, onServeStart, onUndo, onPickup, request }: OrderCardProps) {
+function OrderCard({ avatar, who, canComplete, compact, guest, index, onCancel, onComplete, onCollapseStart, onServeEnd, onServeStart, onUndo, onPickup, request }: OrderCardProps) {
   const [phase, setPhase] = useState<'idle' | 'serving' | 'held' | 'undoing'>('idle');
   const reduced = useReducedMotion();
   const [collapsing, setCollapsing] = useState(false);
@@ -1322,10 +1330,10 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
         }} style={[styles.orderCard, compact && styles.orderCardCompact, (inked || collapsing) && styles.orderCardInked]}>
           <View style={styles.orderHeader}>
             <View style={styles.orderWho}>
-              {!compact ? <Avatar name={orderFor(request)} size={44} /> : null}
+              <ProfileAvatar name={(who ?? orderFor(request)).replace(/^@/, '')} uri={avatar} size={compact ? 26 : 46} round />
               <View style={compact ? styles.orderWhoCopyCompact : styles.orderWhoCopy}>
                 {!compact ? <Text style={styles.orderForLabel}>{isWalkUp(request) ? 'WALK-UP' : 'ORDER FOR'}</Text> : null}
-                <Text style={[styles.orderForName, compact && styles.orderForNameCompact]}>{orderFor(request)}</Text>
+                <Text numberOfLines={1} style={[styles.orderForName, compact && styles.orderForNameCompact]}>{who ?? orderFor(request)}</Text>
               </View>
             </View>
             <View style={styles.orderTiming}>{!compact ? <Text style={styles.orderSequence}>#{String(index + 1).padStart(2, '0')}</Text> : null}<Text style={styles.orderWait}>{formatWait(request.created_at)}</Text></View>
@@ -1337,7 +1345,7 @@ function OrderCard({ canComplete, compact, guest, index, onCancel, onComplete, o
           {pickupPill}
 
           {canComplete ? <SpringPressable disabled={phase !== 'idle'} accessibilityState={{ busy: phase === 'serving' }} onPress={() => void serve()} style={[styles.doneOrder, compact && styles.doneOrderCompact]}>
-            <Text style={[styles.doneOrderText, compact && styles.doneOrderTextCompact]}>{phase === 'serving' ? 'Confirming' : pickup ? 'Mark as ready' : compact ? 'Delivered' : 'Mark as delivered'}</Text>
+            <Text style={[styles.doneOrderText, compact && styles.doneOrderTextCompact]}>{phase === 'serving' ? 'Confirming' : pickup ? 'Mark as ready' : compact ? 'Done' : 'Mark as done'}</Text>
             {phase === 'serving' ? <ActivityIndicator color={colors.inverse} size="small" /> : <WiggleIcon color={colors.inverse} name="checkmark" size={compact ? 14 : 18} />}
           </SpringPressable> : null}
 
@@ -1807,6 +1815,46 @@ function isWalkUp(request: DrinkRequest) {
 }
 
 /** Who the drink is for. A walk-up shows the typed name, never whoever keyed it in. */
+/** The handle a ticket was typed for ("@olivia" gives "olivia"), or null when it names someone in plain words. */
+function taggedHandle(request: DrinkRequest) {
+  const match = orderFor(request).match(/^@([A-Za-z0-9_.]{2,40})$/);
+  return match ? match[1].toLowerCase() : null;
+}
+
+/** Profiles for the @handles in the queue, by lower-case handle. Each handle is looked up once; misses are remembered. */
+function useTaggedPeople(requests: DrinkRequest[]) {
+  const [found, setFound] = useState<Map<string, { name: string; avatar: string | null }>>(() => new Map());
+  const asked = useRef(new Set<string>());
+  const wanted = useMemo(() => [...new Set(requests.map(taggedHandle).filter((handle): handle is string => !!handle))].sort().join(','), [requests]);
+  useEffect(() => {
+    const missing = wanted ? wanted.split(',').filter((handle) => !asked.current.has(handle)) : [];
+    if (!missing.length || !supabase) return;
+    missing.forEach((handle) => asked.current.add(handle));
+    void (async () => {
+      try {
+        // Case-blind match on the handle; the exact handle is then picked out, as `_` is a wildcard to ilike.
+        const { data } = await supabase!.from('profiles').select('handle,display_name,avatar_url').or(missing.map((handle) => `handle.ilike.${handle}`).join(','));
+        const rows = (data ?? []) as Array<{ handle: string | null; display_name: string | null; avatar_url: string | null }>;
+        setFound((current) => {
+          const next = new Map(current);
+          for (const row of rows) {
+            const handle = row.handle?.toLowerCase();
+            if (handle && missing.includes(handle)) next.set(handle, { name: row.display_name?.trim() || '@' + row.handle, avatar: row.avatar_url });
+          }
+          return next;
+        });
+      } catch { missing.forEach((handle) => asked.current.delete(handle)); }
+    })();
+  }, [wanted]);
+  return found;
+}
+
+/** The photo of whoever the ticket is for. A walk-up or a drink ordered for someone else has no face to show. */
+function orderAvatar(request: DrinkRequest, avatars: Map<string, string | null>) {
+  if (!request.requester_id || isWalkUp(request) || orderFor(request) !== request.requester_name) return null;
+  return avatars.get(request.requester_id) ?? null;
+}
+
 function orderFor(request: DrinkRequest) {
   const typed = (request.notes ?? '').match(/^(?:Walk-up for|For) ([^\n]+)/);
   return typed?.[1]?.trim() || request.requester_name;
@@ -1973,7 +2021,7 @@ const styles = StyleSheet.create({
   exitText: { color: colors.muted, fontFamily: fonts.medium, flexShrink: 1, fontSize: 10.5 },
   ordersIntro: { marginBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   ordersIntroCopy: { flex: 1, marginRight: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  queueCount: { minWidth: 30, minHeight: 30, borderRadius: 11, paddingHorizontal: 8, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  queueCount: { minWidth: 24, height: 24, borderRadius: 12, paddingHorizontal: 7, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   queueCountHidden: { opacity: 0 },
   queueCountText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13, letterSpacing: -.2 },
   addOrderWrap: { alignSelf: 'auto' },
@@ -1999,7 +2047,7 @@ const styles = StyleSheet.create({
   orderHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   orderWho: { flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 12 },
   orderWhoCopy: { flex: 1, marginLeft: 12 },
-  orderWhoCopyCompact: { flex: 1 },
+  orderWhoCopyCompact: { flex: 1, marginLeft: 8 },
   orderForLabel: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 7, letterSpacing: 1.1 },
   orderForName: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 17, letterSpacing: -.5, marginTop: 3 },
   orderForNameCompact: { fontSize: 11, marginTop: 0 },

@@ -325,6 +325,11 @@ export function fit(text: string, width: number, opts: { max: number; min: numbe
     if (fits(wrapped, size)) return { size, lines: wrapped };
   }
   const floor = Math.round(opts.min * 0.7 * 2) / 2;
+  // Shrinking a word is always better than snapping it ("BOURBO" / "N"): go down to the floor whole first.
+  for (let size = opts.min - 0.5; size >= floor; size -= 0.5) {
+    const wrapped = wrap(text, room, size, (opts.tracking ?? 0) * size);
+    if (fits(wrapped, size)) return { size, lines: wrapped };
+  }
   for (let size = opts.min; size >= floor; size -= 0.5) {
     const wrapped = wrap(text, room, size, (opts.tracking ?? 0) * size, true);
     if (fits(wrapped, size)) return { size, lines: wrapped };

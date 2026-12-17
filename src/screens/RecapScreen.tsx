@@ -377,7 +377,9 @@ function Label({ unit, tint, children }: { unit: number; tint: string; children:
   return <Text style={[styles.label, { color: tint, fontSize: unit * .05, lineHeight: Math.ceil(unit * .068) }]}>{children}</Text>;
 }
 function Big({ unit, tint, size, lines = 1, children }: { unit: number; tint: string; size: number; lines?: number; children: string }) {
-  return <Text numberOfLines={lines} adjustsFontSizeToFit minimumFontScale={.45} style={[styles.big, display(size), { color: tint, marginTop: unit * .03 }]}>{children}</Text>;
+  // Never more lines than words: a one-word name ("Bourbon") shrinks to fit rather than spilling a letter onto a second line.
+  const words = children.trim().split(/\s+/).length;
+  return <Text numberOfLines={Math.max(1, Math.min(lines, words))} adjustsFontSizeToFit minimumFontScale={.45} style={[styles.big, display(size), { color: tint, marginTop: unit * .03 }]}>{children}</Text>;
 }
 const Sub = ({ tint = WHITE, children }: { tint?: string; children: ReactNode }) => <Text style={[styles.sub, { color: tint }]}>{children}</Text>;
 const B = ({ children }: { children: ReactNode }) => <Text style={styles.subBold}>{children}</Text>;
