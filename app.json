@@ -128,7 +128,8 @@
         "expo-audio",
         {
           "microphonePermission": "drink2 uses the microphone so you can dictate messages and talk on the Cops & Robbers radio.",
-          "recordAudioAndroid": false
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
         }
       ],
       "expo-asset",
