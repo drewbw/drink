@@ -291,7 +291,14 @@ private object MomentsStore {
       synchronized(lock) {
         // Sign-out or account switching can happen during the HTTP requests.
         if (p.getString("token", null) != sealed) return true
-        writeSnapshot(c, JSONObject().put("owner", owner).put("fetched_ms", now).put("posts", fresh))
+        val snapshot = JSONObject().put("owner", owner).put("fetched_ms", now).put("posts", fresh)
+        // The viewer's own posting streak, kept until the moment it would lapse.
+        json.optJSONObject("streak")?.let { streak ->
+          val count = streak.optInt("count", 0)
+          val until = streak.optLong("until_ms", 0L)
+          if (count > 0 && until > 0L) snapshot.put("streak", count).put("streak_until_ms", until + skew)
+        }
+        writeSnapshot(c, snapshot)
         p.edit().putLong("ok_ms", now).remove("error_ms").commit()
         val keep = (0 until fresh.length()).flatMap { val item = fresh.getJSONObject(it); listOfNotNull(imageFile(c, item.getString("id")).name, item.text("avatar")) }.toSet()
         dir(c).listFiles()?.forEach { if ((it.name.startsWith("m-") || it.name.startsWith("a-")) && it.name !in keep) it.delete() }
@@ -385,7 +392,7 @@ private object MomentsStore {
   }
 
   /** What both widgets draw, read once per render from the local snapshot only. */
-  private class Scene(val post: JSONObject?, val photo: Bitmap?, val avatar: Bitmap?, val title: String, val lines: List<String>) {
+  private class Scene(val post: JSONObject?, val photo: Bitmap?, val avatar: Bitmap?, val title: String, val lines: List<String>, val streak: Int, val streakUntil: Long) {
     fun recycle() { photo?.recycle(); avatar?.recycle() }
   }
 
@@ -395,11 +402,17 @@ private object MomentsStore {
     var avatarBitmap: Bitmap? = null
     var title = "Moments"
     var lines = listOf<String>()
+    var streak = 0
+    var streakUntil = 0L
     synchronized(lock) {
       val p = prefs(c)
       val signedIn = p.contains("token")
       val snapshot = if (signedIn) readSnapshot(c) else null
       val posts = snapshot?.optJSONArray("posts")
+      snapshot?.let { snap ->
+        val until = snap.optLong("streak_until_ms", 0L)
+        if (until > now) { streak = snap.optInt("streak", 0).coerceAtLeast(0); if (streak > 0) streakUntil = until }
+      }
       if (posts != null) {
         for (i in 0 until posts.length()) {
           val item = posts.optJSONObject(i) ?: continue
@@ -424,7 +437,7 @@ private object MomentsStore {
         else { title = "Loading moments"; lines = listOf("Your circle, right here.") }
       }
     }
-    return Scene(shown, bitmap, avatarBitmap, title, lines)
+    return Scene(shown, bitmap, avatarBitmap, title, lines, streak, streakUntil)
   }
 
   /** Draws the newest non-expired cached moment, or a clear signed-out / empty / error / loading state, on both widgets. */
@@ -434,13 +447,15 @@ private object MomentsStore {
     if (ids.isEmpty() && quick.isEmpty()) return
     val scene = scene(c, System.currentTimeMillis())
     val post = scene.post
-    // Re-render right after the shown moment expires so it never lingers.
+    // Re-render right after the shown moment expires (or the streak lapses) so neither lingers.
     val alarm = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    if (post != null) expiryIntent(c, PendingIntent.FLAG_UPDATE_CURRENT)?.let { runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, post.optLong("expires_ms") + 1_000L, it) } }
+    val next = listOfNotNull(post?.optLong("expires_ms"), scene.streakUntil.takeIf { it > 0L }).minOrNull()
+    if (next != null) expiryIntent(c, PendingIntent.FLAG_UPDATE_CURRENT)?.let { runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next + 1_000L, it) } }
     else expiryIntent(c, PendingIntent.FLAG_NO_CREATE)?.let { alarm.cancel(it) }
 
     val link = "drink2://moments" + (if (post != null) "/${post.optString("id")}" else "")
-    val description = if (post != null) "Moment from ${post.optString("author")}. Tap to open." else "${scene.title}. ${scene.lines.joinToString(" ")}"
+    val streak = if (scene.streak > 0) " ${scene.streak} day posting streak." else ""
+    val description = (if (post != null) "Moment from ${post.optString("author")}. Tap to open." else "${scene.title}. ${scene.lines.joinToString(" ")}") + streak
     try {
       if (ids.isNotEmpty()) renderPhotoWidgets(c, ids, scene, link, description)
       if (quick.isNotEmpty()) renderQuickWidgets(c, quick, scene, link, description)
@@ -582,15 +597,11 @@ private object MomentsStore {
       val side = minOf(bitmap.width, bitmap.height)
       val left = (bitmap.width - side) / 2; val top = (bitmap.height - side) / 2
       canvas.drawBitmap(bitmap, Rect(left, top, left + side, top + side), bounds, paint)
-      paint.shader = LinearGradient(0f, 360f, 0f, 600f, intArrayOf(Color.TRANSPARENT, 0xC9000000.toInt()), null, Shader.TileMode.CLAMP)
+      // A gentle bottom fade, so the avatar still reads on bright photos.
+      paint.shader = LinearGradient(0f, 360f, 0f, 600f, intArrayOf(Color.TRANSPARENT, 0x4D000000), null, Shader.TileMode.CLAMP)
       canvas.drawRect(bounds, paint)
       paint.shader = null
-      val author = post?.optString("author")?.trim() ?: ""
-      drawAuthorChip(c, canvas, scene.avatar, author, post)
-      label.textSize = 38f
-      label.setShadowLayer(6f, 0f, 1f, 0x66000000)
-      canvas.drawText(TextUtils.ellipsize(author, label, 426f, TextUtils.TruncateAt.END).toString(), 126f, 545f, label)
-      label.clearShadowLayer()
+      drawAuthorChip(c, canvas, scene.avatar, post?.optString("author")?.trim() ?: "", post)
       if (post?.optString("kind") == "video") {
         // Play badge: a drawn triangle, never a glyph that could render as an emoji.
         val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
@@ -613,18 +624,57 @@ private object MomentsStore {
         canvas.drawRoundRect(RectF(2f, 2f, 598f, 598f), radius - 2f, radius - 2f, edge)
       }
     }
+    if (scene.streak > 0) drawStreak(c, canvas, scene.streak, light = light && bitmap == null)
     return tile
   }
 
-  /** Small author avatar in the bottom-left corner (~1/10 of the tile) with a thin white ring and a soft shadow; the initial on a filled circle when there is no photo. */
+  /**
+   * Posting streak: a flame and the day count in a tinted pill, top-left. Warm
+   * glass over a photo or the dark tile; a soft clay tint on the light frame.
+   * Colours follow the app's streak flame (MomentsScreen / send celebration).
+   */
+  private fun drawStreak(c: Context, canvas: Canvas, count: Int, light: Boolean) {
+    val value = if (count > 999) "999+" else count.toString()
+    val text = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+      textSize = 40f; typeface = font(c, R.font.manrope_bold, "sans-serif-medium")
+      color = if (light) 0xFF9B6238.toInt() else 0xFFFFEEDD.toInt()
+    }
+    val height = 72f; val icon = 44f; val start = 14f; val gap = 4f; val end = 24f
+    val left = 28f; val top = 28f
+    val box = RectF(left, top, left + start + icon + gap + text.measureText(value) + end, top + height)
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (light) 0x26C17036 else 0xA84A2610.toInt() }
+    canvas.drawRoundRect(box, height / 2f, height / 2f, fill)
+    canvas.save()
+    canvas.translate(box.left + start, box.centerY() - icon / 2f)
+    canvas.scale(icon / 24f, icon / 24f)
+    canvas.drawPath(FLAME, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (light) 0xFFC17036.toInt() else 0xFFFFA45C.toInt() })
+    canvas.restore()
+    canvas.drawText(value, box.left + start + icon + gap, box.centerY() - (text.descent() + text.ascent()) / 2f, text)
+  }
+
+  /** Ionicons "flame" (the app's streak icon) in a 24-unit box, traced from the icon font. */
+  private val FLAME: Path by lazy {
+    val data = "M9.42 1.88Q9.94 1.59 11.34 2.06Q13.41 2.72 15.28 4.64Q18.56 7.88 19.31 12.8Q19.69 15.14 19.36 16.73Q18.8 19.5 16.55 21.23Q13.88 23.3 10.55 22.64Q8.06 22.12 6.4 20.23Q4.73 18.33 4.55 15.84Q4.41 14.58 4.88 13.22Q5.3 11.95 6.8 9.61Q7.41 8.67 7.73 8.16Q9.52 5.25 9.09 3Q8.95 2.44 9.07 2.2Q9.19 1.97 9.42 1.88Z" +
+      "M11.77 12.84Q11.48 12.66 11.3 12.84Q11.2 12.94 11.06 13.36Q10.92 13.78 10.55 14.62Q9.75 16.36 9.75 17.53Q9.75 19.17 10.55 19.92Q11.11 20.53 12 20.53Q13.64 20.53 14.11 18.75Q14.2 18.33 14.2 17.62Q14.2 16.92 14.11 16.5Q13.83 15.38 13.12 14.3Q12.42 13.27 11.77 12.84Z"
+    val tokens = Regex("[MQZ]|-?[0-9.]+").findAll(data).map { it.value }.toList()
+    Path().apply {
+      fillType = Path.FillType.EVEN_ODD
+      var i = 0
+      fun n() = tokens[i++].toFloat()
+      while (i < tokens.size) when (tokens[i++]) {
+        "M" -> moveTo(n(), n())
+        "Q" -> quadTo(n(), n(), n(), n())
+        "Z" -> close()
+      }
+    }
+  }
+
+  /** Author avatar tucked into the bottom-left corner: a plain circle, no ring or shadow; the initial on a filled circle when there is no photo. */
   private fun drawAuthorChip(c: Context, canvas: Canvas, avatar: Bitmap?, author: String, post: JSONObject?) {
-    val cx = 80f; val cy = 532f; val r = 30f
-    val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40000000 }
-    canvas.drawCircle(cx, cy + 2f, r + 6f, shadow)
+    // Inset 28 units from both edges, matching the streak pill in the opposite corner.
+    val r = 40f; val cx = 28f + r; val cy = 600f - 28f - r
     if (avatar != null) {
-      // A fresh, fully opaque paint: drawBitmap applies the paint's alpha, and the
-      // old shared paint still carried the 25% shadow alpha, which left the photo
-      // almost invisible inside the ring (the "hollow" avatar).
+      // A fresh, fully opaque paint: drawBitmap applies the paint's alpha.
       val photo = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
       // Clip as well, in case a cached avatar predates the circle crop.
       canvas.save()
@@ -639,12 +689,10 @@ private object MomentsStore {
       val initial = if (author.isEmpty()) "?" else author.substring(0, author.offsetByCodePoints(0, 1)).uppercase()
       val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = if (fill != null) ink ?: Color.rgb(40, 40, 40) else Color.WHITE
-        textSize = 30f; textAlign = Paint.Align.CENTER; typeface = font(c, R.font.manrope_semibold, "sans-serif-medium")
+        textSize = 40f; textAlign = Paint.Align.CENTER; typeface = font(c, R.font.manrope_semibold, "sans-serif-medium")
       }
       canvas.drawText(initial, cx, cy - (text.descent() + text.ascent()) / 2f, text)
     }
-    val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3.5f; color = 0xF2FFFFFF.toInt() }
-    canvas.drawCircle(cx, cy, r, ring)
   }
 
   private fun java.io.InputStream.readBytesLimited(limit: Int): ByteArray {

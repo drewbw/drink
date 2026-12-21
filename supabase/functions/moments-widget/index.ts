@@ -40,7 +40,9 @@ Deno.serve(async (request: Request) => {
     // renders from these URLs later. 'post' stays for builds that predate 'posts'.
     type WidgetPost = { id: string; thumbnail_path: string; expires_at: string; [key: string]: unknown };
     const rows: WidgetPost[] = Array.isArray(state.posts) ? state.posts : state.post ? [state.post] : [];
-    if (!rows.length) return reply({ post: null, posts: [], server_ms: Date.now() });
+    // The viewer's own posting streak (newer databases only); older widgets ignore it.
+    const streak = state.streak && typeof state.streak === 'object' ? state.streak : null;
+    if (!rows.length) return reply({ post: null, posts: [], streak, server_ms: Date.now() });
     const { data: signed, error: urlError } = await supabase.storage.from('moments').createSignedUrls(rows.map((row) => row.thumbnail_path), 300);
     if (urlError || !signed) throw urlError ?? Error('Thumbnail unavailable');
     const posts = rows.flatMap(({ thumbnail_path, expires_at, ...post }) => {
@@ -68,7 +70,7 @@ Deno.serve(async (request: Request) => {
       else if (raw) avatar = signedAvatars.get(raw) ?? null;
       Object.assign(post, { avatar_url: avatar, avatar_color: preset?.color ?? null, avatar_ink: preset?.ink ?? null });
     }
-    return reply({ post: posts[0], posts, server_ms: Date.now() });
+    return reply({ post: posts[0], posts, streak, server_ms: Date.now() });
   } catch {
     // Never log a scoped token or a signed media URL.
     return reply({ error: 'Moments is temporarily unavailable' }, 503);
