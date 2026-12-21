@@ -13,6 +13,8 @@ const audit = process.argv.includes('--motion-audit') || process.argv.includes('
 const clear = process.argv.includes('--clear');
 const performance = process.argv.includes('--performance');
 const previewCheck = process.argv.includes('--preview-check');
+// Shows the "temporarily unavailable" page (src/components/ServiceUnavailable) on launch. Development builds only.
+const previewUnavailable = process.argv.includes('--unavailable');
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
@@ -43,6 +45,8 @@ async function main() {
   delete env.EXPO_OFFLINE;
   delete env.EXPO_PUBLIC_PREVIEW_REVISION;
   delete env.EXPO_PUBLIC_PREVIEW_HOST;
+  if (previewUnavailable) env.EXPO_PUBLIC_PREVIEW_UNAVAILABLE = '1';
+  else delete env.EXPO_PUBLIC_PREVIEW_UNAVAILABLE;
   if (previewCheck) {
     if (performance) throw new Error('The startup marker requires live development mode.');
     env.EXPO_PUBLIC_PREVIEW_REVISION = 'LIVE-B-20261106';

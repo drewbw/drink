@@ -52,6 +52,8 @@ import type { RootStackParamList } from './src/navigation/types';
 import { colors } from './src/theme';
 import { withTimeout } from './src/lib/network';
 import { LoadFailure } from './src/components/LoadFailure';
+import { ServiceUnavailable } from './src/components/ServiceUnavailable';
+import { checkServiceStatus } from './src/lib/serviceStatus';
 import { BootScreen, LaunchCurtain } from './src/components/BootScreen';
 import { loadPreferences, resetPreferences, getPreferences } from './src/lib/preferences';
 import { initializeSounds, playSound, releaseSounds } from './src/lib/sounds';
@@ -320,6 +322,27 @@ function DrinkApp() {
   const [startupError, setStartupError] = useState(false);
   const [startupAttempt, setStartupAttempt] = useState(0);
   const [fontWaitExpired, setFontWaitExpired] = useState(false);
+  // Supabase gone (billing restriction, paused, removed): the whole app gives way to one calm page. Checked at
+  // launch alongside the normal start (it never delays it), and again on returning to the app.
+  const [serviceDown, setServiceDown] = useState(false);
+  const serviceCheckedAt = useRef(0);
+  const serviceDownRef = useRef(false);
+  const checkService = useCallback(async () => {
+    serviceCheckedAt.current = Date.now();
+    const status = await checkServiceStatus().catch(() => 'available' as const);
+    if (status === 'offline') return;
+    // Back up: start the app afresh rather than trusting anything read while it was down.
+    if (serviceDownRef.current && status === 'available') { setStartupError(false); setIsReady(false); setStartupAttempt((value) => value + 1); }
+    serviceDownRef.current = status === 'unavailable';
+    setServiceDown(serviceDownRef.current);
+  }, []);
+  useEffect(() => {
+    void checkService();
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && (serviceDownRef.current || Date.now() - serviceCheckedAt.current > 10 * 60_000)) void checkService();
+    });
+    return () => listener.remove();
+  }, [checkService]);
   const completePermanentAuth = useCallback((next: Session) => {
     if (!next.user.is_anonymous) {
       authenticate(next);
@@ -597,6 +620,11 @@ function DrinkApp() {
     }).catch(() => { if (active) { resumeState.current.ready = true; captureRoute(); } });
     return () => { active = false; };
   }, [navigationReady, session?.user.id]);
+
+  if (serviceDown) {
+    if (!fontsLoaded && !fontError && !fontWaitExpired) return <BootScreen />;
+    return <SafeAreaProvider><ServiceUnavailable onRetry={checkService} /><AppDialogHost /></SafeAreaProvider>;
+  }
 
   if (startupError) return <SafeAreaProvider><LoadFailure onRetry={() => { setIsReady(false); setStartupError(false); setStartupAttempt((value) => value + 1); }} /></SafeAreaProvider>;
 

@@ -76,6 +76,7 @@
     "start:phone:fresh": "node scripts/start-expo-phone.cjs --clear",
     "start:phone:check": "node scripts/start-expo-phone.cjs --clear --preview-check",
     "start:phone:performance": "node scripts/start-expo-phone.cjs --performance",
+    "start:phone:unavailable": "node scripts/start-expo-phone.cjs --clear --unavailable",
     "start:phone:audit": "node scripts/start-expo-phone.cjs --motion-audit",
     "android": "expo run:android",
     "ios": "expo run:ios",
