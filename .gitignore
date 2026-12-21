@@ -44,7 +44,7 @@ yarn-error.*
 !assets/certs/streamline3-ubt-root.pem
 
 # local env files
-.codex-audit/
+.audit/
 .env
 .env*.local
 

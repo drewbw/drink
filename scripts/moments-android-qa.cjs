@@ -11,8 +11,8 @@ const decode = (text) => text.replace(/&quot;/g, '"').replace(/&amp;/g, '&').rep
 function dump() {
   run('shell', 'uiautomator', 'dump', '/sdcard/moments-window.xml');
   const xml = run('shell', 'cat', '/sdcard/moments-window.xml');
-  fs.mkdirSync('.codex-audit', { recursive: true });
-  fs.writeFileSync('.codex-audit/moments-window.xml', xml);
+  fs.mkdirSync('.audit', { recursive: true });
+  fs.writeFileSync('.audit/moments-window.xml', xml);
   return [...xml.matchAll(/<node\b([^>]+)>?/g)].map((match) => Object.fromEntries([...match[1].matchAll(/([\w-]+)="([^"]*)"/g)].map((attr) => [attr[1], decode(attr[2])])));
 }
 if (command === 'dump') console.log(JSON.stringify(dump().filter((node) => node.text || node['content-desc']).map((node) => ({ text: node.text, label: node['content-desc'], bounds: node.bounds })), null, 2));
@@ -26,12 +26,12 @@ else if (command === 'tap') {
   console.log('Tapped', value);
 } else if (command === 'screenshot') {
   if (!/^[a-z0-9-]+$/.test(value)) throw Error('Invalid screenshot name');
-  const file = path.resolve(`docs/qa/moments-${value}.png`);
+  const file = path.resolve(`.audit/screenshots/moments-${value}.png`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, execFileSync(adb, ['-s', serial, 'exec-out', 'screencap', '-p'], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 20000, maxBuffer: 16 * 1024 * 1024 }));
   console.log(file);
 } else if (command === 'login') {
-  const fixture = JSON.parse(fs.readFileSync('.codex-audit/moments-fixture.json', 'utf8'));
+  const fixture = JSON.parse(fs.readFileSync('.audit/moments-fixture.json', 'utf8'));
   const session = fixture.users[Number(value) || 0].session;
   const link = `drink2://auth/callback#access_token=${encodeURIComponent(session.access_token)}&refresh_token=${encodeURIComponent(session.refresh_token)}`;
   try { run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `'${link}'`, 'com.drink2.mobile'); }

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 const env = fs.readFileSync('.env', 'utf8');
 const read = (name) => env.match(new RegExp('^' + name + '=(.*)$', 'm'))?.[1].trim().replace(/^['"]|['"]$/g, '');
-const fixturePath = '.codex-audit/moments-fixture.json';
+const fixturePath = '.audit/moments-fixture.json';
 const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
 const clients = [];
 const checked = async (promise) => { const { data, error } = await promise; if (error) throw Error(error.message); return data; };

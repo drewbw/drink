@@ -20,7 +20,7 @@ for (const host of ['example.com:8081', '192.168.1.217:443', '192.168.1.217:8081
 console.log('PASS interval summaries distinguish 120 Hz cadence, missed frames and invalid samples');
 console.log('PASS the probe sends reports only to the local Expo preview');
 
-const root = fs.mkdtempSync(path.join(path.resolve('.codex-audit'), 'motion-receiver-'));
+const root = fs.mkdtempSync(path.join(path.resolve('.audit'), 'motion-receiver-'));
 const oldAuditValue = process.env.EXPO_PUBLIC_MOTION_AUDIT;
 const receive = require('./motion-audit-middleware.cjs')((req, res) => { res.statusCode = 404; res.end(); }, root);
 function request(body, enabled = true) {
@@ -39,16 +39,16 @@ try {
   assert.equal(request({ phase: 'opening', intervals: Array(241).fill(8.33) }), 400);
   assert.equal(request({ type: 'connection', driver: 'ui-thread', reduced: false, revision: 's25-check-2' }), 204);
   assert.equal(request({ type: 'connection', driver: 'invalid', reduced: false, revision: 's25-check-2' }), 400);
-  const connection = JSON.parse(fs.readFileSync(path.join(root, '.codex-audit', 's25-motion-connections.jsonl'), 'utf8'));
+  const connection = JSON.parse(fs.readFileSync(path.join(root, '.audit', 's25-motion-connections.jsonl'), 'utf8'));
   assert.deepEqual(Object.keys(connection).sort(), ['driver', 'receivedAt', 'reduced', 'revision']);
-  const record = JSON.parse(fs.readFileSync(path.join(root, '.codex-audit', 's25-motion-frames.jsonl'), 'utf8'));
+  const record = JSON.parse(fs.readFileSync(path.join(root, '.audit', 's25-motion-frames.jsonl'), 'utf8'));
   assert.deepEqual(Object.keys(record).sort(), ['intervals', 'phase', 'receivedAt']);
   console.log('PASS receiver rejects invalid reports and remains disabled outside the audit preview');
 } finally {
   if (oldAuditValue === undefined) delete process.env.EXPO_PUBLIC_MOTION_AUDIT; else process.env.EXPO_PUBLIC_MOTION_AUDIT = oldAuditValue;
-  fs.unlinkSync(path.join(root, '.codex-audit', 's25-motion-frames.jsonl'));
-  fs.unlinkSync(path.join(root, '.codex-audit', 's25-motion-connections.jsonl'));
-  fs.rmdirSync(path.join(root, '.codex-audit')); fs.rmdirSync(root);
+  fs.unlinkSync(path.join(root, '.audit', 's25-motion-frames.jsonl'));
+  fs.unlinkSync(path.join(root, '.audit', 's25-motion-connections.jsonl'));
+  fs.rmdirSync(path.join(root, '.audit')); fs.rmdirSync(root);
 }
 const React = require('react');
 const { create, act } = require('react-test-renderer');

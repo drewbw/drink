@@ -7,7 +7,7 @@ key,units=scope['key'],scope['units'];existing=json.loads(Path('supabase/seed/bo
 seen={key(dict(p,url=p.get('url') or p['offers'][0]['url'])) for p in existing};urls={o['url'] for p in existing for o in p.get('offers',[p])};out=[]
 spirit_tags={'spirits','whiskey','whisky','bourbon','vodka','rum','gin','tequila','brandy','liquors','liqueur','liqueurs','cognac'}
 for page in range(1,5):
- f=Path(f'.codex-audit/price-catalogue/spirits-fresh-{page}.json');observed=datetime.datetime.fromtimestamp(f.stat().st_mtime,datetime.timezone.utc).isoformat()
+ f=Path(f'.audit/price-catalogue/spirits-fresh-{page}.json');observed=datetime.datetime.fromtimestamp(f.stat().st_mtime,datetime.timezone.utc).isoformat()
  for p in json.loads(f.read_text())['products']:
   tags={t.lower() for t in p['tags']};size=units(p['title']);variants=p['variants'];images=p['images'];url='https://thirstyliquorpapakura.co.nz/products/'+p['handle']
   if not tags.intersection(spirit_tags) or tags.intersection({'rtd','mixers','wine','beer','beer-cider'}) or not size or size[1]!=1 or len(variants)!=1 or not images or url in urls:continue
@@ -19,7 +19,7 @@ for page in range(1,5):
   if k in seen:continue
   seen.add(k);urls.add(url);out.append(item)
 for page in range(1,4):
- f=Path(f'.codex-audit/price-catalogue/spirits-wc-{page}.json');observed=datetime.datetime.fromtimestamp(f.stat().st_mtime,datetime.timezone.utc).isoformat()
+ f=Path(f'.audit/price-catalogue/spirits-wc-{page}.json');observed=datetime.datetime.fromtimestamp(f.stat().st_mtime,datetime.timezone.utc).isoformat()
  for p in json.loads(f.read_text())['products']:
   title=p['title'];size=units(title);vs=p['variants'];images=p['images'];url='https://www.winecentral.co.nz/products/'+p['handle']
   if not size or size[1]!=1 or not 200<=size[0]<=4500 or len(vs)!=1 or not images or url in urls:continue

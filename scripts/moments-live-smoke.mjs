@@ -6,7 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 const env = fs.readFileSync('.env', 'utf8');
 const read = (name) => env.match(new RegExp('^' + name + '=(.*)$', 'm'))?.[1].trim().replace(/^['"]|['"]$/g, '');
 const url = read('EXPO_PUBLIC_SUPABASE_URL'), key = read('EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY');
-const fixturePath = '.codex-audit/moments-fixture.json';
+const fixturePath = '.audit/moments-fixture.json';
 const checked = async (promise) => { const { data, error } = await promise; if (error) throw Error(error.message); return data; };
 const clients = [];
 let fixture;

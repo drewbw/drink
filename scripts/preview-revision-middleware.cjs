@@ -11,7 +11,7 @@ module.exports = (next, root) => (req, res) => {
     try {
       const data = JSON.parse(body);
       if (oversized || data.revision !== revision || !['opened', 'continued'].includes(data.phase)) throw Error('Invalid preview receipt');
-      const file = path.join(root, '.codex-audit', 'preview-client-receipts.jsonl');
+      const file = path.join(root, '.audit', 'preview-client-receipts.jsonl');
       fs.mkdirSync(path.dirname(file), { recursive: true });
       if (fs.existsSync(file) && fs.statSync(file).size > 100000) fs.writeFileSync(file, '');
       fs.appendFileSync(file, JSON.stringify({ revision, phase: data.phase, receivedAt: new Date().toISOString() }) + '\n');

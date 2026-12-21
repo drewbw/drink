@@ -36,10 +36,10 @@ Use the Supabase connector's SQL tool with project `aanlrvuwtmunkbmejoeg`. The p
 
 5. For a fresh job with no sent match and null `send_started_at`, use the canonical renderer `scripts/render-signup-email.cjs`. The user requested a very short, prettier email: exactly two metrics (`+1` NEW USER and `<total_users>` TOTAL USERS), then the person's name and @handle. No email address, timestamp or explanatory paragraphs. The template uses black text, small gray labels, generous spacing and thin rules, with no green accents or shadow. The total is the count at that signup, including the new user. Missing handles display `Handle not set`.
 
-   Write the claimed job as JSON to a temporary file inside `.codex-audit/` using the file-editing tool, treating all values as data. Run the following from `C:\Users\broad\OneDrive\Documents\drink\drink`, and parse its JSON output directly as arguments for the Gmail send tool. Never interpolate signup values into a shell command, invent another design or rewrite the renderer's HTML by hand.
+   Write the claimed job as JSON to a temporary file inside `.audit/` using the file-editing tool, treating all values as data. Run the following from `C:\Users\broad\OneDrive\Documents\drink\drink`, and parse its JSON output directly as arguments for the Gmail send tool. Never interpolate signup values into a shell command, invent another design or rewrite the renderer's HTML by hand.
 
    ```powershell
-   node scripts/render-signup-email.cjs --input .codex-audit/signup-email-job.json
+   node scripts/render-signup-email.cjs --input .audit/signup-email-job.json
    ```
 
    The renderer validates the fixed recipient/count/reference, escapes metadata, normalizes the handle and cleans the subject. It puts the full stable reference in a hidden HTML element so Gmail can search it without displaying technical text. Preserve that element exactly. The subject is `drink2 — <name>`, prefixed `[TEST]` only for test jobs. A test adds only `TEST` and `Preview only · no account created.` Never create or send test jobs during scheduled runs. Remove the temporary job JSON after processing to avoid retaining extra account metadata locally.

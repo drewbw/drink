@@ -1,4 +1,4 @@
--- Gmail delivery is driven by the user's connected Codex automation, not Resend.
+-- Gmail delivery runs from the connected Gmail account, not Resend.
 alter table private.drink2_signup_email_state
   add column gmail_enabled boolean not null default false,
   add column gmail_last_checked_at timestamptz,

@@ -40,5 +40,5 @@ const verification = `with expected(id,kind,pack,body,category,choices,forbidden
 select count(*) as expected_cards,
 count(*) filter(where c.id is null or (c.kind,c.pack,c.body,c.category,c.choices,c.forbidden,c.active) is distinct from (e.kind,e.pack,e.body,e.category,e.choices,e.forbidden,e.active)) as mismatches
 from expected e left join private.party_cards c using(id);`;
-fs.writeFileSync('.codex-audit/party-social-verification.sql', verification);
+fs.writeFileSync('.audit/party-social-verification.sql', verification);
 console.log(JSON.stringify({ cards: rows.length, activeGames: Object.fromEntries(kinds.map(kind => [kind, catalogue[kind].length])), totalActive: Object.values(catalogue).reduce((n, cards) => n + cards.length, 0) }));

@@ -8,7 +8,7 @@ const React = require('react');
 const { create, act } = require('react-test-renderer');
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-const root = fs.mkdtempSync(path.resolve('.codex-audit/preview-receiver-test-'));
+const root = fs.mkdtempSync(path.resolve('.audit/preview-receiver-test-'));
 const previous = process.env.EXPO_PUBLIC_PREVIEW_REVISION;
 const receive = require('./preview-revision-middleware.cjs')((_req, res) => { res.statusCode = 404; res.end(); }, root);
 function request(body, enabled = true) {
@@ -24,13 +24,13 @@ try {
   assert.equal(request({ revision: 'test-preview', phase: 'opened', extra: 'x'.repeat(600) }), 400);
   assert.equal(request({ revision: 'test-preview', phase: 'opened', account: 'must not be stored' }), 204);
   assert.equal(request({ revision: 'test-preview', phase: 'continued' }), 204);
-  const receipts = fs.readFileSync(path.join(root, '.codex-audit/preview-client-receipts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const receipts = fs.readFileSync(path.join(root, '.audit/preview-client-receipts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.deepEqual(receipts.map(row => row.phase), ['opened', 'continued']);
   assert.deepEqual(Object.keys(receipts[0]).sort(), ['phase', 'receivedAt', 'revision']);
   console.log('PASS preview receipts require the current revision, reject invalid data and store no identity fields');
 } finally {
   if (previous === undefined) delete process.env.EXPO_PUBLIC_PREVIEW_REVISION; else process.env.EXPO_PUBLIC_PREVIEW_REVISION = previous;
-  const file = path.join(root, '.codex-audit/preview-client-receipts.jsonl');
+  const file = path.join(root, '.audit/preview-client-receipts.jsonl');
   if (fs.existsSync(file)) fs.unlinkSync(file);
   if (fs.existsSync(path.dirname(file))) fs.rmdirSync(path.dirname(file));
   fs.rmdirSync(root);

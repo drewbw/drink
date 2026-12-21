@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 const env = fs.readFileSync('.env', 'utf8');
 const read = (name) => env.match(new RegExp('^' + name + '=(.*)$', 'm'))?.[1].trim().replace(/^['"]|['"]$/g, '');
-const fixturePath = '.codex-audit/moments-everyone-fixture.json';
+const fixturePath = '.audit/moments-everyone-fixture.json';
 const checked = async (work) => { const { data, error } = await work; if (error) throw Error(error.message); return data; };
 const fixture = process.argv.includes('--prepare') ? { run: randomUUID(), users: [], posts: [] } : JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
 const save = () => fs.writeFileSync(fixturePath, JSON.stringify(fixture));

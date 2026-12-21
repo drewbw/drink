@@ -8,7 +8,7 @@ const withTimeout=async(work,ms=15000,message='Timed out')=>{let timer;try{retur
 function load(file,deps){const module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports,require:name=>{if(name in deps)return deps[name];if(name.startsWith('.'))return load(path.resolve(path.dirname(file),name+'.ts'),deps);return require(name);},setTimeout,clearTimeout,Date,Intl,URL,console});return module.exports;}
 (async()=>{
  const run=randomUUID(),clients=[],identities=[];let staged,id,monitor;
- const fixture='.codex-audit/market-moment-smoke-identities.json';
+ const fixture='.audit/market-moment-smoke-identities.json';
  try{
   for(const role of ['Author','Reader']){
    const c=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});clients.push(c);

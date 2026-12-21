@@ -7,7 +7,7 @@ import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-AUDIT = ROOT / '.codex-audit' / 'price-catalogue'
+AUDIT = ROOT / '.audit' / 'price-catalogue'
 helpers = runpy.run_path(str(ROOT / 'scripts' / 'build-price-catalogue.py'))
 units, category, priority = helpers['units'], helpers['category'], helpers['priority']
 

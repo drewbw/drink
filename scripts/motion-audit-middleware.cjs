@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = function motionAuditMiddleware(next, root) {
-  const destination = path.join(root, '.codex-audit', 's25-motion-frames.jsonl');
+  const destination = path.join(root, '.audit', 's25-motion-frames.jsonl');
   // `done` goes on down the chain: Metro calls it for a URL it does not serve, and without it that request took the
   // whole preview server down.
   return (req, res, done) => {
@@ -14,14 +14,14 @@ module.exports = function motionAuditMiddleware(next, root) {
       try {
         const data = JSON.parse(body);
         if (!oversized && data.type === 'connection' && ['ui-thread', 'compatibility'].includes(data.driver) && typeof data.reduced === 'boolean' && data.revision === 's25-check-2') {
-          const connectionPath = path.join(root, '.codex-audit', 's25-motion-connections.jsonl');
+          const connectionPath = path.join(root, '.audit', 's25-motion-connections.jsonl');
           fs.mkdirSync(path.dirname(connectionPath), { recursive: true });
           if (fs.existsSync(connectionPath) && fs.statSync(connectionPath).size > 1_000_000) fs.writeFileSync(connectionPath, '');
           fs.appendFileSync(connectionPath, JSON.stringify({ receivedAt: new Date().toISOString(), driver: data.driver, reduced: data.reduced, revision: data.revision }) + '\n');
           res.statusCode = 204; return res.end();
         }
         if (!oversized && data.type === 'meter' && typeof data.screen === 'string' && data.screen.length <= 40 && ['frames', 'medianMs', 'p95Ms', 'maxMs', 'missed', 'loops'].every((key) => typeof data[key] === 'number' && Number.isFinite(data[key]) && data[key] >= 0 && data[key] <= 100_000)) {
-          const meterPath = path.join(root, '.codex-audit', 's25-frame-meter.jsonl');
+          const meterPath = path.join(root, '.audit', 's25-frame-meter.jsonl');
           fs.mkdirSync(path.dirname(meterPath), { recursive: true });
           if (fs.existsSync(meterPath) && fs.statSync(meterPath).size > 2_000_000) fs.writeFileSync(meterPath, '');
           fs.appendFileSync(meterPath, JSON.stringify({ receivedAt: new Date().toISOString(), screen: data.screen, frames: data.frames, medianMs: data.medianMs, p95Ms: data.p95Ms, maxMs: data.maxMs, missed: data.missed, loops: data.loops, ...Object.fromEntries(['jsLag', 'bottleMs', 'bottleDraws', 'bottlesSeen', 'bottleFails'].filter((key) => typeof data[key] === 'number' && Number.isFinite(data[key])).map((key) => [key, data[key]])) }) + '\n');

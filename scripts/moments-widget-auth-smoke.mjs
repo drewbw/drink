@@ -7,7 +7,7 @@ const read = (name) => env.match(new RegExp('^' + name + '=(.*)$', 'm'))?.[1].tr
 const url = read('EXPO_PUBLIC_SUPABASE_URL');
 const client = createClient(url, read('EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY'), { auth: { persistSession: false, autoRefreshToken: false } });
 const checked = async (promise) => { const { data, error } = await promise; if (error) throw Error(error.message); return data; };
-const file = '.codex-audit/moments-fixture.json';
+const file = '.audit/moments-fixture.json';
 const fixture = JSON.parse(fs.readFileSync(file, 'utf8'));
 const auth = await checked(client.auth.signInAnonymously({ options: { data: { display_name: 'Moment QA Widget session', moment_qa: fixture.run } } }));
 fixture.users.push({ id: auth.user.id, name: 'Moment QA Widget session', session: { access_token: auth.session.access_token, refresh_token: auth.session.refresh_token } }); fs.writeFileSync(file, JSON.stringify(fixture));

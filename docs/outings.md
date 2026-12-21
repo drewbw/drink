@@ -7,4 +7,3 @@ old invitations, revokes the feature APIs and stops its realtime/notification de
 
 Historical event and message data is retained. The old migrations remain as
 database history; they are superseded by `20261029090111_remove_outings.sql`.
-See `docs/qa/outings-removal-release.md` for validation and release boundaries.

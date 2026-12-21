@@ -1,7 +1,6 @@
 # Moments
 
-Android first. A signed Android release bundle was requested on 29 October 2026.
-Google Play submission is not part of this request.
+Android first.
 
 ## Product contract
 
@@ -37,7 +36,7 @@ Typechecking, JS export and signed-bundle validation alone do not prove device b
 - `npm run typecheck`
 - `npm run test:moments` — capture/retry, deduplication, receipts, reactions, Unicode emoji, notification routing and media limits.
 - `npm run test:production` — existing app regressions.
-- `node scripts/moments-live-smoke.mjs --prepare` — creates disposable test identities and exercises the real API and Storage. Sessions stay in `.codex-audit/`, which is ignored. Subsequent runs omit `--prepare`.
+- `node scripts/moments-live-smoke.mjs --prepare` — creates disposable test identities and exercises the real API and Storage. Sessions stay in `.audit/`, which is ignored. Subsequent runs omit `--prepare`.
 - `scripts/moments-database-regressions.sql` — run transactionally with the four QA identity settings, then roll back; tests streak gaps, fixed timezone, 47-post pagination, access snapshots and expiry.
 - `node scripts/moments-realtime-smoke.mjs` — authorized and unauthorized private channel joins plus new/deleted post events.
 - `node scripts/moments-widget-auth-smoke.mjs` — verifies the scoped widget capability is invalidated by logout.

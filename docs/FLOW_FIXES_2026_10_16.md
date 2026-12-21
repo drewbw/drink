@@ -90,9 +90,3 @@ The later verification supersedes the earlier check count above: **99 production
 Current fixture previews: [restored Home](screenshots/home-restored-2026-10-16.png), [water priority and original selection styling](screenshots/staff-water-priority-classic-selection-2026-10-16.png), [large photo preview over the Gallery tab](screenshots/gallery-large-preview-2026-10-16.png), [inline gallery selection](screenshots/inline-gallery-selection-2026-10-16.png), [QR copy and transparent backdrop](screenshots/qr-copy-no-tint-2026-10-16.png). Earlier Home/staff screenshots show the preceding design.
 
 Expo was restarted with a clear cache on **8081**. The AAB was held during UI iteration; it has now been built as **1.0.3, build 36**, with the final water ordering and original selection styling included. See the [release artifact and verification report](../release/DRINK2-v36-RELEASE.md). The physical-device, dependency and Supabase limitations listed above remain open; this is not a claim that the entire app has zero bugs.
-
-## Development server details
-
-Expo Metro is on **8081**, from `C:\Users\broad\OneDrive\Documents\drink\drink`. Status endpoint: [localhost:8081/status](http://localhost:8081/status). The server uses development-client mode; its LAN address is `192.168.1.217:8081`.
-
-To review the source changes on an installed compatible development build, open the running Expo session. The older AAB in `release/` does not contain these new changes.

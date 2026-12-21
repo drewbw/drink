@@ -1,6 +1,6 @@
 """Build a reviewed 100-item catalogue from saved public retailer responses.
 
-Inputs live in .codex-audit/price-catalogue, never include secrets, and are fetched
+Inputs live in .audit/price-catalogue, never include secrets, and are fetched
 from the documented public source URLs. This produces data, not a sales ranking.
 """
 import datetime
@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
-AUDIT = ROOT / '.codex-audit' / 'price-catalogue'
+AUDIT = ROOT / '.audit' / 'price-catalogue'
 OUT = ROOT / 'supabase' / 'seed' / 'price-catalogue-nz.json'
 
 

@@ -71,7 +71,7 @@ export const SheetMotionContext = createContext<SharedValue<number> | null>(null
  * on a soft ease-in-out, visible the whole way: ~470 ms in all, unmounted the frame it ends. The scrim is the same
  * value. Drag-dismiss uses SHEET_FLING with the finger's speed instead. (SheetPage's back uses the glide alone.)
  */
-// Deliberately unhurried (the user wants closes slow and liquid): a softer, longer lift, then a ~680 ms glide whose
+// Deliberately unhurried (closes should feel slow and liquid): a softer, longer lift, then a ~680 ms glide whose
 // gentle start and long smooth middle keep the sheet visibly sliding the whole way down (~800 ms in all).
 export const SHEET_EXIT = { lift: { swell: .8, duration: 130 }, relax: 320, delay: 110, glide: { duration: 680, curve: [.45, 0, .25, 1] as const } } as const;
 /** Drag-to-dismiss: claim only moves past the native scroll slop, so scroll views inside sheets win first. */

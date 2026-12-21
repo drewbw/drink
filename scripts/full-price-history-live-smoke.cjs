@@ -7,7 +7,7 @@ const checked=async work=>{const{data,error}=await work;if(error)throw Error(err
  try{
   const denied=await client.rpc('get_bottle_price_history',{bottle:randomUUID()});assert(denied.error);
   const auth=await checked(client.auth.signInAnonymously({options:{data:{display_name:'Private History QA',price_history_qa:run}}}));
-  fs.writeFileSync('.codex-audit/full-price-history-identity.json',JSON.stringify({id:auth.user.id,run}));
+  fs.writeFileSync('.audit/full-price-history-identity.json',JSON.stringify({id:auth.user.id,run}));
   const catalogue=await checked(client.rpc('get_price_catalogue'));assert(catalogue.length>=555);let observations=0;const starts=[];
   for(let i=0;i<catalogue.length;i+=5){
    await Promise.all(catalogue.slice(i,i+5).map(async bottle=>{
@@ -19,6 +19,6 @@ const checked=async work=>{const{data,error}=await work;if(error)throw Error(err
   }
   const market=await checked(client.rpc('get_price_market',{market_country:'NZ'}));assert.equal(market.watches.length,0);
   const result={bottles:catalogue.length,verified_records:observations,oldest_record:starts.sort()[0],default_period:'all',created_watches:0};
-  fs.writeFileSync('.codex-audit/full-price-history-live-proof.json',JSON.stringify(result,null,2));console.log('FULL_PRICE_HISTORY_LIVE_OK',JSON.stringify(result));
+  fs.writeFileSync('.audit/full-price-history-live-proof.json',JSON.stringify(result,null,2));console.log('FULL_PRICE_HISTORY_LIVE_OK',JSON.stringify(result));
  }finally{await client.auth.signOut();}
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

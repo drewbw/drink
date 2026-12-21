@@ -1,6 +1,6 @@
 import json,re,runpy,datetime
 from pathlib import Path
-root=Path('.');audit=root/'.codex-audit/price-catalogue';h=runpy.run_path(str(root/'scripts/build-bottle-market.py')); units,category,key=h['units'],h['category'],h['key'];base=json.loads((root/'supabase/seed/bottle-market-nz.json').read_text(encoding='utf-8'));seen={key(p) for p in base};urls={o['url'] for p in base for o in p['offers']};out=[]
+root=Path('.');audit=root/'.audit/price-catalogue';h=runpy.run_path(str(root/'scripts/build-bottle-market.py')); units,category,key=h['units'],h['category'],h['key'];base=json.loads((root/'supabase/seed/bottle-market-nz.json').read_text(encoding='utf-8'));seen={key(p) for p in base};urls={o['url'] for p in base for o in p['offers']};out=[]
 allowed={'spirits','wine','beer-cider','beer','rtd','whiskey','bourbon','vodka','rum','gin','tequila','brandy','cider','bubbles','liquors'}
 for name in ['thirsty_papakura_250','thirsty_papakura_page2','thirsty_papakura_page3']:
  f=audit/(name+'.txt');observed=datetime.datetime.fromtimestamp(f.stat().st_mtime,datetime.timezone.utc).isoformat()

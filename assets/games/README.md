@@ -1,6 +1,6 @@
 # Game cover artwork
 
-Nine original square raster covers generated with the built-in `image_gen` tool, one generation per game. No stock images, external logos, or text are baked into the artwork. The source PNGs are bundled locally for offline play; titles, player counts, and buttons remain native UI.
+Nine original square raster covers, one per game. No stock images, external logos, or text are baked into the artwork. The source PNGs are bundled locally for offline play; titles, player counts, and buttons remain native UI.
 
 ## Prompt set
 
@@ -21,8 +21,6 @@ Each generation combined that direction with its own subject and palette:
 | `charades.png` | Polished clapperboard, ivory theatre masks and a floating mint-glass orb; mint backdrop. |
 | `taboo.png` | Ivory buzzer, blank cards and amber caution ribbon; tomato-red backdrop. |
 | `mindmeld.png` | Interlocking chrome and ivory speech bubbles with a lime sphere; periwinkle backdrop. |
-
-The original generated outputs are retained under the Codex image library for this chat (`01a15302-f8b7-7392-ae45-c4fd407bba08`). The files in this directory are the project deliverables and are the only paths referenced by the app.
 
 ## Cops & Robbers
 

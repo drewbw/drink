@@ -18,7 +18,7 @@ hs_err_pid*.log
 replay_pid*.log
 
 # Local-only state
-.codex-audit/
+.audit/
 .env
 .env*.local
 supabase/.temp/
