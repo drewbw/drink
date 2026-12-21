@@ -24,3 +24,9 @@ eas build --platform android --profile production
 ```
 
 The production profile creates an Android App Bundle (`.aab`). Its submit profile targets a draft release on the internal testing track.
+
+## License
+
+drink2 is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You're free to read, run, modify and share the code for personal, hobby, educational, research or nonprofit use.
+
+**Commercial use is not allowed without permission.** If you'd like to use drink2, or any part of it, to make money, ask first by contacting [@drewbw](https://github.com/drewbw) on GitHub. Commercial licences are granted case by case.
