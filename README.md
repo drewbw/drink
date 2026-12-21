@@ -15,7 +15,7 @@ please feel free to contribute :)
 
 we hope you like the app
 
-- drew
+-drew
 
 ## Run locally
 
