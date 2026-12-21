@@ -1,8 +1,21 @@
 # drink2
 
-A native iOS and Android app built with Expo, React Native, and Supabase Auth.
+
+drink2 makes drink ordering at events smooth for both bartenders and guests.  
+
+This is a native Android app built with Expo, React Native, and Supabase Auth.
 
 The `website/` directory contains the source for the DRINK2 homepage at [drink2.co](https://drink2.co/). The live site is deployed from its separate Sites project; changes in this GitHub repo do not automatically deploy the website.
+
+
+you can find this app on the google play store here: https://play.google.com/store/apps/details?id=com.drink2.mobile
+
+
+please feel free to contribute :)
+
+we hope you like the app
+
+- drew
 
 ## Run locally
 
