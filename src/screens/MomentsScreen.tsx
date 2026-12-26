@@ -18,7 +18,8 @@ import { MomentActivitySheet, MomentSettingsSheet, MomentSheet } from '../compon
 import { MomentReactionBurst, type BurstOrigin } from '../components/MomentReactionBurst';
 import { ProfileFlag } from '../components/ProfileFlag';
 import { useVerifiedMember } from '../lib/verifiedMembers';
-import Reanimated, { Easing as ReEasing, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import Reanimated, { cancelAnimation, Easing as ReEasing, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { MomentGallery } from '../components/MomentGallery';
 import { MomentEmptyActions } from '../components/MomentEmptyActions';
 import { MomentFeedPager, type MomentPagerHandle } from '../components/MomentFeedPager';
@@ -49,7 +50,7 @@ const screenMode = (mode?: MomentFeedMode): MomentFeedMode => mode === 'library'
 export function MomentsScreen({ navigation, route }: Props) {
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
-  const headerHeight = insets.top + 48;
+  const headerHeight = insets.top + 56;
   const dockClearance = insets.bottom;
   const publicLatest = useRef<string | null | undefined>(undefined);
   const [mode, setMode] = useState<MomentFeedMode>(screenMode(route.params?.mode));
@@ -512,7 +513,7 @@ export function MomentsScreen({ navigation, route }: Props) {
     </View>
     {failed && posts.length ? <Pressable accessibilityRole="button" onPress={() => void refresh()} style={[s.retry, { bottom: dockClearance + 8 }]}><Text style={s.retryText}>Couldn’t refresh. Tap to retry.</Text></Pressable> : null}
     <View pointerEvents="box-none" style={[s.headerOverlay, { height: headerHeight }]}>
-      <View pointerEvents="box-none" style={[s.header, { paddingTop: insets.top + 3, height: headerHeight }]}>
+      <View pointerEvents="box-none" style={[s.header, { paddingTop: insets.top + 11, height: headerHeight }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Home" onPress={() => slideHomeFromMoments(navigation)} style={s.icon}><Ionicons name="home-outline" size={23} color={immersive ? "#FFFFFF" : colors.ink} /></Pressable>
         <View style={{ flex: 1 }} />
         {!headerPost && mode === 'library' && summary && summary.streak > 0 ? <View accessibilityLabel={`${summary.streak} day posting streak`} style={s.streak}><Ionicons name="flame" size={16} color="#C17036" /><Text style={s.streakText}>{summary.streak}</Text></View> : null}
@@ -555,33 +556,35 @@ const MAX_MEDIA_RENEWALS = 3;
 /** How long a photo in a group stays up before the next one, as on WhatsApp. Videos stay for their length. */
 const STORY_PHOTO_SECONDS = 5;
 /**
- * The countdown along the top of every moment in the feed. A group's dots: the one showing stretches into a pill that
+ * The countdown along the top of every moment in the feed, just under the status bar and above the sender's name. A group's dots: the one showing stretches into a pill that
  * fills while it counts down, then moves on. A moment on its own gets one full-width bar; when it runs out the feed
  * scrolls on to the next moment.
  */
 function StoryDots({ index, count, top, running, seconds, reduced, onDone }: { index: number; count: number; top: number; running: boolean; seconds: number; reduced: boolean; onDone: () => void }) {
-  const progress = useRef(new Animated.Value(0)).current;
+  // Counts down on the UI thread as a scale (no layout, nothing per frame in JS), so it cannot cost the feed's
+  // swipe a frame, and a busy JS thread cannot make the bar itself hitch.
+  const progress = useSharedValue(0);
   const done = useRef(0);
   const doneRef = useRef(onDone); doneRef.current = onDone;
-  useEffect(() => { progress.setValue(0); done.current = 0; }, [index, progress]);
+  useEffect(() => { cancelAnimation(progress); progress.value = 0; done.current = 0; }, [index, progress]);
   useEffect(() => {
     if (!running) return;
     // Picks up where it stopped (a sheet opened, the app went away, the video was paused).
-    let from = 0;
-    progress.stopAnimation((value) => { from = value; });
-    const run = Animated.timing(progress, { toValue: 1, duration: Math.max(0, (1 - from) * seconds * 1000), easing: Easing.linear, useNativeDriver: false });
-    run.start(({ finished }) => { if (finished && done.current++ === 0) doneRef.current(); });
-    return () => run.stop();
+    const from = progress.value;
+    const finish = () => { if (done.current++ === 0) doneRef.current(); };
+    progress.value = withTiming(1, { duration: Math.max(0, (1 - from) * seconds * 1000), easing: ReEasing.linear }, (finished) => { 'worklet'; if (finished) scheduleOnRN(finish); });
+    return () => cancelAnimation(progress);
   }, [running, seconds, progress]);
+  const fill = useAnimatedStyle(() => ({ transform: [{ scaleX: progress.value }] }));
   return <View pointerEvents="none" accessibilityLabel={`Moment ${index + 1} of ${count}`} style={[s.storyDots, { top }]}>
     {Array.from({ length: count }, (_, at) => at === index
-      ? <View key={at} style={[s.storyDot, s.storyPill]}>{reduced ? <View style={[s.storyFill, { width: '100%' }]} /> : <Animated.View style={[s.storyFill, { width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} />}</View>
+      ? <View key={at} style={[s.storyDot, s.storyPill]}>{reduced ? <View style={[s.storyFill, { width: '100%' }]} /> : <Reanimated.View style={[s.storyFill, s.storyFillLive, fill]} />}</View>
       : <View key={at} style={[s.storyDot, at < index && s.storyDotOn]} />)}
   </View>;
 }
 const MomentCard = memo(function MomentCard({ post, height, bottomInset, current, active, recent, onReaction, onEmoji, onActivity, onSeen, onRenew, onProfile, onOptions, commentCount, onComments, poll, stickers, onVote, onVoters, story }: CardProps) {
   const insets = useSafeAreaInsets();
-  const headerHeight = insets.top + 48;
+  const headerHeight = insets.top + 56;
   const [loaded, setLoaded] = useState(false);
   const sent = useRef(false);
   const renewAt = useRef(0);
@@ -634,10 +637,10 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, current
         <LinearGradient pointerEvents="none" colors={['#00000000', '#0000008C']} style={[s.fadeBottom, { height: footerHeight + 90 }]} />
       </> : null}
       {/* Keyed on being the page in view, so coming back to a moment starts its countdown afresh. */}
-      {story ? <StoryDots key={`${post.id}-${current ? 'on' : 'off'}`} index={story.index} count={story.count} top={headerHeight + 12} reduced={reduced}
+      {story ? <StoryDots key={`${post.id}-${current ? 'on' : 'off'}`} index={story.index} count={story.count} top={insets.top + 3} reduced={reduced}
         running={active && loaded && !videoPaused && !held} seconds={post.kind === 'video' && post.duration > 0 ? Math.min(30, Math.max(3, post.duration)) : STORY_PHOTO_SECONDS}
         onDone={() => story.onStep(1)} /> : null}
-      <View pointerEvents="box-none" style={[s.senderBand, { height: headerHeight, paddingTop: insets.top + 3 }]}><MomentAuthor post={post} onPress={() => onProfile(post)} /></View>
+      <View pointerEvents="box-none" style={[s.senderBand, { height: headerHeight, paddingTop: insets.top + 11 }]}><MomentAuthor post={post} onPress={() => onProfile(post)} /></View>
       <View pointerEvents="box-none" style={s.stage}>
         {post.kind === 'photo' ? <Pressable accessibilityLabel="Double tap to send a heart" onPress={(event) => { const now = Date.now(); const at = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }; if (now - lastTap.current < 300 && post.can_react) onReaction(post, '❤️', at, at); lastTap.current = now; }} style={StyleSheet.absoluteFill} /> : null}
         {story && story.count > 1 ? <>
@@ -664,7 +667,7 @@ const MomentCard = memo(function MomentCard({ post, height, bottomInset, current
         onOpenVoters={() => onVoters(post)} onVote={(choice) => onVote(post, choice)} poll={poll}
       /> : null}
       <View onLayout={(event) => { const next = Math.round(event.nativeEvent.layout.height); setFooterHeight((value) => value === next ? value : next); }} style={[s.footer, fullBleed && s.footerOver, { paddingBottom: bottomInset + 14 }]}>
-        {post.caption ? <Text style={[s.caption, fullBleed && s.captionOver]}>{post.caption}</Text> : null}
+        {post.caption ? <Text textBreakStrategy="simple" style={[s.caption, fullBleed && s.captionOver]}>{post.caption}</Text> : null}
         {/* Your own moment: views and reactions, comments and options together in one row of matching pills. */}
         {post.is_mine ? <View style={s.ownActions}>
           <Pressable accessibilityRole="button" accessibilityLabel="View private views and reactions" onPress={() => onActivity(post)} style={({ pressed }) => [s.footerPill, pressed && s.footerPillPressed]}><Ionicons name="eye-outline" size={18} color="#FFFFFFCC" /><Text style={s.activityText}>{post.view_count ?? 0}</Text><Ionicons name="heart-outline" size={17} color="#FFFFFFCC" /><Text style={s.activityText}>{post.reaction_count ?? 0}</Text><Ionicons name="chevron-up" size={15} color="#FFFFFF88" /></Pressable>
@@ -772,6 +775,7 @@ const s = StyleSheet.create({
   storyDotOn: { backgroundColor: '#FFFFFFB3' },
   storyPill: { overflow: 'hidden' },
   storyFill: { height: '100%', borderRadius: 999, backgroundColor: '#FFFFFFB3' },
+  storyFillLive: { width: '100%', transformOrigin: 'left center' },
   storyTap: { position: 'absolute', top: 0, bottom: 0, width: '30%' },
   card: { flex: 1, overflow: 'hidden', backgroundColor: INK },
   stage: { flex: 1, minHeight: 0 },
@@ -782,7 +786,7 @@ const s = StyleSheet.create({
   footerOver: { backgroundColor: 'transparent' },
   captionOver: { textShadowColor: '#00000066', textShadowRadius: 8, textShadowOffset: { width: 0, height: 1 } },
   footer: { paddingHorizontal: 22, paddingTop: 12, alignItems: 'center', gap: 10, backgroundColor: INK },
-  caption: { color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, letterSpacing: -.2, textAlign: 'center', transform: [{ translateY: -5 }] },
+  caption: { color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, letterSpacing: -.2, textAlign: 'center', alignSelf: 'stretch', transform: [{ translateY: -5 }] },
   iconShadow: { textShadowColor: '#00000099', textShadowRadius: 6, textShadowOffset: { width: 0, height: 1 } },
   emoji: { fontSize: 27, lineHeight: 34 },
   authorCopy: { flexShrink: 1, minWidth: 0 },

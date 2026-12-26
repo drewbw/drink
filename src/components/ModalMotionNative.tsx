@@ -3,7 +3,11 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Reanimated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { MODAL_ENTER_CURVE, POPUP_ENTER, POPUP_EXIT, POPUP_NUDGE, POPUP_SPRING, POPUP_SQUASH, PopupMotionContext, REDUCED_FADE, SHEET_DISMISS_DISTANCE, SHEET_DISMISS_VELOCITY, SHEET_DRAG_SLOP, SHEET_ENTER_CURVE, SHEET_EXIT, SHEET_EXIT_CURVE, SHEET_FIRST_FRAME_DELAY, SHEET_FLING, SHEET_FLING_MAX_VELOCITY, SHEET_GRIP, SHEET_SETTLE, SHEET_SNAP_BACK, SHEET_SPRING, SheetMotionContext } from '../lib/modalTransition';
+import { MODAL_ENTER_CURVE, POPUP_ENTER, POPUP_EXIT, POPUP_NUDGE, POPUP_SPRING, POPUP_SQUASH, PopupMotionContext, REDUCED_FADE, SHEET_DISMISS_DISTANCE, SHEET_DISMISS_VELOCITY, SHEET_DRAG_SLOP, SHEET_ENTER_CURVE, SHEET_EXIT_CURVE, SHEET_FIRST_FRAME_DELAY, SHEET_GRIP, SHEET_SETTLE, SHEET_SNAP_BACK, SHEET_SPRING, SheetMotionContext, flingDownMs, slideDownMs } from '../lib/modalTransition';
+
+const SLIDE_DOWN_EASE = Easing.bezier(...SHEET_EXIT_CURVE);
+/** Leaving from a flick: starts at the finger's speed and carries on out. */
+const FLING_EASE = Easing.out(Easing.quad);
 
 const FrameProbe = typeof process !== 'undefined' && process.env.EXPO_PUBLIC_MOTION_AUDIT === '1' ? (require('./ModalFrameProbe') as typeof import('./ModalFrameProbe')).ModalFrameProbe : null;
 
@@ -98,14 +102,6 @@ export function ModalMotionNative({ visible, showToken, reduced, distance, popup
         );
         popLift.value = withDelay(inhale.duration, withTiming(POPUP_EXIT.drift, { duration: shrink.duration, easing: Easing.bezier(...shrink.curve) }));
         progress.value = withDelay(fade.delay, withTiming(0, { duration: fade.duration, easing: Easing.bezier(...fade.curve) }, gone));
-      } else if (swells) {
-        // A small lift, then a soft glide off the bottom; the scrim is the same value.
-        cancelAnimation(settle);
-        settle.value = withSequence(
-          withTiming(Math.max(settle.value, SHEET_EXIT.lift.swell), { duration: SHEET_EXIT.lift.duration, easing: Easing.out(Easing.quad) }),
-          withTiming(0, { duration: SHEET_EXIT.relax, easing: Easing.inOut(Easing.quad) }),
-        );
-        progress.value = withDelay(SHEET_EXIT.delay, withTiming(0, { duration: SHEET_EXIT.glide.duration, easing: Easing.bezier(...SHEET_EXIT.glide.curve) }, gone));
       } else {
         if (!popup) { cancelAnimation(settle); settle.value = 0; }
         progress.value = withTiming(0, { duration: reduced ? REDUCED_FADE : closeDuration, easing: Easing.bezier(...SHEET_EXIT_CURVE) }, gone);
@@ -170,7 +166,10 @@ export function ModalMotionNative({ visible, showToken, reduced, distance, popup
       if (!event.canceled && (pulled > SHEET_DISMISS_DISTANCE || (speed / 1000 > SHEET_DISMISS_VELOCITY && pulled > 24))) {
         // No second grab of a sheet already on its way out.
         accepting.value = false;
-        progress.value = withSpring(0, { ...SHEET_FLING, velocity: Math.max(-SHEET_FLING_MAX_VELOCITY, velocity) }, (finished) => { scheduleOnRN(flingEnded, Boolean(finished)); });
+        // The standard slide down from wherever it was let go; a flick carries the finger's speed out instead.
+        const left = progress.value * distance;
+        progress.value = withTiming(0, speed > 300 ? { duration: flingDownMs(left, speed), easing: FLING_EASE } : { duration: slideDownMs(progress.value), easing: SLIDE_DOWN_EASE },
+          (finished) => { scheduleOnRN(flingEnded, Boolean(finished)); });
         scheduleOnRN(dismiss);
         return;
       }

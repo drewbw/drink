@@ -5,7 +5,7 @@ import Reanimated, { cancelAnimation, Easing, FadeInDown, interpolate, useAnimat
 import { CocktailArtwork } from './DrinkArtwork';
 import { SuccessTick } from './SuccessTick';
 import { CoffeeCup } from './CoffeeMenu';
-import type { DrinkRequest } from '../lib/drinks';
+import { orderNote, type DrinkRequest } from '../lib/drinks';
 import { drinkSpec } from '../lib/bar';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { useScreenEntering } from './ScreenMotion';
@@ -27,6 +27,7 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
   const coffee = !request.alcohol && !request.mixer && /(?:^|\n)Coffee: /.test(request.notes ?? '');
   const coffeeSpec = request.notes?.match(/(?:^|\n)Coffee: ([^\n]+)/)?.[1];
   const spec = coffee ? coffeeSpec : drinkSpec(request);
+  const note = orderNote(request.notes);
   const [collecting, setCollecting] = useState(false);
   const busy = useRef(false);
   // "N min ago" is computed at render time, so re-render on a slow clock while the order is open.
@@ -80,6 +81,7 @@ export function GuestOrderCard({ request, index, onCancel, onPickup }: { request
         </Reanimated.View>
         <Text style={s.name}>{request.drink_name}</Text>
         {spec ? <Text numberOfLines={2} style={s.spec}>{spec}</Text> : null}
+        {note ? <Text numberOfLines={2} style={s.spec}>“{note}”</Text> : null}
       </View>
     </View>
 

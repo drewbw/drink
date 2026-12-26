@@ -16,6 +16,7 @@ import { useReducedMotion } from '../lib/motionPreferences';
 import { colors, fonts } from '../theme';
 import { Entrance, SpringPressable } from './Motion';
 import { ProfileAvatar } from './ProfileAvatar';
+import { ShareMusicCard } from './ShareMusicCard';
 import { SongRequestPill } from './EventSongRequests';
 import { MusicControlMenu, type CardRect } from './MusicControlMenu';
 import { useAmbientMotion } from '../lib/motionActivity';
@@ -25,8 +26,8 @@ type Props = { eventId: string; live: boolean; people: Person[]; viewerId: strin
 
 /**
  * The event's music. While someone at the event is playing music (shared from their phone), everyone sees the
- * track and can play / pause / skip / go back. Nothing shows while nobody is playing. (Sharing is switched on
- * once, in Settings; after that, opening a live event shares into it.)
+ * track and can play / pause / skip / go back. While nobody is sharing, a card invites people to share theirs. (Sharing
+ * is switched on once, in Settings; after that, opening a live event shares into it.)
  */
 export function EventMusicPlayer(props: Props) {
   if (!props.live) return null;
@@ -82,10 +83,12 @@ function LiveMusicPlayer({ eventId, people, viewerId, canManage }: Props) {
     { text: 'Stop', style: 'destructive', onPress: () => { void stopMusicShare({ remember: true }); } },
   ]);
 
-  const showing = music && music.title
-    && (onThisPhone || now - new Date(music.updated_at).getTime() < MUSIC_STALE_MS)
+  // Someone's phone is sharing here, even if its music has been paused so long the player has stepped aside.
+  const sharing = music && (onThisPhone || now - new Date(music.updated_at).getTime() < MUSIC_STALE_MS);
+  const showing = sharing && music.title
     && (music.is_playing || (music.playing_at != null && now - new Date(music.playing_at).getTime() < MUSIC_PAUSED_MS));
-  if (!showing) return null;
+  // Nobody is sharing (known, not just still loading): invite someone to.
+  if (!showing) return music === undefined || sharing ? null : <ShareMusicCard eventId={eventId} />;
 
   const playing = optimistic && optimistic.until > now ? optimistic.playing : music.is_playing;
   const elapsed = music.position_ms == null ? null
@@ -477,7 +480,15 @@ const PREVIEW_TRACKS = [
   { title: 'Dancing Queen', artist: 'ABBA', explicit: false, duration_ms: 230_000, artwork: null, source_name: 'YouTube Music', source_package: 'com.google.android.apps.youtube.music', source_icon: null },
 ];
 
-function MusicPreview({ eventId, people, viewerId }: Props) {
+/** Expo Go opens as an event with no music, showing the invite; once that's closed, the next visit has the pretend player. */
+let previewInviteClosed = false;
+
+function MusicPreview(props: Props) {
+  const [invite] = useState(!previewInviteClosed);
+  return invite ? <ShareMusicCard eventId={props.eventId} onClose={() => { previewInviteClosed = true; }} preview /> : <PlayerPreview {...props} />;
+}
+
+function PlayerPreview({ eventId, people, viewerId }: Props) {
   const [rules, setRules] = useState<MusicRules>({ allow_play: 'everyone', allow_skip: 'everyone', allow_volume: 'everyone' });
   const [menu, setMenu] = useState<CardRect | null>(null);
   const cardRef = useRef<ComponentRef<typeof View>>(null);

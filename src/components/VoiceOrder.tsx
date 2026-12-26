@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   cancelAnimation, Easing, FadeIn, FadeInDown, FadeOut, interpolateColor, LinearTransition,
   useAnimatedProps, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming, type SharedValue,
@@ -21,6 +21,7 @@ import { useReducedMotion } from '../lib/motionPreferences';
 import { playSound } from '../lib/sounds';
 import { applyVoiceStock, readVoiceStock, type StockChange } from '../lib/voiceStock';
 import { matchPerson, readVoiceOrder, sampleOrder, voiceServe, voiceVocabulary, VoiceOrderError, type VoiceMode, type VoiceOrder } from '../lib/voiceOrder';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -58,6 +59,7 @@ export function VoiceOrderSheet({ visible, onClose, eventId, mode, people = [], 
   onSent?: () => void;
 }) {
   const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [phase, setPhase] = useState<Phase>('loading');
   const [stock, setStock] = useState<BarItem[]>(() => getCachedEventBar(eventId) ?? []);
   const [unrestricted, setUnrestricted] = useState(fullMenu);
@@ -230,8 +232,8 @@ export function VoiceOrderSheet({ visible, onClose, eventId, mode, people = [], 
 
   return <SmoothModal visible={visible} onRequestClose={close} transparent motion="sheet">
     <View style={s.scrim}>
-      <Pressable accessibilityLabel="Close" onPress={close} style={{ flex: 1 }} />
-      <SafeAreaView edges={['bottom']} style={[s.sheet, { minHeight: Math.min(640, height * .74) }]}>
+      <Pressable accessibilityLabel="Close" onPress={close} style={StyleSheet.absoluteFill} />
+      <View style={[s.sheet, { minHeight: Math.min(620, height * .72), marginBottom: sheetGap(insets.bottom) }]}>
         <SheetGrip style={s.grip} />
         <View style={s.head}>
           <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={10} onPress={close} style={s.close}><Ionicons name="close" size={18} color="#FFFFFF" /></Pressable>
@@ -254,7 +256,7 @@ export function VoiceOrderSheet({ visible, onClose, eventId, mode, people = [], 
                       <SpringPressable accessibilityRole="button" onPress={listen} style={s.retry}><Ionicons name="mic" size={17} color={colors.ink} /><Text style={s.retryText}>Try again</Text></SpringPressable>
                     </Animated.View>}
         </View>
-      </SafeAreaView>
+      </View>
     </View>
   </SmoothModal>;
 }
@@ -481,6 +483,7 @@ type StockPhase = 'listening' | 'thinking' | 'confirm' | 'saving' | 'saved' | 'e
 
 export function VoiceStockSheet({ visible, onClose, eventId, stock, onSaved }: { visible: boolean; onClose: () => void; eventId: string; stock: BarItem[]; onSaved?: () => void }) {
   const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [phase, setPhase] = useState<StockPhase>('listening');
   const [transcript, setTranscript] = useState('');
   const [changes, setChanges] = useState<StockChange[]>([]);
@@ -562,8 +565,8 @@ export function VoiceStockSheet({ visible, onClose, eventId, stock, onSaved }: {
 
   return <SmoothModal visible={visible} onRequestClose={close} transparent motion="sheet">
     <View style={s.scrim}>
-      <Pressable accessibilityLabel="Close" onPress={close} style={{ flex: 1 }} />
-      <SafeAreaView edges={['bottom']} style={[s.sheet, { minHeight: Math.min(640, height * .74) }]}>
+      <Pressable accessibilityLabel="Close" onPress={close} style={StyleSheet.absoluteFill} />
+      <View style={[s.sheet, { minHeight: Math.min(620, height * .72), marginBottom: sheetGap(insets.bottom) }]}>
         <SheetGrip style={s.grip} />
         <View style={s.head}>
           <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={10} onPress={close} style={s.close}><Ionicons name="close" size={18} color="#FFFFFF" /></Pressable>
@@ -599,7 +602,7 @@ export function VoiceStockSheet({ visible, onClose, eventId, stock, onSaved }: {
                     <SpringPressable accessibilityRole="button" onPress={listen} style={s.retry}><Ionicons name="mic" size={17} color={colors.ink} /><Text style={s.retryText}>Try again</Text></SpringPressable>
                   </Animated.View>}
         </View>
-      </SafeAreaView>
+      </View>
     </View>
   </SmoothModal>;
 }
@@ -607,8 +610,8 @@ export function VoiceStockSheet({ visible, onClose, eventId, stock, onSaved }: {
 const s = StyleSheet.create({
   tile: { width: 60, height: 60, borderRadius: 20, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  scrim: { flex: 1, backgroundColor: '#0B0B0D99', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: '#0E0E10', borderTopLeftRadius: 32, borderTopRightRadius: 32, paddingHorizontal: 22, paddingTop: 8, width: '100%', maxWidth: 640, alignSelf: 'center' },
+  scrim: { ...FLOATING_HOST, backgroundColor: '#0B0B0D99' },
+  sheet: { ...FLOATING_SHEET, backgroundColor: '#0E0E10', paddingHorizontal: 22, paddingTop: 10, paddingBottom: 10 },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#FFFFFF33', marginBottom: 10 },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   close: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#FFFFFF14', alignItems: 'center', justifyContent: 'center' },

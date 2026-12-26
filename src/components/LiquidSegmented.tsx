@@ -5,12 +5,14 @@ import { useReducedMotion } from '../lib/motionPreferences';
 import { LIQUID, tickHaptic } from '../lib/liquid';
 import { colors, fonts } from '../theme';
 
-export type LiquidSegmentedOption<T extends string> = { value: T; label: string; icon?: keyof typeof Ionicons.glyphMap; iconOnly?: boolean };
+export type LiquidSegmentedOption<T extends string> = { value: T; label: string; caption?: string; icon?: keyof typeof Ionicons.glyphMap; iconOnly?: boolean; };
 export type LiquidSegmentedProps<T extends string> = {
   options: readonly LiquidSegmentedOption<T>[]; value: T | null; onChange: (value: T) => void;
   accessibilityLabel: string; disabled?: boolean; deselectable?: boolean; swipe?: boolean;
   style?: StyleProp<ViewStyle>; height?: number; inset?: number; radius?: number; fontSize?: number; iconSize?: number;
   thumbColor?: string; activeColor?: string; inactiveColor?: string; vertical?: boolean;
+  /** Space between an option's icon and its label. */
+  gap?: number;
   /** Start the thumb on this option and travel to `value` on mount. */
   fromValue?: T;
   /** Fire a selection tick when the value changes. On by default. */
@@ -27,7 +29,7 @@ const SQUASH = 1.2;
  * The thumb can also be dragged; it follows the finger and snaps to the nearest option. All motion runs on the
  * native driver, and reduced motion snaps without stretch.
  */
-export function LiquidSegmented<T extends string>({ options, value, onChange, accessibilityLabel, disabled, deselectable, swipe = true, style, height = 42, inset = 4, radius = height / 2, fontSize = 11, iconSize = 17, thumbColor = colors.ink, activeColor = colors.inverse, inactiveColor = colors.muted, vertical, fromValue, haptic = true }: LiquidSegmentedProps<T>) {
+export function LiquidSegmented<T extends string>({ options, value, onChange, accessibilityLabel, disabled, deselectable, swipe = true, style, height = 42, inset = 4, radius = height / 2, fontSize = 11, iconSize = 17, thumbColor = colors.ink, activeColor = colors.inverse, inactiveColor = colors.muted, vertical, gap, fromValue, haptic = true }: LiquidSegmentedProps<T>) {
   const index = options.findIndex((option) => option.value === value);
   const [width, setWidth] = useState(0);
   const reduced = useReducedMotion();
@@ -143,14 +145,20 @@ export function LiquidSegmented<T extends string>({ options, value, onChange, ac
   const opacities = useMemo(() => options.map((_, i) => position.interpolate({ inputRange: [i - 1, i, i + 1], outputRange: [0, 1, 0], extrapolate: 'clamp' })), [position, options.length]);
   return <View accessibilityLabel={accessibilityLabel} accessibilityRole="tablist" onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={[styles.track, { minHeight: height, borderRadius: radius, padding: inset }, style]} {...(swipe ? drag.panHandlers : {})}>
     {segment > 0 ? <Animated.View pointerEvents="none" style={[styles.thumb, { left: inset, top: inset, bottom: inset, width: segment, borderRadius: Math.max(0, radius - inset), backgroundColor: thumbColor }, motion]} /> : null}
-    {options.map((option, i) => <Pressable key={option.value} disabled={disabled} accessibilityLabel={option.label} accessibilityRole="tab" accessibilityState={{ selected: index === i, disabled: Boolean(disabled) }} onPressIn={() => press(true)} onPressOut={() => press(false)} onPress={() => choose(i)} style={styles.option}>
-      <View style={[styles.copy, vertical && styles.vertical]}>
+    {options.map((option, i) => <Pressable key={option.value} disabled={disabled} accessibilityLabel={option.caption ? `${option.label}, ${option.caption}` : option.label} accessibilityRole="tab" accessibilityState={{ selected: index === i, disabled: Boolean(disabled) }} onPressIn={() => press(true)} onPressOut={() => press(false)} onPress={() => choose(i)} style={styles.option}>
+      <View style={[styles.copy, vertical && styles.vertical, gap === undefined ? null : { gap }]}>
         {option.icon ? <Ionicons name={option.icon} size={iconSize} color={inactiveColor} /> : null}
-        {!option.iconOnly ? <Text numberOfLines={1} style={[styles.text, { fontSize, color: inactiveColor }]}>{option.label}</Text> : null}
+        {option.caption ? <View style={styles.captionGroup}>
+          <Text style={[styles.text, styles.captionTitle, { fontSize, color: inactiveColor }]}>{option.label}</Text>
+          <Text style={[styles.caption, { color: colors.muted }]}>{option.caption}</Text>
+        </View> : !option.iconOnly ? <Text numberOfLines={1} style={[styles.text, { fontSize, color: inactiveColor }]}>{option.label}</Text> : null}
       </View>
-      {index >= 0 ? <Animated.View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, styles.copy, vertical && styles.vertical, { opacity: opacities[i] }]}>
+      {index >= 0 ? <Animated.View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, styles.copy, vertical && styles.vertical, gap === undefined ? null : { gap }, { opacity: opacities[i] }]}>
         {option.icon ? <Ionicons name={option.icon} size={iconSize} color={activeColor} /> : null}
-        {!option.iconOnly ? <Text numberOfLines={1} style={[styles.text, { fontSize, color: activeColor }]}>{option.label}</Text> : null}
+        {option.caption ? <View style={styles.captionGroup}>
+          <Text style={[styles.text, styles.captionTitle, { fontSize, color: activeColor }]}>{option.label}</Text>
+          <Text style={[styles.caption, { color: colors.onInk }]}>{option.caption}</Text>
+        </View> : !option.iconOnly ? <Text numberOfLines={1} style={[styles.text, { fontSize, color: activeColor }]}>{option.label}</Text> : null}
       </Animated.View> : null}
     </Pressable>)}
   </View>;
@@ -159,5 +167,8 @@ const styles = StyleSheet.create({
   track: { flexDirection: 'row', backgroundColor: colors.surface, overflow: 'hidden' },
   thumb: { position: 'absolute' }, option: { flex: 1, alignItems: 'center', justifyContent: 'center', minWidth: 0, paddingVertical: 3 },
   copy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, width: '100%', paddingHorizontal: 2 }, vertical: { flexDirection: 'column', gap: 3 },
+  captionGroup: { flex: 1, gap: 4 },
+  captionTitle: { letterSpacing: -.15 },
+  caption: { fontFamily: fonts.regular, fontSize: 8, textAlign: 'center' },
   text: { flexShrink: 1, textAlign: 'center', fontFamily: fonts.semibold },
 });

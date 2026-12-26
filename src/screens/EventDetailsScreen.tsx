@@ -4,7 +4,6 @@ import { AnimatedDisclosure } from '../components/AnimatedDisclosure';
 import { EventPosts } from '../components/EventPosts';
 import { EventMusicPlayer } from '../components/EventMusicPlayer';
 import type { EventExitSurfaceProps } from '../components/EventExitSurfaceNative';
-import { MotionSurface } from '../components/MotionSurface';
 import { SmoothModal as Modal, ModalPresence } from '../components/SmoothModal';
 import { EventSectionTabs } from '../components/EventSectionTabs';
 import { VEnergyCan } from '../components/VEnergyCan';
@@ -16,9 +15,9 @@ import { CoffeeCup } from '../components/CoffeeMenu';
 import { AutoStockControl } from '../components/AutoStockControl';
 import { getStockSettings, type StockSettings } from '../lib/stockAutomation';
 import { InlineEventGallery } from '../components/InlineEventGallery';
-import { EventCode } from '../components/EventCode';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { goHomeSafely, navigationClock } from '../navigation/actions';
+import { SLIDE_DOWN } from '../lib/modalTransition';
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -27,7 +26,6 @@ import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
 import { ActivityIndicator, Animated, AppState, BackHandler, Dimensions, Easing, FlatList, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Bottle } from '../components/Bottle';
@@ -38,7 +36,6 @@ import { VoiceOrderButton, VoiceOrderSheet } from '../components/VoiceOrder';
 import { isDictationAvailable } from '../lib/dictation';
 import { OrdersViewSlider } from '../components/OrdersViewSlider';
 import { servingStrengthLabel } from '../lib/drinkStrength';
-import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
 import { NativeActionSheet } from '../components/NativeActionSheet';
 import { PartyGameEntry } from '../components/PartyGameEntry';
 import { RollingCounter } from '../components/RollingCounter';
@@ -52,16 +49,18 @@ import { usePlatinum } from '../lib/platinum';
 import { SuccessTick } from '../components/SuccessTick';
 import { errorSays, errorText } from '../lib/errors';
 import { bottleCountsReady, buildBarMenu, drinkSpec, getEventBar, ICE, inStock, isFizzy, setBarQuantity, tintFor, TOP_POUR_KEYS, type BarItem, type BarMenu } from '../lib/bar';
-import { cancelDrinkRequest, completeDrinkRequest, getEventDrinkRequests, getGuestDrinkUpdates, markDrinkPickedUp, manualServeDetails, nudgeDrinkRequest, reopenDrinkRequest, type DrinkRequest } from '../lib/drinks';
+import { cancelDrinkRequest, completeDrinkRequest, getEventDrinkRequests, getGuestDrinkUpdates, markDrinkPickedUp, manualServeDetails, nudgeDrinkRequest, orderNote, reopenDrinkRequest, type DrinkRequest } from '../lib/drinks';
 import { addRegisteredEventPerson, endEvent, EVENT_TYPES, getEvent, getEventDashboard, getEventServerCounts, isCrashPad, leaveEvent, ROLE_LABELS, type DrinkEvent, type EventDashboard, type EventPerson, type EventRole } from '../lib/events';
 import { rememberCrashPad } from '../lib/crashPadIds';
 import { getMyEventAccess, kickEventPerson, requestRoleChange } from '../lib/eventAccess';
 import { exportEventGallery, getEventPhotos, type EventPhoto } from '../lib/gallery';
-import { copyInviteLink, createInviteUrl, getEventInvites, requestBartender, type EventInvite } from '../lib/invites';
+import { createInviteUrl, getEventInvites, requestBartender, type EventInvite } from '../lib/invites';
 import { getFriends, type FriendProfile } from '../lib/friends';
+import { SOFT_LINE } from '../components/RoleAvatar';
+import { InviteQrSheet, InviteRow } from '../components/InviteQrSheet';
 import { RoleFriendPicker } from '../components/RoleFriendPicker';
 import { LiquidSwitch } from '../components/LiquidSwitch';
-import { getEventBeacon, refreshEventBeacon, setEventBeacon } from '../lib/nearbyEvents';
+import { getEventBeacon, keepEventBeacon, setEventBeacon } from '../lib/nearbyEvents';
 import { showDeliveredDrinkNotification, showLocalDrinkNotification } from '../lib/notifications';
 import { LoadFailure } from '../components/LoadFailure';
 import { withTimeout } from '../lib/network';
@@ -71,9 +70,6 @@ import type { RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EventDetails'>;
-// Accelerates away and is still moving at speed as it crosses the bottom edge: an ease-in-out decelerated into
-// the edge and read as the page stalling there before the pop.
-const EVENT_EXIT_CURVE = [.4, 0, .9, .45] as const;
 const EventExitSurface = nativeMotionAvailable
   ? (require('../components/EventExitSurfaceNative') as typeof import('../components/EventExitSurfaceNative')).EventExitSurfaceNative
   : EventExitSurfaceFallback;
@@ -136,6 +132,7 @@ function EventDetailsContent({ navigation, route }: Props) {
   const reduced = useReducedMotion();
   const exitPending = useRef(false);
   const [exiting, setExiting] = useState(false);
+  const startExit = useRef<(() => void) | null>(null);
   // Android, opened by hand (not restored at launch): the page slides itself up, then builds the event.
   const entering = useRef(Platform.OS === 'android' && nativeMotionAvailable && !reduced && navigationClock.readyAt > 0 && Date.now() - navigationClock.readyAt > 600).current;
   const [landed, setLanded] = useState(!entering);
@@ -155,6 +152,8 @@ function EventDetailsContent({ navigation, route }: Props) {
       return;
     }
     exitPending.current = true;
+    // The slide starts now, on the UI thread; everything below (and the re-render it causes) happens under it.
+    startExit.current?.();
     const home = state.routes.slice(0, state.index).find((screen) => screen.name === 'Home');
     // The transparent route must have Home directly underneath it during the slide.
     if (!home || state.index !== 1) {
@@ -653,7 +652,7 @@ function EventDetailsContent({ navigation, route }: Props) {
   };
 
   // The whole screen (edge to edge, the window can be shorter) plus a margin, so nothing is left at the bottom.
-  const surfaceProps = { exiting, height: Math.max(height, Dimensions.get('screen').height) + 24, duration: reduced ? 0 : 290, curve: EVENT_EXIT_CURVE, onExited: finishExit, entering, onEntered: land };
+  const surfaceProps = { exiting, height: Math.max(height, Dimensions.get('screen').height) + 24, duration: reduced ? 0 : SLIDE_DOWN.duration, curve: SLIDE_DOWN.curve, onExited: finishExit, entering, onEntered: land, starter: startExit };
   // On its way up, and until the event has been read, the page is its own outline: the bar across the top, the
   // event's name where it will be, quiet blocks where the rest goes. Nothing on it moves, and the event itself is
   // built only once the page has landed, so neither the slide nor the wait has anything to stutter.
@@ -677,6 +676,7 @@ function EventDetailsContent({ navigation, route }: Props) {
     <EventExitSurface {...surfaceProps}>
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       {loadError ? <Pressable onPress={() => void load()} style={{ padding: 12 }}><Text style={{ color: colors.muted, fontFamily: fonts.medium, fontSize: 12, textAlign: 'center' }}>Some details couldn’t refresh. Tap to retry.</Text></Pressable> : null}
+      {event.owner_id === currentUserId && event.visibility === 'public' && !isCrashPad(event) && event.status !== 'completed' && event.status !== 'cancelled' ? <BeaconKeeper eventId={event.id} /> : null}
       <InviteSheet canManage={dashboard.can_manage} owner={event.owner_id === currentUserId} members={people} onPeopleChanged={() => void load()} event={event} invite={invites.find((item) => item.role === inviteRole) ?? null} onClose={() => setInviteRole(null)} onPoster={() => setPosterOpen(true)} onRole={setInviteRole} role={inviteRole} />
       {/* A sign on a wall always hands out the guest role, never host or bartender. */}
       <InvitePoster code={event.join_code} event={event} onClose={() => setPosterOpen(false)} url={guestInviteUrl} visible={posterOpen} />
@@ -1311,6 +1311,7 @@ function OrderCard({ avatar, who, canComplete, compact, guest, index, onCancel, 
   // A zero-proof order has no pour to call out, so 'none' never reaches the ticket.
   const spec = drinkSpec(request, '  ·  ');
   const service = manualServeDetails(request.notes);
+  const note = orderNote(request.notes);
   const pickup = request.fulfilment_mode === 'pickup';
   const pickupPill = pickup ? <View style={styles.pickupPill}><Text style={styles.pickupPillText}>PICK UP</Text></View> : null;
 
@@ -1342,6 +1343,7 @@ function OrderCard({ avatar, who, canComplete, compact, guest, index, onCancel, 
           <Text style={[styles.orderName, compact && styles.orderNameCompact]}>{request.drink_name}</Text>
           {spec ? <Text style={styles.orderMeta}>{spec}</Text> : null}
           {service ? <ServiceSpec serve={service} /> : null}
+          {note ? <View accessible accessibilityLabel={`Special request: ${note}`} style={styles.orderNote}><Ionicons name="chatbubble-ellipses-outline" size={compact ? 12 : 14} color={colors.ink} /><Text style={styles.orderNoteText}>{note}</Text></View> : null}
           {pickupPill}
 
           {canComplete ? <SpringPressable disabled={phase !== 'idle'} accessibilityState={{ busy: phase === 'serving' }} onPress={() => void serve()} style={[styles.doneOrder, compact && styles.doneOrderCompact]}>
@@ -1704,6 +1706,19 @@ function Avatar({ name, size = 45, uri }: { name: string; size?: number; uri?: s
   return <ProfileAvatar name={name} size={size} uri={uri} />;
 }
 
+/** While the host has the event open, keeps its "nearby" position current (on open, on return to the app, every 10 min). */
+function BeaconKeeper({ eventId }: { eventId: string }) {
+  useEffect(() => {
+    let last = 0;
+    const keep = () => { if (Date.now() - last < 5 * 60_000) return; last = Date.now(); void keepEventBeacon(eventId); };
+    keep();
+    const timer = setInterval(keep, 10 * 60_000);
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') keep(); });
+    return () => { clearInterval(timer); sub.remove(); };
+  }, [eventId]);
+  return null;
+}
+
 function InviteSheet({ canManage, owner, members, onPeopleChanged, event, invite, onClose, onPoster, onRole, role }: { canManage: boolean; owner: boolean; members: DashboardPerson[]; onPeopleChanged: () => void; event: DrinkEvent; invite: EventInvite | null; onClose: () => void; onPoster: () => void; onRole: (role: EventRole) => void; role: EventRole | null }) {
   // The owner can add friends straight in, before or after the event starts (only the owner may add people).
   const [picking, setPicking] = useState(false);
@@ -1743,8 +1758,6 @@ function InviteSheet({ canManage, owner, members, onPeopleChanged, event, invite
     void getEventBeacon(event.id).then((on) => {
       if (!live) return;
       setNearby(on);
-      // Still on: follow the host if the party has moved since it was switched on.
-      if (on) void refreshEventBeacon(event.id).catch(() => undefined);
     }).catch(() => { if (live) setNearby(false); });
     return () => { live = false; };
   }, [findable, role, event.id]);
@@ -1755,54 +1768,23 @@ function InviteSheet({ canManage, owner, members, onPeopleChanged, event, invite
     catch (error) { setNearby(!on); Alert.alert('Couldn’t change that', errorText(error, 'Check your connection and try again.')); }
     finally { setNearbyBusy(false); }
   };
-  const url = invite && role ? createInviteUrl(invite.token, role) : null;
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1900);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  const copy = (link: string) => {
-    copyInviteLink(link);
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setCopied(true);
-  };
-  const selectRole = (nextRole: EventRole) => {
-    if (nextRole === role) return;
-    void Haptics.selectionAsync();
-    onRole(nextRole);
-  };
-  return <Modal animationType="fade" onRequestClose={onClose} transparent visible={Boolean(role)}><View style={styles.modalBackdrop}><MotionSurface style={[styles.inviteSheet, { maxHeight: '94%', minHeight: 0 }]}><ScrollView keyboardShouldPersistTaps="handled" bounces={false} showsVerticalScrollIndicator={false}>
-    <View style={styles.sheetHead}><Text style={styles.sheetTitle}>Scan to join.</Text><IconButton accessibilityLabel="Close" color={colors.ink} name="close" onPress={onClose} size={19} style={styles.sheetClose} /></View>
-    {/* Only the bar team hands out host and bartender roles; a guest can still bring friends in. */}
-    {canManage ? <View style={{ marginTop: 26 }}><LiquidSegmentedControl accessibilityLabel="Invite role" options={ROLES.map((item) => ({ value: item, label: ROLE_LABELS[item].singular }))} value={role} onChange={selectRole} height={44} fontSize={10} /></View> : null}
-    {url ? <>
-      <View style={styles.qr}><QRCode backgroundColor={colors.inverse} color={colors.ink} quietZone={10} size={205} value={url} /></View>
-      <EventCode code={event.join_code} />
-      <View style={styles.inviteActions}>
-        <SpringPressable containerStyle={styles.inviteActionWrap} onPress={() => copy(url)} style={styles.copyLink}><WiggleIcon color={colors.ink} name={copied ? 'checkmark' : 'link-outline'} size={17} /><Text style={styles.copyLinkText}>{copied ? 'Copied' : 'Copy link'}</Text></SpringPressable>
-        <SpringPressable containerStyle={styles.inviteActionWrap} onPress={() => void Share.share({ message: `Join ${event.title} as ${role}: ${url}` })} style={styles.share}><WiggleIcon color={colors.inverse} name="share-outline" size={17} /><Text style={styles.shareText}>Share</Text></SpringPressable>
-      </View>
-      {findable && nearby !== null ? <View style={styles.nearbySwitch}><LiquidSwitch label="Let people nearby join" icon="navigate-outline" value={nearby} onChange={(on) => void switchNearby(on)} description="Anyone within about 150 m sees a Join button on their Home screen. Your exact location is never shown." /></View> : null}
-      {owner && role ? <SpringPressable accessibilityRole="button" onPress={() => void openFriends()} style={styles.posterAction}>
-        <Text style={styles.posterTitle}>{role === 'bartender' ? 'Invite friends to bartend' : `Add friends as ${ROLE_LABELS[role].plural.toLowerCase()}`}</Text>
-        <WiggleIcon color={colors.ink} name="people-outline" size={19} />
-      </SpringPressable> : null}
-      <SpringPressable onPress={onPoster} style={styles.posterAction}>
-        <Text style={styles.posterTitle}>Printable sign</Text>
-        <WiggleIcon color={colors.ink} name="print-outline" size={19} />
-      </SpringPressable>
-    </> : <View style={styles.qrFallback}>
-      {/* Every member can read the event row, so the join code always works even when the
-          token invite is out of reach. Never leave a spinner running on a dead end. */}
-      <WiggleIcon color={colors.faint} name="qr-code-outline" size={26} />
-      <Text style={styles.qrFallbackTitle}>QR unavailable</Text>
-      <Text style={styles.qrFallbackText}>This event&apos;s scan code is not available to you. Share the event code instead — anyone can join with it.</Text>
-      <EventCode code={event.join_code} />
-    </View>}
-  </ScrollView></MotionSurface></View>
-  <RoleFriendPicker friends={pickable} loading={loadingFriends} onClose={closeFriends} onToggle={(friend) => void addFriend(friend)} role={picking ? role : null} selectedIds={added} emptyText="All your friends are already here. Add more friends from your profile." />
-  </Modal>;
+  const showNearby = findable && nearby !== null;
+  return <InviteQrSheet
+    code={event.join_code}
+    eventTitle={event.title}
+    invite={invite}
+    // Every member can read the event row, so the code still works when the token invite is out of reach.
+    missing="QR unavailable. Share the guest code instead."
+    onClose={onClose}
+    // Only the bar team hands out host and bartender roles; a guest can still bring friends in.
+    onRole={canManage ? onRole : undefined}
+    overlay={<RoleFriendPicker friends={pickable} loading={loadingFriends} onClose={closeFriends} onToggle={(friend) => void addFriend(friend)} role={picking ? role : null} selectedIds={added} emptyText="All your friends are already here. Add more friends from your profile." />}
+    role={role}
+  >
+    {owner && role ? <InviteRow icon="people-outline" label={role === 'bartender' ? 'Invite friends to bartend' : 'Pick friends'} onPress={() => void openFriends()} /> : null}
+    <InviteRow divided={owner} icon="print-outline" label="Printable sign" onPress={onPoster} />
+    {showNearby ? <View style={styles.nearbySwitch}><LiquidSwitch label="Let people nearby join" icon="navigate-outline" value={nearby} onChange={(on) => void switchNearby(on)} description="Anyone within about 150 m sees a Join button on their Home screen. Your exact location is never shown." /></View> : null}
+  </InviteQrSheet>;
 }
 
 function EmptyState({ icon, text, title }: { icon: keyof typeof Ionicons.glyphMap; text?: string; title: string }) {
@@ -2066,8 +2048,8 @@ const styles = StyleSheet.create({
   ratioBadge: { minWidth: 43, minHeight: 28, borderRadius: 10, backgroundColor: colors.ink, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
   ratioBadgeText: { color: colors.inverse, fontFamily: fonts.extraBold, fontSize: 11, letterSpacing: -.2 },
   serveSpecText: { flex: 1, color: colors.muted, fontFamily: fonts.semibold, fontSize: 8.5, textTransform: 'capitalize' },
-  orderNote: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
-  orderNoteText: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 9 },
+  orderNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 10, borderRadius: 12, backgroundColor: '#F2F1E9', paddingHorizontal: 10, paddingVertical: 8 },
+  orderNoteText: { flex: 1, color: colors.ink, fontFamily: fonts.medium, fontSize: 11, lineHeight: 15 },
   guestCard: { borderRadius: 26, backgroundColor: colors.surface, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
   guestCardCompact: { borderRadius: 19, paddingHorizontal: 10, paddingTop: 10 },
   guestStatus: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -2149,29 +2131,5 @@ const styles = StyleSheet.create({
   emptyText: { color: colors.muted, fontFamily: fonts.regular, fontSize: 9, lineHeight: 15, textAlign: 'center', marginTop: 4 },
   
   
-  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'transparent' },
-  inviteSheet: { minHeight: 550, borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, padding: 22 },
-  sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 29, lineHeight: 41, letterSpacing: -1.2 },
-  sheetClose: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  roleSwitch: { height: 46, borderRadius: 16, padding: 4, backgroundColor: colors.surface, flexDirection: 'row', marginTop: 20 },
-  roleSwitchThumb: { position: 'absolute', left: 4, top: 4, bottom: 4, borderRadius: 12, backgroundColor: colors.ink },
-  roleSwitchItem: { flex: 1, zIndex: 1, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  roleSwitchLabel: { alignItems: 'center', justifyContent: 'center' },
-  roleSwitchText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 11 },
-  roleSwitchTextSelected: { position: 'absolute', color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },
-  qr: { alignSelf: 'center', marginTop: 24, borderRadius: 20, overflow: 'hidden' },
-  qrFallback: { alignItems: 'center', paddingTop: 46, paddingHorizontal: 6 },
-  qrFallbackTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, marginTop: 14 },
-  qrFallbackText: { display: 'none' },
-  qrFallbackCode: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 30, lineHeight: 42, letterSpacing: 7, marginTop: 26, marginBottom: 26 },
-  inviteActions: { flexDirection: 'row', gap: 8, marginTop: 22 },
-  inviteActionWrap: { flex: 1 },
-  copyLink: { minHeight: 54, borderRadius: 18, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  copyLinkText: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 11 },
-  nearbySwitch: { borderRadius: 18, backgroundColor: colors.surface, paddingHorizontal: 14, marginTop: 8 },
-  posterAction: { minHeight: 66, borderRadius: 18, backgroundColor: colors.surface, paddingHorizontal: 16, marginTop: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  posterTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  share: { minHeight: 54, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  shareText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 11 },
+  nearbySwitch: { borderTopWidth: 1, borderTopColor: SOFT_LINE },
 });

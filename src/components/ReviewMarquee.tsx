@@ -7,6 +7,7 @@ import Reanimated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, 
 
 import { useReducedMotion } from '../lib/motionPreferences';
 import { ProfileAvatar } from './ProfileAvatar';
+import { SOFT_LINE } from './RoleAvatar';
 import { colors, fonts } from '../theme';
 
 export type Review = { quote: string; name: string; handle: string; avatar: string | null; rating: number };
@@ -96,8 +97,10 @@ const styles = StyleSheet.create({
   fadeRight: { right: 0 },
   card: {
     width: CARD_WIDTH,
-    borderRadius: 19,
-    backgroundColor: colors.surface,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: SOFT_LINE,
+    backgroundColor: colors.canvas,
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 12,

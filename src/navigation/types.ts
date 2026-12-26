@@ -15,7 +15,8 @@ export type RootStackParamList = {
   Moments: { postId?: string; mode?: 'feed' | 'library' | 'friends' | 'everyone' | 'mine' | 'archive'; refreshKey?: number; comments?: boolean; commentId?: string } | undefined;
   MomentCamera: { pick?: boolean; shared?: { uri: string; kind: 'photo' | 'video'; mimeType?: string } } | undefined;
   Profile: { profileId?: string } | undefined;
-  Settings: undefined;
+  /** `focus`: open scrolled to that setting. */
+  Settings: { focus?: 'music' } | undefined;
   Guide: undefined;
   Platinum: undefined;
   Leaderboard: undefined;

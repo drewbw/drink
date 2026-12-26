@@ -8,6 +8,7 @@ import { LiquidSegmentedControl } from './LiquidSegmentedControl';
 import { ProfileAvatar } from './ProfileAvatar';
 import { SheetGrip, SmoothModal } from './SmoothModal';
 import { ROLE_LABELS, type EventRole } from '../lib/events';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -59,7 +60,7 @@ export function EventMeSheet({ visible, onClose, name, avatarUrl, role, eventTit
   return <SmoothModal motion="sheet" scrimColor={colors.scrim} onRequestClose={onClose} statusBarTranslucent visible={visible}>
     <View style={s.host}>
       <Pressable accessibilityLabel="Close" onPress={onClose} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 10 }]}>
+      <View accessibilityViewIsModal style={[s.sheet, { marginBottom: sheetGap(insets.bottom) }]}>
         <SheetGrip style={s.grip} />
         <View style={s.identity}>
           <ProfileAvatar name={name} uri={avatarUrl} size={60} />
@@ -103,8 +104,8 @@ function Row({ icon, title, detail, danger, onPress }: { icon: keyof typeof Ioni
 }
 
 const s = StyleSheet.create({
-  host: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 20, paddingTop: 10, backgroundColor: colors.canvas },
+  host: FLOATING_HOST,
+  sheet: { ...FLOATING_SHEET, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 20, backgroundColor: colors.canvas },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 16 },
   identity: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   identityCopy: { flex: 1, minWidth: 0 },

@@ -127,6 +127,16 @@ export function manualServeDetails(notes: string | null) {
   };
 }
 
+/**
+ * What the guest typed under "Special request". The same field also carries lines the app writes
+ * itself (walk-up, serve, strength, coffee spec, voice marker); those are shown elsewhere on the ticket.
+ */
+export function orderNote(notes: string | null | undefined) {
+  return (notes ?? '').split('\n').map((line) => line.trim())
+    .filter((line, index) => line && !/^(?:Walk-up at the bar$|Walk-up for |Serve: |Strength: (?:custom|house)$|Coffee: |Ordered by voice$)/.test(line) && !(index === 0 && /^For /.test(line)))
+    .join(' · ');
+}
+
 /** Re-pings the assigned bartender. The edge function only lets the requester do this. */
 export async function nudgeDrinkRequest(requestId: string) {
   const { error } = await requireClient().rpc('nudge_drink_request', { target_request_id: requestId });

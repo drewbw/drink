@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { SpringPressable } from './Motion';
-import { ProfileAvatar } from './ProfileAvatar';
+import { EventTypeArt } from './EventTypePicker';
+import { RoleAvatar, SOFT_LINE } from './RoleAvatar';
 import { useAmbientMotion } from '../lib/motionActivity';
 import { useReducedMotion } from '../lib/motionPreferences';
-import { getEventDashboard, ROLE_LABELS, type DrinkEvent, type EventDashboard } from '../lib/events';
+import { getEventDashboard, ROLE_LABELS, type DrinkEvent, type EventDashboard, type EventRole } from '../lib/events';
 import { getSessionUser, supabase } from '../lib/supabase';
 import { colors, fonts } from '../theme';
 
-type Face = { key: string; name: string; uri: string | null };
+type Face = { key: string; name: string; role: EventRole; uri: string | null };
 type Extras = { dashboard: EventDashboard | null; waiting: number | null; faces: Face[]; userId: string | null };
 
 /** Light, fail-soft extras for the card: one dashboard RPC, one head-only count, and up to four faces. */
@@ -32,7 +33,7 @@ async function loadExtras(event: DrinkEvent): Promise<Extras> {
       return error ? null : count ?? 0;
     };
     const faceQuery = async () => {
-      const { data: people, error } = await client.from('event_people').select('id,user_id,name').eq('event_id', event.id).order('created_at', { ascending: false }).limit(4);
+      const { data: people, error } = await client.from('event_people').select('id,user_id,name,role').eq('event_id', event.id).order('created_at', { ascending: false }).limit(4);
       if (error || !people) return [];
       const ids = people.map((person) => person.user_id).filter((id): id is string => !!id);
       const avatars = new Map<string, string | null>();
@@ -40,7 +41,7 @@ async function loadExtras(event: DrinkEvent): Promise<Extras> {
         const { data: profiles } = await client.from('profiles').select('id,avatar_url').in('id', ids);
         for (const profile of profiles ?? []) avatars.set(profile.id as string, (profile.avatar_url as string | null) ?? null);
       }
-      return people.map((person) => ({ key: person.id as string, name: person.name as string, uri: person.user_id ? avatars.get(person.user_id) ?? null : null }));
+      return people.map((person) => ({ key: person.id as string, name: person.name as string, role: person.role as EventRole, uri: person.user_id ? avatars.get(person.user_id) ?? null : null }));
     };
     [waiting, faces] = await Promise.all([countQuery().catch(() => null), faceQuery().catch(() => [])]);
   }
@@ -48,7 +49,7 @@ async function loadExtras(event: DrinkEvent): Promise<Extras> {
 }
 
 function statusLabel(event: DrinkEvent, now: number) {
-  if (event.status === 'live') return 'LIVE';
+  if (event.status === 'live') return 'Live now';
   const minutes = Math.round((new Date(event.starts_at).getTime() - now) / 60000);
   if (minutes <= 1) return 'Starting now';
   if (minutes < 60) return `Starts in ${minutes}m`;
@@ -64,6 +65,7 @@ export const LIVE_CARD_SLIM = 72;
 export function LiveEventCard({ event, onPress, size = 'full' }: { event: DrinkEvent; onPress: () => void; size?: 'full' | 'slim' | 'tile' }) {
   const compact = size !== 'full';
   const tile = size === 'tile';
+  const { width } = useWindowDimensions();
   const ambient = useAmbientMotion();
   const reduced = useReducedMotion();
   const live = event.status === 'live';
@@ -119,23 +121,24 @@ export function LiveEventCard({ event, onPress, size = 'full' }: { event: DrinkE
   const dashboard = extras?.dashboard ?? null;
   const role = dashboard?.viewer_role ?? (extras?.userId && extras.userId === event.owner_id ? 'host' : extras ? 'guest' : null);
   const people = dashboard ? dashboard.guest_count + dashboard.host_count + dashboard.bartender_count : null;
-  const meta = [role ? ROLE_LABELS[role].singular : null, people != null ? `${people} ${people === 1 ? 'person' : 'people'}` : null].filter(Boolean).join(' · ');
+  const roleName = role ? ROLE_LABELS[role].singular : null;
 
-  // One pill for the queue (or the guest's own order), with the other stat as quiet text beside it.
-  type Stat = { icon: keyof typeof Ionicons.glyphMap; label: string; busy?: boolean };
-  let pill: Stat | null = null;
-  const quiet: string[] = [];
-  if (live && extras?.waiting != null) {
-    if (role === 'guest') { if (extras.waiting > 0) pill = { icon: 'time-outline', label: extras.waiting > 1 ? `${extras.waiting} orders coming` : 'Your drink is coming', busy: true }; }
-    else pill = extras.waiting ? { icon: 'receipt-outline', label: `${extras.waiting} waiting`, busy: true } : { icon: 'checkmark-circle-outline', label: 'Queue clear' };
+  // The numbers under the line. Drinks poured holds its place while the rest loads, so nothing shifts.
+  type Stat = { key: string; value: string; label: string; busy?: boolean };
+  const stats: Stat[] = [];
+  const waiting = extras?.waiting ?? null;
+  if (live) {
+    stats.push({ key: 'poured', value: dashboard ? dashboard.total_drinks.toLocaleString() : '–', label: 'Poured' });
+    // A guest only hears about their own order, and only while there is one.
+    if (waiting != null && (role !== 'guest' || waiting > 0)) stats.push({ key: 'waiting', value: waiting.toLocaleString(), label: role === 'guest' ? 'On the way' : 'Waiting', busy: waiting > 0 });
+  } else {
+    const starts = new Date(event.starts_at);
+    stats.push({ key: 'starts', value: new Intl.DateTimeFormat('en-NZ', { hour: 'numeric', minute: '2-digit' }).format(starts), label: new Intl.DateTimeFormat('en-NZ', { weekday: 'short', day: 'numeric', month: 'short' }).format(starts) });
   }
-  if (live && dashboard) quiet.push(`${dashboard.total_drinks} poured`);
-  if (!live) quiet.push(new Intl.DateTimeFormat('en-NZ', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(event.starts_at)));
-  if (extras && !pill && !quiet.length) quiet.push('Back to the event');
 
-  // Tiny pop on the pill when the count changes (not on first load).
+  // Tiny pop on the queue when the count changes (not on first load).
   const pop = useRef(new Animated.Value(1)).current;
-  const popKey = pill?.label ?? null;
+  const popKey = waiting == null ? null : String(waiting);
   const lastPopKey = useRef<string | null>(null);
   useEffect(() => {
     const previous = lastPopKey.current;
@@ -147,8 +150,9 @@ export function LiveEventCard({ event, onPress, size = 'full' }: { event: DrinkE
   }, [pop, popKey, reduced]);
 
   const status = statusLabel(event, now);
-  const faces = extras?.faces ?? [];
-  const label = `${live ? 'Live now' : status}. ${event.title}. ${meta}.${pill ? ` ${pill.label}.` : ''} Back to the event.`;
+  const faces = (extras?.faces ?? []).slice(0, width < 360 ? 2 : 3);
+  const more = people == null ? 0 : Math.max(0, people - faces.length);
+  const label = [status, event.title, roleName, people == null ? null : `${people} ${people === 1 ? 'person' : 'people'}`, ...stats.filter((stat) => stat.value !== '–').map((stat) => live ? `${stat.value} ${stat.label.toLowerCase()}` : `${stat.label}, ${stat.value}`), 'Back to the event'].filter(Boolean).join('. ');
 
   return <SpringPressable
     accessibilityRole="button"
@@ -159,65 +163,65 @@ export function LiveEventCard({ event, onPress, size = 'full' }: { event: DrinkE
     onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined); onPress(); }}
   >
     <Animated.View style={[styles.card, compact && styles.cardCompact, { transform: [{ scaleX: squishX }, { scaleY: squishY }] }]}>
-      <View style={styles.copy}>
-        <View style={styles.statusRow}>
-          {live ? <View style={styles.dotWrap}>
-            <Animated.View style={[styles.ring, { opacity: ring.interpolate({ inputRange: [0, 1], outputRange: [.5, 0] }), transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 2.6] }) }] }]} />
-            <View style={styles.dot} />
-          </View> : null}
-          <Text numberOfLines={1} style={[styles.status, live && styles.statusLive]}>{live ? 'LIVE' : status.toUpperCase()}</Text>
-          {meta && !tile ? <Text numberOfLines={1} style={styles.meta}>  ·  {meta}</Text> : null}
+      <View style={styles.head}>
+        {tile ? null : <EventTypeArt size={44} type={event.event_type} />}
+        <View style={styles.copy}>
+          <Text numberOfLines={tile ? 2 : 1} style={[styles.title, tile && styles.titleTile]}>{event.title}</Text>
+          <View style={styles.statusRow}>
+            {live ? <View style={styles.dotWrap}>
+              <Animated.View style={[styles.dot, styles.ring, { opacity: ring.interpolate({ inputRange: [0, 1], outputRange: [.45, 0] }), transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 2.4] }) }] }]} />
+              <View style={styles.dot} />
+            </View> : null}
+            <Text numberOfLines={1} style={styles.status}>{status}{roleName && !tile ? ` · ${roleName}` : ''}</Text>
+          </View>
         </View>
-        <Text numberOfLines={tile ? 2 : 1} style={[styles.title, compact && styles.titleCompact, tile && styles.titleTile]}>{event.title}</Text>
-        {compact ? null : <View style={styles.statsRow}>
-          {pill ? <Animated.View style={[styles.pill, { transform: [{ scale: pop }] }]}>
-            {pill.busy ? <View style={styles.pillDot} /> : null}
-            <Ionicons name={pill.icon} size={12} color={pill.busy ? colors.inverse : colors.onInk} />
-            <Text numberOfLines={1} style={[styles.pillText, pill.busy && styles.pillTextBusy]}>{pill.label}</Text>
-          </Animated.View> : null}
-          {quiet.length ? <Text numberOfLines={1} style={styles.stats}>{quiet.join('  ·  ')}</Text> : null}
-        </View>}
+        {tile ? null : <Animated.View style={{ transform: [{ translateX: nudge.interpolate({ inputRange: [0, 1], outputRange: [0, 3] }) }] }}>
+          <Ionicons name="chevron-forward" size={17} color={colors.faint} />
+        </Animated.View>}
       </View>
-      {faces.length && !compact ? <View style={styles.faces}>
-        {faces.slice(0, 3).map((face, index) => <View key={face.key} style={[styles.face, index > 0 && styles.faceOverlap, { zIndex: 3 - index }]}>
-          <ProfileAvatar name={face.name} uri={face.uri} size={24} />
+      {compact ? null : <View style={styles.foot}>
+        {stats.map((stat) => <View key={stat.key} style={styles.stat}>
+          <Animated.Text numberOfLines={1} style={[styles.value, stat.key === 'waiting' && styles.valuePop, stat.key === 'waiting' && { transform: [{ scale: pop }] }]}>{stat.value}</Animated.Text>
+          <View style={styles.statLabelRow}>
+            {stat.busy ? <View style={styles.busyDot} /> : null}
+            <Text numberOfLines={1} style={styles.statLabel}>{stat.label}</Text>
+          </View>
         </View>)}
-      </View> : null}
-      {tile ? null : <View style={[styles.go, compact && styles.goCompact]}>
-        <Animated.View style={{ transform: [{ translateX: nudge.interpolate({ inputRange: [0, 1], outputRange: [0, 3] }) }] }}>
-          <Ionicons name="chevron-forward" size={18} color={colors.ink} />
-        </Animated.View>
+        <View style={styles.faces}>
+          {faces.map((face, index) => <View key={face.key} style={[styles.face, index > 0 && styles.faceOverlap, { zIndex: 3 - index }]}>
+            <RoleAvatar name={face.name} role={face.role} size={28} uri={face.uri} />
+          </View>)}
+          {faces.length && more ? <Text style={styles.more}>+{more.toLocaleString()}</Text> : null}
+        </View>
       </View>}
     </Animated.View>
   </SpringPressable>;
 }
 
 const styles = StyleSheet.create({
-  card: { borderRadius: 22, backgroundColor: colors.ink, paddingLeft: 18, paddingRight: 14, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  card: { borderRadius: 24, borderWidth: 1, borderColor: SOFT_LINE, backgroundColor: colors.canvas, paddingHorizontal: 15, paddingVertical: 13 },
   // Matches the slim recap card beside it: same height and corners.
-  cardCompact: { height: LIVE_CARD_SLIM, borderRadius: 20, paddingLeft: 18, paddingRight: 14, paddingVertical: 0, gap: 10 },
-  titleCompact: { fontSize: 16, lineHeight: 21, letterSpacing: -.4 },
-  // Half width: no button, and a long name gets a second line instead of being cut short.
-  titleTile: { fontSize: 14, lineHeight: 18, letterSpacing: -.2, marginTop: 4 },
-  goCompact: { width: 32, height: 32, borderRadius: 16 },
+  cardCompact: { height: LIVE_CARD_SLIM, borderRadius: 20, paddingVertical: 0, justifyContent: 'center' },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   copy: { flex: 1, minWidth: 0 },
-  statusRow: { flexDirection: 'row', alignItems: 'center', minHeight: 14 },
-  dotWrap: { width: 7, height: 7, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#B4DFBE' },
-  ring: { position: 'absolute', width: 6, height: 6, borderRadius: 3, backgroundColor: '#B4DFBE' },
-  status: { color: colors.onInk, fontFamily: fonts.semibold, fontSize: 9.5, letterSpacing: 1.2 },
-  statusLive: { color: colors.inverse },
-  meta: { flexShrink: 1, color: colors.onInkFaint, fontFamily: fonts.medium, fontSize: 11 },
-  title: { color: colors.inverse, fontFamily: fonts.medium, fontSize: 18, lineHeight: 24, letterSpacing: -.5, marginTop: 3 },
-  // Fixed height so the row is reserved while extras load and nothing jumps.
-  statsRow: { flexDirection: 'row', alignItems: 'center', height: 24, marginTop: 6, gap: 8, minWidth: 0 },
-  pill: { flexShrink: 1, minWidth: 0, height: 24, borderRadius: 12, paddingHorizontal: 8, backgroundColor: colors.onInkLine, flexDirection: 'row', alignItems: 'center', gap: 4 },
-  pillDot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: '#F2B66D' },
-  pillText: { flexShrink: 1, color: colors.onInk, fontFamily: fonts.semibold, fontSize: 11, lineHeight: 14, includeFontPadding: false },
-  pillTextBusy: { color: colors.inverse },
-  stats: { flexShrink: 1, color: colors.onInk, fontFamily: fonts.regular, fontSize: 12, lineHeight: 16 },
-  faces: { flexDirection: 'row', alignItems: 'center' },
-  face: { borderRadius: 10, borderWidth: 2, borderColor: colors.ink },
-  faceOverlap: { marginLeft: -8 },
-  go: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.inverse, alignItems: 'center', justifyContent: 'center' },
+  title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 16, lineHeight: 22, letterSpacing: -.4 },
+  // Half width: a long name gets a second line instead of being cut short.
+  titleTile: { fontSize: 14, lineHeight: 18, letterSpacing: -.2 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
+  dotWrap: { width: 7, height: 7, marginRight: 6 },
+  dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#4FAE74' },
+  ring: { position: 'absolute' },
+  status: { flexShrink: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 16 },
+  // The height is held while the extras load, so nothing jumps.
+  foot: { flexDirection: 'row', alignItems: 'center', gap: 22, minHeight: 50, marginTop: 13, paddingTop: 12, borderTopWidth: 1, borderTopColor: SOFT_LINE },
+  stat: { flexShrink: 0 },
+  value: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, letterSpacing: -.5 },
+  valuePop: { alignSelf: 'flex-start' },
+  statLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  statLabel: { flexShrink: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 15 },
+  busyDot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: '#E9A03B' },
+  faces: { flexDirection: 'row', alignItems: 'center', marginLeft: 'auto' },
+  face: { borderRadius: 16, borderWidth: 2, borderColor: colors.canvas, backgroundColor: colors.canvas },
+  faceOverlap: { marginLeft: -10 },
+  more: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12, marginLeft: 5 },
 });

@@ -13,6 +13,7 @@ import type { RootStackParamList } from '../navigation/types';
 import { getDialog } from '../lib/dialogs';
 import { isAnyModalPresented } from '../lib/motionActivity';
 import { getSessionUser } from '../lib/supabase';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 import { useMarketEnabled } from '../lib/marketSwitch';
 import { screenTimeMs, trackScreenTime } from '../lib/screenTime';
@@ -92,7 +93,7 @@ export function PremiumNotice() {
   return <SmoothModal motion="sheet" scrimColor={colors.scrim} onRequestClose={close} statusBarTranslucent visible={visible}>
     <View style={s.host}>
       <Pressable accessibilityLabel="Close" onPress={close} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 14 }]}>
+      <View accessibilityViewIsModal style={[s.sheet, { marginBottom: sheetGap(insets.bottom) }]}>
         <SheetGrip style={s.grip} />
 
         {/* Mounted with the sheet so the diamond's light catches the crown each time it opens. */}
@@ -129,8 +130,8 @@ const FEATURES: { icon: keyof typeof Ionicons.glyphMap; title: string }[] = [
 ];
 
 const s = StyleSheet.create({
-  host: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 22, paddingTop: 10, backgroundColor: colors.canvas },
+  host: FLOATING_HOST,
+  sheet: { ...FLOATING_SHEET, paddingHorizontal: 22, paddingTop: 10, paddingBottom: 22, backgroundColor: colors.canvas },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 24 },
   diamond: { alignSelf: 'center', width: 52, height: 52 },
   title: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 28, lineHeight: 36, letterSpacing: -.6, textAlign: 'center', marginTop: 20 },

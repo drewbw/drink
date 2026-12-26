@@ -20,6 +20,7 @@ import { useReducedMotion } from '../lib/motionPreferences';
 import { prepareScanPhoto, scanBarPhoto } from '../lib/barScan';
 import { MY_BAR_ITEMS, setInMyBar, useMyBar } from '../lib/myBar';
 import { wash } from '../lib/cocktails';
+import { SHEET_EDGE, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 type Stage = 'camera' | 'reading' | 'found';
@@ -124,7 +125,7 @@ export function ScanCamera({ visible, onClose }: { visible: boolean; onClose: ()
     onClose();
   };
   const granted = permission?.granted === true;
-  const tile = (width - 40 - 20) / 3;
+  const tile = (width - SHEET_EDGE * 2 - 40 - 20) / 3;
 
   return <SmoothModal visible={visible} motion="screen" onRequestClose={stage === 'reading' ? () => undefined : onClose}>
     <View style={s.screen}>
@@ -169,7 +170,7 @@ export function ScanCamera({ visible, onClose }: { visible: boolean; onClose: ()
       <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, s.flash, flashStyle]} />
 
       {stage === 'found' ? <Reanimated.View entering={reduced ? FadeIn.duration(160) : SlideInDown.duration(420).easing(Easing.out(Easing.cubic))} exiting={FadeOut.duration(140)}
-        style={[s.panel, { paddingBottom: insets.bottom + 18 }]}>
+        style={[s.panel, { bottom: sheetGap(insets.bottom) }]}>
         <View style={s.panelHead}>
           <Text style={s.panelTitle}>Found {found.length} {found.length === 1 ? 'thing' : 'things'}</Text>
           <Pressable accessibilityRole="button" hitSlop={10} onPress={() => { setStage('camera'); setPhoto(null); setFound([]); setSkip(new Set()); }}>
@@ -223,7 +224,7 @@ const s = StyleSheet.create({
   allowText: { color: colors.ink, fontFamily: fonts.bold, fontSize: 15 },
   readingDot: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   flash: { backgroundColor: '#FFFFFF' },
-  panel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 22, paddingHorizontal: 20, borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas },
+  panel: { position: 'absolute', left: SHEET_EDGE, right: SHEET_EDGE, paddingTop: 22, paddingHorizontal: 20, paddingBottom: 20, borderRadius: 34, backgroundColor: colors.canvas },
   panelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 16 },
   panelTitle: { flexShrink: 1, color: colors.ink, fontFamily: fonts.bold, fontSize: 22, letterSpacing: -.6 },
   retake: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 14 },

@@ -15,6 +15,7 @@ import { isAnyModalPresented } from '../lib/motionActivity';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { getSessionUser } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 const SEEN_KEY = 'drink2:welcome-seen:';
@@ -110,7 +111,7 @@ export function WelcomeSheet() {
   return <SmoothModal motion="sheet" scrimColor={colors.scrim} onRequestClose={() => close()} onEntered={() => setEntered(true)} onDismiss={openGuide} statusBarTranslucent visible={visible}>
     <View style={s.host}>
       <Pressable accessibilityLabel="Close" onPress={() => close()} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, { maxHeight: Math.max(320, height - insets.top - 10), paddingBottom: Math.max(insets.bottom, 14) + 8 }]}>
+      <View accessibilityViewIsModal style={[s.sheet, { maxHeight: Math.max(320, height - insets.top - 10 - sheetGap(insets.bottom)), marginBottom: sheetGap(insets.bottom) }]}>
         <SheetGrip style={s.grip} />
         <ScrollView bounces={false} showsVerticalScrollIndicator={false} style={s.scroll}>
           <BrandGlass size={34} />
@@ -138,8 +139,8 @@ export function WelcomeSheet() {
 }
 
 const s = StyleSheet.create({
-  host: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 28, paddingTop: 10, backgroundColor: colors.canvas },
+  host: FLOATING_HOST,
+  sheet: { ...FLOATING_SHEET, paddingHorizontal: 28, paddingTop: 10, paddingBottom: 18, backgroundColor: colors.canvas },
   grip: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 26 },
   scroll: { flexGrow: 0 },
   title: { color: colors.ink, fontFamily: fonts.bold, fontSize: 26, lineHeight: 32, letterSpacing: -.8, marginTop: 18 },

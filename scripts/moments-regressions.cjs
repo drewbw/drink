@@ -720,7 +720,8 @@ const post = { id: 'post-1', author_id: 'author', author_name: 'Friend', kind: '
     const { MomentSheet } = load('src/components/MomentSheets.tsx', { ...base, '../lib/moments': {}, './SmoothModal': { SmoothModal: 'Modal' }, './ProfileAvatar': { ProfileAvatar: 'Avatar' }, './useKeyboardInset': { useKeyboardInset: () => 300 } });
     let tree; await act(async () => { tree = create(React.createElement(MomentSheet, { title: 'React', close() {} }, React.createElement('TextInput'))); });
     const panel = tree.root.findAllByType('View').find(node => node.props.accessibilityViewIsModal);
-    assert.equal(panel.props.style.at(-1).maxHeight, 404);
+    assert.equal(panel.props.style.at(-1).maxHeight, 392);
+    assert.equal(panel.props.style.at(-1).marginBottom, 12, 'the sheet floats above the keyboard, not joined to it');
     const viewport = tree.root.findAllByType('View').find(node => node.props.style?.at?.(-1)?.paddingBottom === 300);
     assert.ok(viewport, 'the sheet is raised clear of the native keyboard');
     assert.equal(tree.root.findByType('ScrollView').props.keyboardShouldPersistTaps, 'handled');

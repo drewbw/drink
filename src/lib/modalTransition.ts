@@ -6,14 +6,30 @@ export const ModalTransitionContext = createContext(false);
 
 // Enter durations drive the timing fallback (web, older clients, full-screen surfaces); native sheets land on SHEET_SPRING, popups on POPUP_SPRING.
 export const MODAL_ENTER = { popup: 240, sheet: 360, screen: 360, scrim: 240 };
+/**
+ * The one way anything closes by sliding down (modal sheets and full-screen modals, Join / Create event, the event
+ * page going back to Home): this long for a full trip off the bottom, on a curve that accelerates away and is still
+ * moving at speed as it crosses the edge. A surface let go part-way down takes proportionally less (slideDownMs).
+ */
+export const SLIDE_DOWN = { duration: 220, curve: [.4, 0, .9, .45] as const, min: 120 } as const;
+/** How long the slide down takes from `remaining` (1 = the whole way, 0 = already gone). */
+export function slideDownMs(remaining: number) {
+  'worklet';
+  return Math.max(SLIDE_DOWN.min, SLIDE_DOWN.duration * Math.sqrt(Math.max(0, Math.min(1, remaining))));
+}
+/** Let go with a flick: starts at the finger's speed (px/s over `distance` px left) and is never slower than the standard slide. */
+export function flingDownMs(distance: number, speed: number) {
+  'worklet';
+  return Math.min(SLIDE_DOWN.duration, Math.max(100, (2 * distance / Math.max(1, speed)) * 1000));
+}
 // Exits are quicker than entrances: once someone has decided to leave, get out of the way.
-export const MODAL_EXIT = { popup: 180, sheet: 260, screen: 320, scrim: 200 };
+export const MODAL_EXIT = { popup: 180, sheet: SLIDE_DOWN.duration, screen: SLIDE_DOWN.duration, scrim: 200 };
 export const MODAL_ENTER_CURVE = [.18, .82, .28, 1] as const;
 export const SHEET_ENTER_CURVE = [.22, .8, .24, 1] as const;
 /** Let the native window commit its first layout before starting the full-screen slide. */
 export const SHEET_FIRST_FRAME_DELAY = 24;
 export const POPUP_EXIT_CURVE = [.35, 0, .6, 1] as const;
-export const SHEET_EXIT_CURVE = [.42, 0, .8, .55] as const;
+export const SHEET_EXIT_CURVE = SLIDE_DOWN.curve;
 export const POPUP_TRANSLATE = 10;
 export const POPUP_SCALE = .94;
 /** Reduced motion swaps travel for a quick cross-fade. */
@@ -27,15 +43,6 @@ export const REDUCED_FADE = 160;
 export const SHEET_SPRING = { damping: 36, stiffness: 320, mass: 1 } as const;
 /** A sheet dragged and let go without dismissing springs back on this, carrying the finger's speed (ratio ~1.0). */
 export const SHEET_SNAP_BACK = { damping: 35, stiffness: 300, mass: 1, overshootClamping: true } as const;
-/**
- * A dismissing release: one spring off the bottom carrying the finger's speed (ratio ~0.85, so it eases away rather
- * than snapping); clamped, so it ends the frame it is fully off screen. With the release speed capped at
- * SHEET_FLING_MAX_VELOCITY even a hard flick takes ~330 ms to clear the screen (a slow let-go ~350 ms).
- */
-// Softer than before so even a flick glides away (~500 ms) rather than vanishing.
-export const SHEET_FLING = { damping: 20, stiffness: 120, mass: 1, overshootClamping: true } as const;
-/** The fastest release a fling carries, in sheet travels per second (~1.3 screen heights/s). */
-export const SHEET_FLING_MAX_VELOCITY = 1.3;
 /**
  * The modal sheets' landing: the rise itself never overshoots (no gap can open under a sheet whose shape the modal
  * does not know), so the liquid settle is a bottom-anchored swell instead. It eases up from rest over `rise` ms,
@@ -65,15 +72,6 @@ export const SHEET_PAGE_SKIRT = 72;
 export const SHEET_CONTENT_TRAIL = { max: 9, spring: { damping: 41, stiffness: 420, mass: 1 } } as const;
 /** Inside a modal sheet on the native driver (null elsewhere): the grip stretch, 0 at rest and toward 1 while pulled. */
 export const SheetMotionContext = createContext<SharedValue<number> | null>(null);
-/**
- * A sheet's close (button, backdrop, back): a ~1% bottom-anchored swell over `lift.duration` ms (the top edge rises a
- * few px, no gap) that relaxes over `relax` ms, while from `delay` ms the sheet glides down over `glide.duration` ms
- * on a soft ease-in-out, visible the whole way: ~470 ms in all, unmounted the frame it ends. The scrim is the same
- * value. Drag-dismiss uses SHEET_FLING with the finger's speed instead. (SheetPage's back uses the glide alone.)
- */
-// Deliberately unhurried (closes should feel slow and liquid): a softer, longer lift, then a ~680 ms glide whose
-// gentle start and long smooth middle keep the sheet visibly sliding the whole way down (~800 ms in all).
-export const SHEET_EXIT = { lift: { swell: .8, duration: 130 }, relax: 320, delay: 110, glide: { duration: 680, curve: [.45, 0, .25, 1] as const } } as const;
 /** Drag-to-dismiss: claim only moves past the native scroll slop, so scroll views inside sheets win first. */
 export const SHEET_DRAG_SLOP = 14;
 export const SHEET_DISMISS_DISTANCE = 110;

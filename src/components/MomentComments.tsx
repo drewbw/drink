@@ -19,6 +19,7 @@ import {
   addMomentComment, commentAge, COMMENT_MAX, COMMENT_QUICK_EMOJI, COMMENT_REACTIONS, COMMENT_REPORT_REASONS, compactCount, countComments,
   deleteMomentComment, reactToMomentComment, reportMomentComment, threadComments, useMomentComments, type MomentComment,
 } from '../lib/momentComments';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 type Me = { id: string; name: string; avatar: string | null };
@@ -188,14 +189,15 @@ export function MomentCommentsSheet({ post, focusComment, onClose, onCount, onPr
   }, []);
   const openProfile = useCallback((profileId: string) => { close(); onProfile(profileId); }, [close, onProfile]);
 
-  const sheetHeight = Math.max(320, Math.min(height * .8, height - keyboard - insets.top - 12));
+  const gap = sheetGap(insets.bottom, keyboard);
+  const sheetHeight = Math.max(320, Math.min(height * .8, height - keyboard - insets.top - 12 - gap));
   const remaining = COMMENT_MAX - text.length;
   const canSend = text.trim().length > 0 && remaining >= 0;
 
   return <SmoothModal visible={Boolean(post)} motion="sheet" transparent statusBarTranslucent onRequestClose={close}>
     <View style={[s.host, { paddingBottom: keyboard }]}>
       <Pressable accessibilityLabel="Close comments" onPress={close} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, { height: sheetHeight }]}>
+      <View accessibilityViewIsModal style={[s.sheet, { height: sheetHeight, marginBottom: gap }]}>
         <SheetGrip style={s.grip} />
         <View style={s.header}>
           <View style={s.headerSide} />
@@ -239,7 +241,7 @@ export function MomentCommentsSheet({ post, focusComment, onClose, onCount, onPr
           </View>}
         />}
 
-        {canComment ? <View style={[s.composer, { paddingBottom: keyboard ? 22 : Math.max(insets.bottom, 12) }]}>
+        {canComment ? <View style={s.composer}>
           {replyTo ? <Reanimated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} style={s.replyBar}>
             <Text numberOfLines={1} style={s.replyText}>Replying to <Text style={s.replyName}>{replyTo.mine ? 'yourself' : replyTo.author_name}</Text></Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Cancel reply" hitSlop={10} onPress={() => setReplyTo(null)}><Ionicons name="close" size={16} color={colors.muted} /></Pressable>
@@ -272,13 +274,13 @@ export function MomentCommentsSheet({ post, focusComment, onClose, onCount, onPr
               </Pressable>
             </View>
           </View>
-        </View> : data ? <View style={[s.closed, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+        </View> : data ? <View style={s.closed}>
           <Ionicons name="lock-closed-outline" size={14} color={colors.muted} /><Text style={s.closedText}>Comments are closed on this moment.</Text>
         </View> : null}
 
         {menu ? <CommentMenu comment={menu} canReply={canComment} onClose={() => setMenu(null)} onReact={react} onReply={startReply}
           onCopy={(comment) => { Clipboard.setString(comment.body); setMenu(null); void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined); }}
-          onDelete={remove} onReport={report} bottom={Math.max(insets.bottom, 12)} /> : null}
+          onDelete={remove} onReport={report} /> : null}
       </View>
     </View>
   </SmoothModal>;
@@ -363,8 +365,8 @@ function SendPlane({ flights, reduced }: { flights: number; reduced: boolean }) 
 }
 
 /** Long-press panel: any reaction, then reply, copy, delete (yours, or anything on your moment) or report. */
-function CommentMenu({ comment, canReply, bottom, onClose, onReact, onReply, onCopy, onDelete, onReport }: {
-  comment: MomentComment; canReply: boolean; bottom: number; onClose: () => void;
+function CommentMenu({ comment, canReply, onClose, onReact, onReply, onCopy, onDelete, onReport }: {
+  comment: MomentComment; canReply: boolean; onClose: () => void;
   onReact: (comment: MomentComment, emoji: string | null) => void; onReply: (comment: MomentComment) => void;
   onCopy: (comment: MomentComment) => void; onDelete: (comment: MomentComment) => void; onReport: (comment: MomentComment) => void;
 }) {
@@ -372,7 +374,7 @@ function CommentMenu({ comment, canReply, bottom, onClose, onReact, onReply, onC
     <Reanimated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(120)} style={[StyleSheet.absoluteFill, s.menuScrim]}>
       <Pressable accessibilityLabel="Close comment options" onPress={onClose} style={StyleSheet.absoluteFill} />
     </Reanimated.View>
-    <Reanimated.View entering={FadeInDown.duration(220)} exiting={FadeOut.duration(120)} style={[s.menu, { paddingBottom: bottom }]}>
+    <Reanimated.View entering={FadeInDown.duration(220)} exiting={FadeOut.duration(120)} style={s.menu}>
       <Text numberOfLines={2} style={s.menuQuote}><Text style={s.menuQuoteName}>{comment.author_name} </Text>{comment.body}</Text>
       <View style={s.menuReactions}>
         {COMMENT_REACTIONS.map((emoji) => <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={comment.my_reaction === emoji ? `Remove ${emoji}` : `React ${emoji}`}
@@ -397,8 +399,8 @@ function MenuRow({ icon, label, destructive = false, onPress }: { icon: keyof ty
 }
 
 const s = StyleSheet.create({
-  host: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.canvas, overflow: 'hidden' },
+  host: FLOATING_HOST,
+  sheet: { ...FLOATING_SHEET, backgroundColor: colors.canvas, overflow: 'hidden' },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginTop: 10 },
   header: { height: 46, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10 },
   headerSide: { width: 40, height: 40 },
@@ -434,7 +436,7 @@ const s = StyleSheet.create({
   threadToggle: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 64, paddingVertical: 6, marginBottom: 4 },
   threadLine: { width: 24, height: StyleSheet.hairlineWidth * 2, backgroundColor: '#CFCFC9' },
   threadText: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 12 },
-  composer: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: 8, paddingHorizontal: 12, backgroundColor: colors.canvas },
+  composer: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: 8, paddingHorizontal: 12, paddingBottom: 14, backgroundColor: colors.canvas },
   replyBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 6, paddingBottom: 8 },
   replyText: { flex: 1, color: colors.muted, fontFamily: fonts.medium, fontSize: 12.5 },
   replyName: { color: colors.ink, fontFamily: fonts.semibold },
@@ -449,12 +451,11 @@ const s = StyleSheet.create({
   send: { width: 32, height: 32, borderRadius: 16, marginBottom: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, overflow: 'hidden' },
   sendOff: { backgroundColor: '#C9C9C2' },
   plane: { marginLeft: -2, marginBottom: -1 },
-  closed: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
+  closed: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 14, paddingBottom: 18, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
   closedText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12.5 },
   pressed: { opacity: .6 },
   menuScrim: { backgroundColor: '#11110F33' },
-  menu: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 16, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: colors.canvas,
-    shadowColor: '#000', shadowOpacity: .14, shadowRadius: 18, shadowOffset: { width: 0, height: -4 }, elevation: 12 },
+  menu: { position: 'absolute', left: 10, right: 10, bottom: 10, paddingTop: 16, paddingBottom: 8, borderRadius: 26, overflow: 'hidden', backgroundColor: colors.canvas },
   menuQuote: { paddingHorizontal: 20, color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
   menuQuoteName: { color: colors.ink, fontFamily: fonts.semibold },
   menuReactions: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },

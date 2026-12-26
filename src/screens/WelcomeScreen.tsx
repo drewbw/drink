@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react';
-import { Ionicons } from '@expo/vector-icons';
+import { useEffect } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Reanimated, { Easing as REasing, FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { GlassLineup } from '../components/GlassLineup';
+import { SpringPressable } from '../components/Motion';
 import { ReviewMarquee } from '../components/ReviewMarquee';
 import { useReducedMotion } from '../lib/motionPreferences';
 import type { RootStackParamList } from '../navigation/types';
@@ -13,18 +14,16 @@ import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Welcome'>;
 
-const LINES = ['Good people.', 'Great nights.', 'Welcome in.'];
+const LINE = 'Good people. Great nights.';
 
 export function WelcomeScreen({ navigation }: Props) {
   const reduced = useReducedMotion();
-  const { width } = useWindowDimensions();
-  // The headline scales with the phone so the longest line always sits just inside the gutters.
-  const size = Math.max(38, Math.min(52, Math.round((width - 48) * 0.141)));
-  // Each line keeps Manrope's full glyph height (so its reveal mask never clips ascenders or descenders) and the
-  // masks overlap to set the visible leading tight.
-  const lineBox = Math.round(size * 1.38);
-  const leading = Math.round(size * 1.06);
-  const type = { fontSize: size, lineHeight: lineBox, letterSpacing: -size * 0.046 };
+  const { width, height } = useWindowDimensions();
+  // Short phones get a smaller toast, so both buttons are always on screen.
+  const short = height < 740;
+  // The name scales with the phone. Its line box is taller than the type so the reveal never clips the k or the d.
+  const size = Math.max(56, Math.min(80, Math.round(width * 0.185)));
+  const lineBox = Math.round(size * 1.3);
 
   const open = (screen: 'SignIn' | 'SignUp') => {
     void Haptics.selectionAsync();
@@ -34,27 +33,29 @@ export function WelcomeScreen({ navigation }: Props) {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <Text style={styles.wordmark}>drink2</Text>
-        </View>
-
-        <View style={styles.body}>
-          <View accessible accessibilityLabel={LINES.join(' ')} accessibilityRole="header" style={styles.headline}>
-            {LINES.map((line, index) => (
-              <RevealLine key={line} delay={120 + index * 110} height={lineBox} overlap={lineBox - leading} reduced={reduced}>
-                <Text style={[styles.title, type, index === LINES.length - 1 && styles.titleQuiet]}>{line}</Text>
-              </RevealLine>
-            ))}
+        <View style={[styles.hero, short && styles.heroShort]}>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.art, short && styles.artShort]}>
+            <GlassLineup width={Math.min(380, Math.round(width * (short ? 0.54 : 0.8)))} />
           </View>
-
-          <Reanimated.View entering={reduced ? undefined : FadeIn.duration(900).delay(620)} style={styles.reviews}>
-            <ReviewMarquee />
+          <RevealLine delay={80} height={lineBox} reduced={reduced}>
+            <Text accessibilityRole="header" maxFontSizeMultiplier={1.1} style={[styles.wordmark, { fontSize: size, lineHeight: lineBox, letterSpacing: -size * 0.055 }]}>drink2</Text>
+          </RevealLine>
+          <Reanimated.View entering={reduced ? undefined : FadeIn.duration(700).delay(380)}>
+            <Text style={styles.line}>{LINE}</Text>
           </Reanimated.View>
         </View>
 
+        <Reanimated.View entering={reduced ? undefined : FadeIn.duration(900).delay(620)}>
+          <ReviewMarquee />
+        </Reanimated.View>
+
         <View style={styles.actions}>
-          <ArrowButton label="Log in" onPress={() => open('SignIn')} variant="primary" />
-          <ArrowButton label="Sign up" onPress={() => open('SignUp')} variant="secondary" />
+          <SpringPressable accessibilityRole="button" onPress={() => open('SignIn')} style={[styles.button, styles.primaryButton]}>
+            <Text style={[styles.buttonLabel, styles.primaryLabel]}>Log in</Text>
+          </SpringPressable>
+          <SpringPressable accessibilityRole="button" onPress={() => open('SignUp')} style={[styles.button, styles.secondaryButton]}>
+            <Text style={styles.buttonLabel}>Sign up</Text>
+          </SpringPressable>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -62,7 +63,7 @@ export function WelcomeScreen({ navigation }: Props) {
 }
 
 /** A line of type that rises into view from behind its own baseline, editorial-style. */
-function RevealLine({ children, delay, height, overlap, reduced }: { children: React.ReactNode; delay: number; height: number; overlap: number; reduced: boolean }) {
+function RevealLine({ children, delay, height, reduced }: { children: React.ReactNode; delay: number; height: number; reduced: boolean }) {
   const progress = useSharedValue(reduced ? 1 : 0);
   useEffect(() => {
     if (reduced) { progress.value = 1; return; }
@@ -73,126 +74,38 @@ function RevealLine({ children, delay, height, overlap, reduced }: { children: R
     transform: [{ translateY: (1 - progress.value) * height }],
   }));
   return (
-    <View style={[styles.lineMask, { height, marginBottom: -overlap }]}>
+    <View style={[styles.lineMask, { height }]}>
       <Reanimated.View style={rise}>{children}</Reanimated.View>
     </View>
   );
 }
 
-type ArrowButtonProps = {
-  label: string;
-  onPress: () => void;
-  variant: 'primary' | 'secondary';
-};
-
-function ArrowButton({ label, onPress, variant }: ArrowButtonProps) {
-  const primary = variant === 'primary';
-  const arrowRotation = useRef(new Animated.Value(0)).current;
-
-  const handlePress = () => {
-    if (!primary) {
-      onPress();
-      return;
-    }
-
-    arrowRotation.setValue(0);
-    Animated.timing(arrowRotation, {
-      toValue: 1,
-      duration: 150,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start(() => onPress());
-  };
-
-  const rotate = arrowRotation.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '45deg'],
-  });
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={handlePress}
-      style={({ pressed }) => [
-        styles.button,
-        primary ? styles.primaryButton : styles.secondaryButton,
-        pressed && styles.pressed,
-      ]}
-    >
-      <Text style={[styles.buttonLabel, primary ? styles.primaryLabel : styles.secondaryLabel]}>{label}</Text>
-      {primary && (
-        <Animated.View style={[styles.arrow, styles.primaryArrow, { transform: [{ rotate }] }]}>
-          <Ionicons color={colors.ink} name="arrow-forward" size={18} />
-        </Animated.View>
-      )}
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.canvas,
-    paddingHorizontal: 24,
-    paddingBottom: 12,
-  },
+  screen: { flex: 1, backgroundColor: colors.canvas, paddingBottom: 12 },
   scroll: { flexGrow: 1 },
-  header: {
-    paddingTop: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  wordmark: {
-    color: colors.ink,
-    fontFamily: fonts.extraBold,
-    fontSize: 22,
-    letterSpacing: -1.45,
-  },
-  body: {
-    flexGrow: 1,
-    justifyContent: 'flex-end',
-    paddingTop: 40,
-    paddingBottom: 28,
-  },
-  headline: { paddingBottom: 18 },
+  hero: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 28 },
+  heroShort: { paddingVertical: 10 },
+  art: { marginBottom: 36 },
+  artShort: { marginBottom: 14 },
+  wordmark: { color: colors.ink, fontFamily: fonts.extraBold, textAlign: 'center', paddingHorizontal: 8 },
+  line: { color: colors.muted, fontFamily: fonts.medium, fontSize: 18, lineHeight: 26, letterSpacing: -0.35, textAlign: 'center' },
   lineMask: { overflow: 'hidden' },
-  title: {
-    color: colors.ink,
-    fontFamily: fonts.regular,
-  },
-  titleQuiet: { color: colors.faint },
-  reviews: { marginHorizontal: -24, marginTop: 40 },
-  actions: { gap: 10 },
+  actions: { gap: 10, paddingHorizontal: 24, paddingTop: 28 },
   button: {
-    minHeight: 62,
-    borderRadius: 31,
-    paddingLeft: 24,
-    paddingRight: 8,
-    flexDirection: 'row',
+    minHeight: 60,
+    borderRadius: 30,
+    paddingHorizontal: 24,
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
   },
   primaryButton: { backgroundColor: colors.ink },
-  secondaryButton: {
-    backgroundColor: colors.surface,
-    justifyContent: 'center',
-    paddingRight: 24,
-  },
+  secondaryButton: { backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.line },
   buttonLabel: {
+    color: colors.ink,
     fontFamily: fonts.semibold,
-    flexShrink: 1, fontSize: 16,
+    fontSize: 16,
     lineHeight: 23,
     letterSpacing: -0.15,
   },
   primaryLabel: { color: colors.inverse },
-  secondaryLabel: { color: colors.ink },
-  arrow: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryArrow: { backgroundColor: colors.inverse },
-  pressed: { opacity: 0.62, transform: [{ scale: 0.992 }] },
 });

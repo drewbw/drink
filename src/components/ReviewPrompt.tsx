@@ -12,6 +12,7 @@ import { isAnyModalPresented } from '../lib/motionActivity';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { getSessionUser } from '../lib/supabase';
 import { finishShowcase, openWhenClear, POPUP_SHOWCASE, useShowcaseTurn } from '../lib/devShowcase';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 /** Per device: how many times the prompt was closed without reviewing, and whether the review button was used. */
@@ -116,7 +117,7 @@ export function ReviewPrompt() {
   return <SmoothModal motion="sheet" scrimColor={colors.scrim} onRequestClose={close} onEntered={() => setEntered(true)} statusBarTranslucent visible={visible}>
     <View style={s.host}>
       <Pressable accessibilityLabel="Close" onPress={close} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 8 }]}>
+      <View accessibilityViewIsModal style={[s.sheet, { marginBottom: sheetGap(insets.bottom) }]}>
         <SheetGrip style={s.grip} />
         <View accessibilityLabel="Five stars" accessible style={s.stars}>
           {[0, 1, 2, 3, 4].map((index) => <Reanimated.View key={`${index}-${stagger ? 'in' : 'wait'}`}
@@ -139,8 +140,8 @@ export function ReviewPrompt() {
 }
 
 const s = StyleSheet.create({
-  host: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 24, paddingTop: 10, backgroundColor: colors.canvas },
+  host: FLOATING_HOST,
+  sheet: { ...FLOATING_SHEET, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 18, backgroundColor: colors.canvas },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 22 },
   stars: { flexDirection: 'row', justifyContent: 'center', gap: 6 },
   waiting: { opacity: 0 },

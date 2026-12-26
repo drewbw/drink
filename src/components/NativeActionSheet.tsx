@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 export type NativeSheetAction = { label: string; detail?: string; icon: keyof typeof Ionicons.glyphMap; destructive?: boolean; onPress: () => void };
@@ -27,7 +28,7 @@ export function NativeActionSheet({ visible, title, message, actions, onClose }:
   return <Modal visible={visible} transparent animationType="none" statusBarTranslucent onRequestClose={() => close()} onDismiss={finish}>
     <View style={[styles.root, styles.scrim]}>
       <Pressable accessibilityLabel="Dismiss actions" accessibilityRole="button" onPress={() => close()} style={StyleSheet.absoluteFill} />
-      <MotionSurface accessibilityViewIsModal style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+      <MotionSurface accessibilityViewIsModal style={[styles.sheet, { marginBottom: sheetGap(insets.bottom) }]}>
         <View accessible={false} style={styles.handle} />
         <View style={styles.header}><View style={styles.copy}><Text accessibilityRole="header" style={styles.title}>{content.current.title}</Text>{content.current.message ? <Text style={styles.message}>{content.current.message}</Text> : null}</View><Pressable accessibilityLabel="Close actions" accessibilityRole="button" hitSlop={10} onPress={() => close()} style={styles.close}><Ionicons name="close" size={19} color={colors.muted} /></Pressable></View>
         <ScrollView keyboardShouldPersistTaps="handled" bounces={false} showsVerticalScrollIndicator={false}>
@@ -42,8 +43,8 @@ export function NativeActionSheet({ visible, title, message, actions, onClose }:
   </Modal>;
 }
 const styles = StyleSheet.create({
-  root: { flex: 1, justifyContent: 'flex-end' }, scrim: { backgroundColor: '#11110F3D' },
-  sheet: { maxHeight: '80%', backgroundColor: colors.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 10 },
+  root: FLOATING_HOST, scrim: { backgroundColor: '#11110F3D' },
+  sheet: { ...FLOATING_SHEET, maxHeight: '80%', backgroundColor: colors.canvas, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 14 },
   handle: { width: 32, height: 4, borderRadius: 2, backgroundColor: colors.line, alignSelf: 'center', marginBottom: 20 },
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, marginBottom: 18 }, copy: { flex: 1 },
   title: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 22, letterSpacing: -.7 }, message: { fontFamily: fonts.regular, color: colors.muted, fontSize: 12, lineHeight: 19, marginTop: 6 },

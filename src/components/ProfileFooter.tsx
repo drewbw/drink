@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SpringPressable, WiggleIcon } from './Motion';
 import { PlatinumPass } from './PlatinumPass';
 import { ReferralCard } from './ReferralCard';
+import { RiseIn } from './RiseIn';
 import { AppAlert as Alert } from '../lib/dialogs';
 import type { PlatinumStatus } from '../lib/platinum';
 import { colors, fonts } from '../theme';
@@ -30,13 +31,17 @@ const openFeatureRequest = () => void Linking.openURL('mailto:support.drink2@gma
 });
 
 /** The bottom of your own profile: Platinum up top, then everything else as one tidy group. */
-export function ProfileFooter({ platinum, showReferrals, name, handle, memberId, onPlatinum, onGuide, onLogout }: {
+export function ProfileFooter({ platinum, showReferrals, name, handle, memberId, shown = true, order = 0, onReferralsReady, onPlatinum, onGuide, onLogout }: {
   platinum: PlatinumStatus | null;
   /** Guests have no account to reward, so they don't get an invite card. */
   showReferrals: boolean;
   name: string;
   handle?: string | null;
   memberId: string;
+  /** The cards rise in together once the page has everything, starting from this place in its cascade. */
+  shown?: boolean;
+  order?: number;
+  onReferralsReady?: () => void;
   onPlatinum: () => void;
   onGuide: () => void;
   onLogout: () => void;
@@ -51,11 +56,11 @@ export function ProfileFooter({ platinum, showReferrals, name, handle, memberId,
 
   return <View style={s.footer}>
     {/* Members already have Platinum, so the invite-for-Platinum card would be noise. */}
-    {showReferrals && platinum?.active !== true ? <ReferralCard /> : null}
+    {showReferrals && platinum?.active !== true ? <ReferralCard onReady={onReferralsReady} order={order} shown={shown} /> : null}
 
-    <PlatinumPass platinum={platinum} name={name} handle={handle} memberId={memberId} onPress={onPlatinum} />
+    <RiseIn order={order + 1} shown={shown}><PlatinumPass platinum={platinum} name={name} handle={handle} memberId={memberId} onPress={onPlatinum} /></RiseIn>
 
-    <View style={s.group}>
+    <RiseIn order={order + 2} shown={shown} style={s.group}>
       {rows.map((row, index) => <Fragment key={row.key}>
         {index ? <View style={s.separator} /> : null}
         <SpringPressable accessibilityRole="button" accessibilityLabel={row.label} accessibilityHint={row.hint} onPress={row.onPress} scaleTo={.985} style={s.row}>
@@ -66,7 +71,7 @@ export function ProfileFooter({ platinum, showReferrals, name, handle, memberId,
           {row.key !== 'logout' ? <Ionicons color={colors.faint} name="chevron-forward" size={16} /> : null}
         </SpringPressable>
       </Fragment>)}
-    </View>
+    </RiseIn>
   </View>;
 }
 

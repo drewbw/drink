@@ -292,7 +292,7 @@ async function test(name, run) {
       '../lib/preferences': { getPreferences: () => ({ private_events: true }) },
       '../theme': { colors: new Proxy({}, { get: () => '#000000' }), fonts: new Proxy({}, { get: () => 'sans' }) },
       // UI pieces the date helper never touches (their native animation SDKs don't load under Node).
-      ...Object.fromEntries(['../components/MotionSurface', '../components/SmoothModal', '../lib/dialogs', '../navigation/actions', '../components/EventCode', '../components/RoleFriendPicker', '../lib/crashPad', '../components/CrashPadForm', '../components/CrashPadRooms', '../lib/crashPadRooms', '../components/CoffeeMenu', '../lib/stockPresets']
+      ...Object.fromEntries(['../components/MotionSurface', '../components/SmoothModal', '../lib/dialogs', '../navigation/actions', '../components/AddPeopleSheet', '../components/EventChoiceBars', '../components/InviteQrSheet', '../components/RoleAvatar', '../components/EventCode', '../components/EventPeopleCard', '../components/EventTypePicker', '../components/RoleFriendPicker', '../lib/crashPad', '../components/CrashPadForm', '../components/CrashPadRooms', '../lib/crashPadRooms', '../components/CoffeeMenu', '../lib/stockPresets']
         .map((id) => [id, new Proxy({}, { get: (_target, key) => key === '__esModule' ? false : key === 'CRASH_PAD_TAGLINE' ? '' : () => null })])),
     });
     const selected = new Date(2026, 10, 14, 21, 35, 0, 0);
@@ -780,7 +780,7 @@ async function test(name, run) {
       '../components/Bottle':{Bottle:'Bottle'},'../components/IceBag':{IceBag:'IceBag'},'../components/InvitePoster':{InvitePoster:'InvitePoster'},'../components/ManualOrderSheet':{ManualOrderSheet:'ManualOrderSheet'},
       '../components/OrdersViewSlider':{OrdersViewSlider:Slider},
       '../lib/orderMemory':{useOrderMemory:()=>{const [view,setView]=React.useState('grid');return {view,ready:true,setView:async(next)=>setView(next)};}},
-      '../lib/supabase':{supabase:null},'../lib/bar':bar,'../lib/drinks':{manualServeDetails:()=>null},'../lib/events':{},'../lib/gallery':{},'../lib/invites':{},
+      '../lib/supabase':{supabase:null},'../lib/bar':bar,'../lib/drinks':{manualServeDetails:()=>null,orderNote:()=>''},'../lib/events':{},'../lib/gallery':{},'../lib/invites':{},
     },{__testExports:['OrdersTab']});
     const requests=Array.from({length:3},(_,index)=>({request_id:String(index),request_status:'assigned',drink_name:'Coke',requester_name:'Guest',created_at:new Date().toISOString()}));
     const props={showOrders:true,header:React.createElement('EventHeader'),children:null,dashboard:{viewer_role:'host',can_manage:true},event:{status:'live'},requests,onServeStart(){},onServeEnd(){}};
@@ -984,7 +984,7 @@ async function test(name, run) {
     const { OrderCard } = sourceModule('src/screens/EventDetailsScreen.tsx', { ...common,
       '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-image': { Image: 'Image' }, 'react-native-qrcode-svg': 'QRCode',
       '../components/Bottle': {}, '../components/IceBag': {}, '../components/InvitePoster': {}, '../components/ManualOrderSheet': {},
-      '../lib/supabase': { supabase: null }, '../lib/bar': bar, '../lib/drinks': { manualServeDetails: () => null }, '../lib/gallery': {}, '../lib/invites': {}, '../lib/events': { EVENT_TYPES: [] },
+      '../lib/supabase': { supabase: null }, '../lib/bar': bar, '../lib/drinks': { manualServeDetails: () => null, orderNote: () => '' }, '../lib/gallery': {}, '../lib/invites': {}, '../lib/events': { EVENT_TYPES: [] },
     }, { __testExports: ['OrderCard'] });
     const props = { guest: false, canComplete: true, compact: true, index: 0, request: { drink_name: 'Coke', mixer: 'Coke', strength: 'none', fulfilment_mode: 'pickup', request_status: 'assigned', requester_name: 'Guest', created_at: new Date().toISOString() } };
     let tree;
@@ -1303,7 +1303,7 @@ async function test(name, run) {
       '../lib/orderMemory': { useOrderMemory: () => ({ view: 'grid', ready: true }) },
       '../lib/drinks': {
         getEventDrinkRequests: async () => ++reads === 1 ? requests : new Promise(resolve => { releaseRead = resolve; }),
-        completeDrinkRequest: async () => {}, reopenDrinkRequest: async () => {}, manualServeDetails: () => null,
+        completeDrinkRequest: async () => {}, reopenDrinkRequest: async () => {}, manualServeDetails: () => null, orderNote: () => '',
       },
       '../lib/gallery': { getEventPhotos: async () => [] }, '../lib/invites': { getEventInvites: async () => [] },
       '../lib/events': {
@@ -1712,8 +1712,8 @@ async function test(name, run) {
     await act(async () => entered()); assert.equal(reads, 1, 'a late entry callback cannot refresh a closed form');
     await act(async () => tree.unmount());
   });
-  await test('the guest builder starts empty, dedupes mixers, and allows one mixer with a spirit', async () => {
-    const stock=[{kind:'alcohol',item_key:'bourbon',name:'Bourbon',available:true,quantity:2},{kind:'mixer',item_key:'coke',name:'Coke',available:true,quantity:2},{kind:'mixer',item_key:'lemonade',name:'Lemonade',available:true,quantity:2},{kind:'water',item_key:'coke',name:'Coke',available:true,quantity:2}];
+  await test('the guest builder starts empty, dedupes mixers, and allows two mixers only with a two-mixer base', async () => {
+    const stock=[{kind:'alcohol',item_key:'bourbon',name:'Bourbon',available:true,quantity:2},{kind:'alcohol',item_key:'vodka',name:'Vodka',available:true,quantity:2},{kind:'mixer',item_key:'coke',name:'Coke',available:true,quantity:2},{kind:'mixer',item_key:'lemonade',name:'Lemonade',available:true,quantity:2},{kind:'water',item_key:'coke',name:'Coke',available:true,quantity:2}];
     const sent=[];
     const {DrinkRequestScreen}=sourceModule('src/screens/DrinkRequestScreen.tsx',{...common,
       '../lib/supabase':{supabase:null},'../lib/events':{getGuestFullMenu:async()=>false},
@@ -1730,9 +1730,16 @@ async function test(name, run) {
     await act(async()=>tiles('Bourbon')[0].props.onPress());
     await act(async()=>tiles('Coke')[0].props.onPress());
     await act(async()=>tiles('Lemonade')[0].props.onPress());
-    assert.equal(tiles('Coke')[0].props.selected,false);assert.equal(tiles('Lemonade')[0].props.selected,true);
+    assert.equal(tiles('Coke')[0].props.selected,false,'bourbon takes one mixer: the new pick swaps it');assert.equal(tiles('Lemonade')[0].props.selected,true);
+    await act(async()=>tiles('Vodka')[0].props.onPress());
+    assert.equal(tiles('Lemonade')[0].props.selected,true);assert.equal(tiles('Coke')[0].props.selected,false,'choosing a base never picks a mixer');
+    await act(async()=>tiles('Coke')[0].props.onPress());
+    assert.equal(tiles('Coke')[0].props.selected,true);assert.equal(tiles('Lemonade')[0].props.selected,true);
+    await act(async()=>tiles('Bourbon')[0].props.onPress());
+    assert.equal(tiles('Lemonade')[0].props.selected,false,'back on a one-mixer base only the newest pick stays');assert.equal(tiles('Coke')[0].props.selected,true);
+    await act(async()=>tiles('Vodka')[0].props.onPress());await act(async()=>tiles('Lemonade')[0].props.onPress());
     await act(async()=>send().props.onPress());
-    assert.equal(sent[0].alcohol,'Bourbon');assert.equal(sent[0].mixer,'Lemonade');assert.ok(!sent[0].mixer2&&!sent[0].mixer_2);
+    assert.equal(sent[0].alcohol,'Vodka');assert.equal(sent[0].mixer,'Coke');assert.equal(sent[0].mixer2,'Lemonade');assert.equal(sent[0].name,'Vodka, coke & lemonade');assert.equal(sent[0].serve.glass,'rocks');
     await act(async()=>{await pause(30);tree.unmount();});
   });
   await test('rapid confirmation taps show one prompt and stale prompts cannot order after leaving', async () => {
@@ -2168,6 +2175,8 @@ async function test(name, run) {
     assert.equal(drinks.manualServeDetails('Serve: regular ice | rocks glass | 1:2').strengthAdjusted, false);
     assert.equal(drinks.manualServeDetails('Serve: regular ice | rocks glass | 80:20').strengthAdjusted, true);
     assert.equal(drinks.manualServeDetails('Serve: regular ice | wine glass | 80:20\nStrength: house').strengthAdjusted, false, 'a recipe default is not a manual adjustment');
+    assert.equal(drinks.orderNote('Walk-up for Sam\nServe: regular ice | highball glass | 1:4\nStrength: house\nLess sweet\nFor my mum'), 'Less sweet · For my mum', 'the bar sees what the guest typed, not the app\'s own lines');
+    assert.equal(drinks.orderNote('Serve: none ice | auto glass | 0:1\nCoffee: Oat · 1 sugar\nOrdered by voice'), '');
   });
   await test('sheet exit retains its surface and backdrop until completion, then dismisses exactly once', async () => {
     const transitions = []; let dismissals = 0;

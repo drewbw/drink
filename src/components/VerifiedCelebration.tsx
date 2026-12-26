@@ -6,6 +6,7 @@ import Reanimated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, use
 import Svg, { Path } from 'react-native-svg';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { finishShowcase, openWhenClear, POPUP_SHOWCASE, useShowcaseTurn } from '../lib/devShowcase';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 import { SpringPressable } from './Motion';
 import { SmoothModal } from './SmoothModal';
@@ -113,7 +114,7 @@ function CelebrationCard({ variant, onClose, onViewProfile }: { variant: Variant
   const title = line(0);
   const actions = line(.16);
 
-  return <View style={[styles.card, { paddingBottom: Math.max(insets.bottom, 14) + 14 }]}>
+  return <View style={[styles.card, { marginBottom: sheetGap(insets.bottom) }]}>
     <View style={styles.grip} />
     <Reanimated.View style={[styles.badge, badge]}>
       {variant === 'elite' ? <EliteDiamond size={BADGE} /> : <Svg width={BADGE} height={BADGE} viewBox="0 0 24 24">
@@ -134,8 +135,8 @@ function CelebrationCard({ variant, onClose, onViewProfile }: { variant: Variant
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end' },
-  card: { width: '100%', borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 22, paddingTop: 10, backgroundColor: colors.canvas },
+  backdrop: FLOATING_HOST,
+  card: { ...FLOATING_SHEET, overflow: 'hidden', paddingHorizontal: 22, paddingTop: 10, paddingBottom: 22, backgroundColor: colors.canvas },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 24 },
   badge: { alignSelf: 'center', width: 112, height: 112, marginTop: 8 },
   title: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 28, lineHeight: 36, letterSpacing: -.6, textAlign: 'center', marginTop: 24 },

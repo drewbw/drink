@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetGrip, SmoothModal } from './SmoothModal';
 import { useKeyboardInset } from './useKeyboardInset';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -27,12 +28,11 @@ export function CrashPadSheet({ visible, onClose, kicker, title, children, foote
   const keyboard = useKeyboardInset();
   const { height } = useWindowDimensions();
   const dismiss = () => { Keyboard.dismiss(); onClose(); };
-  // With the keyboard up, keep a comfortable gap between it and the footer button (or last field).
-  const bottomPad = keyboard ? KEYBOARD_GAP : Math.max(insets.bottom, 14) + 4;
+  const gap = sheetGap(insets.bottom, keyboard);
   return <SmoothModal motion="sheet" onRequestClose={dismiss} scrimColor={colors.scrim} statusBarTranslucent visible={visible}>
     <View style={[s.host, { paddingBottom: keyboard }]}>
       <Pressable accessibilityLabel="Close sheet" onPress={dismiss} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, { maxHeight: Math.max(220, height - keyboard - insets.top - 10), paddingBottom: bottomPad }]}>
+      <View accessibilityViewIsModal style={[s.sheet, { maxHeight: Math.max(220, height - keyboard - insets.top - 10 - gap), marginBottom: gap }]}>
         <SheetGrip style={s.grip} />
         <ScrollView bounces={false} contentContainerStyle={s.content} keyboardDismissMode="none" keyboardShouldPersistTaps="handled" ref={scrollRef} showsVerticalScrollIndicator={false} style={s.scroll}>
           <View style={s.head}>
@@ -50,11 +50,9 @@ export function CrashPadSheet({ visible, onClose, kicker, title, children, foote
   </SmoothModal>;
 }
 
-const KEYBOARD_GAP = 18;
-
 const s = StyleSheet.create({
-  host: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingTop: 10, boxShadow: '0 -6px 24px rgba(0, 0, 0, 0.10)' },
+  host: FLOATING_HOST,
+  sheet: { ...FLOATING_SHEET, overflow: 'hidden', backgroundColor: colors.canvas, paddingTop: 10, paddingBottom: 18 },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 6 },
   scroll: { flexShrink: 1 },
   content: { paddingHorizontal: 22, paddingBottom: 14 },

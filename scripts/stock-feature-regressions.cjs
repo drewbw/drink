@@ -123,7 +123,7 @@ module.exports = async function ({ test, sourceModule, React, create, act, commo
     }, { __testExports: ['NoticeCard'] });
     const item = { id: 'a', kind: 'limited-drink', data: { dropId: 'drop' } };
     let tree; await act(async () => { tree = create(React.createElement(NoticeCard, { item, related: [item], dismiss: async () => { reads++; } })); });
-    assert.equal(tree.root.findAllByType('View').find(node => node.props.accessibilityViewIsModal).props.style[1].maxHeight, 520);
+    assert.equal(tree.root.findAllByType('View').find(node => node.props.accessibilityViewIsModal).props.style.at(-1).maxHeight, 520);
     assert.equal(tree.root.findByType('ScrollView').props.style.flexGrow, 0);
     const claim = () => tree.root.findAllByType('Pressable').find((n) => n.findAllByType('Text').some((t) => t.children.includes('Claim')));
     await act(async () => { claim().props.onPress(); claim().props.onPress(); }); assert.equal(claims, 1);

@@ -205,11 +205,9 @@ export function usePagerPan({ enabled = true, activeOffsetX }: { enabled?: boole
 
 /**
  * Android: the card (CardPage, e.g. a profile) on top. 0 = the card fully on screen, 1 = off the right edge.
- * Only the card that is currently on top writes it; Home reads it to drift back behind the card (parallax).
+ * Only the card that is currently on top writes it; Home reads it to slide out as a profile slides in.
  */
 export const cardOffset = makeMutable(1);
-/** How far the screen under a card drifts left as the card covers it (iOS push parallax). */
-export const CARD_PARALLAX = .3;
 /**
  * Every move of a card (CardPage: a profile): arriving, leaving, and settling back after a let-go
  * edge swipe. Critically damped (ratio ~1.01) and clamped, so it starts fast, lands smoothly and never overshoots:
@@ -220,7 +218,7 @@ export const CARD_PARALLAX = .3;
 export const CARD_SPRING = { stiffness: 800, damping: 57, mass: 1, overshootClamping: true, energyThreshold: 1.2e-4 } as const;
 /** A card tells its screen it has landed once this close to rest (~1.5% of the width: its last 2-3 frames). */
 export const CARD_LANDED_AT = .015;
-/** Android: whether a card sits directly over Home (set by Home as it loses focus), so Home drifts back under it. */
+/** Android: whether a profile was opened straight from Home, so Home moves with it, edge to edge. */
 export const homeUnderCard = makeMutable(false);
 /** Width of the left-edge strip that starts a swipe back on a card. */
 export const CARD_EDGE = 28;

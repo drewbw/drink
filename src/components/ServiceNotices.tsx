@@ -1,4 +1,5 @@
 import { MotionSurface } from './MotionSurface';
+import { POPUP_BACKDROP, POPUP_CARD, PopupButton, PopupMark } from './PopupCard';
 import { SmoothModal as Modal } from './SmoothModal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -76,7 +77,17 @@ function RoundNoticeCard({ item, dismiss, onOrder }: { item: ActivityItem; dismi
     finally { lock.current = false; setBusy(false); }
   };
   const open = roundIsOpen(round);
-  return <View style={[styles.backdrop, { backgroundColor: 'transparent' }]}><MotionSurface accessibilityViewIsModal style={[styles.card, { padding: 18 }]}><View style={styles.top}><Text style={styles.eyebrow}>BARTENDER ROUND</Text><WiggleIcon name="people-outline" size={20} color={colors.muted} /></View><Text accessibilityRole="header" style={styles.title}>The bar is taking orders.</Text><Text style={styles.body}>{item.data.eventTitle ? String(item.data.eventTitle) : 'Choose your drink from the event menu.'}</Text><Text style={styles.spots}>{!loaded ? 'Checking the round…' : open ? `${round!.max_drinks - round!.ordered_drinks} of ${round!.max_drinks} ${round!.max_drinks === 1 ? 'drink' : 'drinks'} left · one per person` : 'This round has finished.'}</Text>{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}<Pressable accessibilityRole="button" disabled={busy || !open || !onOrder} onPress={() => void run(true)} style={[styles.action, (busy || !open) && styles.disabled]}>{busy ? <ActivityIndicator color={colors.inverse} /> : <Text style={styles.actionText}>Order drink</Text>}</Pressable><Pressable accessibilityRole="button" disabled={busy} onPress={() => void run(false)} style={styles.later}><Text style={styles.laterText}>Maybe later</Text></Pressable></MotionSurface></View>;
+  return <View style={[POPUP_BACKDROP, styles.clear]}><MotionSurface accessibilityViewIsModal style={POPUP_CARD}>
+    <PopupMark icon="people-outline" tone="calm" />
+    <Text accessibilityRole="header" style={styles.title}>The bar is taking orders.</Text>
+    <Text style={styles.body}>{item.data.eventTitle ? String(item.data.eventTitle) : 'Choose your drink from the event menu.'}</Text>
+    <Text style={styles.spots}>{!loaded ? 'Checking the round…' : open ? `${round!.max_drinks - round!.ordered_drinks} of ${round!.max_drinks} ${round!.max_drinks === 1 ? 'drink' : 'drinks'} left · one per person` : 'This round has finished.'}</Text>
+    {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+    <View style={styles.actions}>
+      <PopupButton busy={busy} disabled={!open || !onOrder} label="Order drink" onPress={() => void run(true)} />
+      <PopupButton disabled={busy} kind="quiet" label="Maybe later" onPress={() => void run(false)} />
+    </View>
+  </MotionSurface></View>;
 }
 
 function NoticeCard({ item, related, dismiss }: { item: ActivityItem; related: ActivityItem[]; dismiss: (ids: string[]) => Promise<void> }) {
@@ -115,8 +126,8 @@ function NoticeCard({ item, related, dismiss }: { item: ActivityItem; related: A
   const title = claimed ? 'Yours. Coming right up.' : isDrop ? drop?.name ?? 'A little something special' : isStock ? 'Order more.' : isRide ? 'Get home safely.' : 'A moment for you.';
   const stockNames = [...new Set(related.map((notice) => String(notice.data.itemName ?? 'Stock')))];
   const body = claimed ? 'Your claim is on the order board. We’ll notify you when it’s delivered.' : isDrop ? drop?.description || 'A limited pour, made for this event.' : isStock ? `${stockNames.join(', ')} ${stockNames.length === 1 ? 'is' : 'are'} empty. Time to restock the bar.` : item.body;
-  return <View style={[styles.backdrop, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24, backgroundColor: 'transparent' }]}><MotionSurface accessibilityViewIsModal style={[styles.card, { maxHeight: Math.max(100, height - insets.top - insets.bottom - 48), flexShrink: 1 }]}><ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={{ padding: 18 }}>
-    <View style={styles.top}><Text style={styles.eyebrow}>{isDrop ? 'LIMITED DROP' : isStock ? 'BEHIND THE BAR' : 'LOOK AFTER YOURSELF'}</Text><WiggleIcon name={isDrop ? 'sparkles-outline' : isStock ? 'bag-handle-outline' : 'heart-outline'} color={colors.muted} size={18} /></View>
+  return <View style={[POPUP_BACKDROP, styles.clear, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}><MotionSurface accessibilityViewIsModal style={[POPUP_CARD, styles.scrollCard, { maxHeight: Math.max(100, height - insets.top - insets.bottom - 48) }]}><ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollCopy}>
+    {isDrop ? null : <PopupMark icon={isStock ? 'bag-handle-outline' : isRide ? 'car-outline' : 'heart-outline'} tone={isStock ? 'warn' : 'calm'} />}
     {isDrop ? <View style={styles.art}><CocktailArtwork name={drop?.name ?? 'Special'} tint="#BDA2CF" height={132} ice={drop?.ice} /></View> : null}
     <Text accessibilityRole="header" style={styles.title}>{title}</Text><Text style={styles.body}>{body}</Text>
     {isDrop && drop && !claimed ? <Text style={styles.note}>{[drop.alcohol, drop.mixer, drop.alcohol ? 'Contains alcohol' : 'Alcohol free'].filter(Boolean).join(' · ')}</Text> : null}
@@ -124,12 +135,33 @@ function NoticeCard({ item, related, dismiss }: { item: ActivityItem; related: A
     {!isDrop && !isStock ? <Text style={styles.note}>Based on drinks marked served, not a blood alcohol reading. If you drink, don’t drive.</Text> : null}
     {isStock && (providers.length > 1 || !providers.length) ? <View style={styles.providers}>{(['Uber Eats', 'DoorDash'] as const).map((name) => <Pressable key={name} accessibilityRole="button" accessibilityState={{ selected: name === provider, disabled: busy }} disabled={busy} onPress={() => setProvider(name)} style={[styles.provider, name === provider && styles.providerOn]}><Text style={[styles.providerText, name === provider && { color: colors.inverse }]}>{name}</Text></Pressable>)}</View> : null}
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-    {isDrop && dropLoaded && !drop && error ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setDropLoaded(false); setError(''); setDropAttempt((value) => value + 1); }} style={styles.later}><Text style={styles.laterText}>Try again</Text></Pressable> : null}
-    {claimed ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => void run(() => dismiss(ids))} style={styles.action}><Text style={styles.actionText}>Lovely</Text></Pressable> : isDrop ? <Pressable accessibilityRole="button" disabled={busy || !dropLoaded || expired || !remaining} onPress={() => void run(async () => { if (!dropId) return; await claimDrinkDrop(dropId); setClaimed(true); })} style={[styles.action, (busy || !dropLoaded || expired || !remaining) && styles.disabled]}>{busy ? <ActivityIndicator color={colors.inverse} /> : <Text style={styles.actionText}>Claim</Text>}</Pressable> : isStock || isRide ? <Pressable accessibilityRole="button" accessibilityLabel={isStock ? `Order more with ${provider}` : 'Get an Uber'} disabled={busy} onPress={() => void run(async () => { if (isStock) await openDeliveryProvider(provider); else await openUberRide(); await dismiss(ids); })} style={[styles.action, isUberEats && styles.uberAction]}>{busy ? <ActivityIndicator color={actionInk} /> : isUberEats ? <><Text style={[styles.actionText, { color: colors.ink }]}>Order more with</Text><UberEatsLogo /></> : <Text style={styles.actionText}>{isStock ? `Order more with ${provider}` : 'Get an Uber'}</Text>}<WiggleIcon name="arrow-up-outline" color={actionInk} size={18} /></Pressable> : <Pressable disabled={busy} onPress={() => void run(() => dismiss(ids))} style={styles.action}><Text style={styles.actionText}>I’ll take a break</Text></Pressable>}
+    {isDrop && dropLoaded && !drop && error ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setDropLoaded(false); setError(''); setDropAttempt((value) => value + 1); }} style={styles.retry}><Text style={styles.retryText}>Try again</Text></Pressable> : null}
+    <View style={styles.actions}>
+      {claimed ? <PopupButton disabled={busy} label="Lovely" onPress={() => void run(() => dismiss(ids))} />
+        : isDrop ? <PopupButton busy={busy} disabled={!dropLoaded || expired || !remaining} label="Claim" onPress={() => void run(async () => { if (!dropId) return; await claimDrinkDrop(dropId); setClaimed(true); })} />
+          : isStock || isRide ? <Pressable accessibilityRole="button" accessibilityLabel={isStock ? `Order more with ${provider}` : 'Get an Uber'} disabled={busy} onPress={() => void run(async () => { if (isStock) await openDeliveryProvider(provider); else await openUberRide(); await dismiss(ids); })} style={[styles.action, isUberEats && styles.uberAction]}>{busy ? <ActivityIndicator color={actionInk} /> : isUberEats ? <><Text style={[styles.actionText, { color: colors.ink }]}>Order more with</Text><UberEatsLogo /></> : <Text style={styles.actionText}>{isStock ? `Order more with ${provider}` : 'Get an Uber'}</Text>}<WiggleIcon name="arrow-up-outline" color={actionInk} size={18} /></Pressable>
+            : <PopupButton busy={busy} label="I’ll take a break" onPress={() => void run(() => dismiss(ids))} />}
+      {!claimed && (isDrop || isStock || isRide) ? <PopupButton disabled={busy} kind="quiet" label={isDrop ? 'Maybe later' : isRide ? 'I have a safe way home' : 'Later'} onPress={() => void run(() => dismiss(ids))} /> : null}
+    </View>
     {isRide && uberRideLink(process.env.EXPO_PUBLIC_UBER_AFFILIATE_URL).affiliate ? <Text style={styles.note}>Affiliate link · drink2 may earn a commission.</Text> : null}
-    {!claimed && (isDrop || isStock || isRide) ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => void run(() => dismiss(ids))} style={styles.later}><Text style={styles.laterText}>{isDrop ? 'Maybe later' : isRide ? 'I have a safe way home' : 'Later'}</Text></Pressable> : null}
   </ScrollView></MotionSurface></View>;
 }
-const styles = StyleSheet.create({ backdrop: { flex: 1, justifyContent: 'center', paddingHorizontal: 24, backgroundColor: colors.scrim }, card: { backgroundColor: colors.canvas, borderRadius: 30 }, top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }, eyebrow: { color: colors.muted, fontFamily: fonts.medium, fontSize: 8, letterSpacing: 1.5 }, title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 28, lineHeight: 39, letterSpacing: -1 }, body: { fontFamily: fonts.regular, color: colors.muted, fontSize: 12, lineHeight: 20, marginTop: 12 }, art: { alignItems: 'center', paddingBottom: 12 }, spots: { fontFamily: fonts.semibold, color: colors.ink, fontSize: 11, marginTop: 16, marginBottom: 3 }, note: { fontFamily: fonts.regular, color: colors.muted, fontSize: 9, lineHeight: 15, marginTop: 12 }, providers: { flexDirection: 'row', gap: 10, marginTop: 16 }, provider: { borderWidth: 1, borderColor: colors.line, padding: 10, borderRadius: 18 }, providerOn: { borderColor: colors.ink, backgroundColor: colors.ink }, providerText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11 }, action: { minHeight: 56, marginTop: 24, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 12, paddingHorizontal: 16 }, uberAction: { backgroundColor: '#06C167' }, actionText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 }, later: { alignItems: 'center', paddingTop: 18, paddingBottom: 3 }, laterText: { fontFamily: fonts.medium, fontSize: 11, color: colors.muted }, error: { color: '#9E403A', fontFamily: fonts.medium, fontSize: 11, lineHeight: 17, marginTop: 16 }, disabled: { opacity: .4 } });
-
-
+const styles = StyleSheet.create({
+  // The modal already paints the scrim.
+  clear: { backgroundColor: 'transparent' },
+  scrollCard: { flexShrink: 1, overflow: 'hidden', paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 },
+  scrollCopy: { paddingHorizontal: 22, paddingTop: 28, paddingBottom: 22 },
+  title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 22, lineHeight: 30, letterSpacing: -.7, textAlign: 'center', marginTop: 18 },
+  body: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 21, textAlign: 'center', marginTop: 6, paddingHorizontal: 4 },
+  art: { alignItems: 'center' },
+  spots: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12.5, lineHeight: 18, textAlign: 'center', marginTop: 14 },
+  note: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 12 },
+  providers: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginTop: 18 },
+  provider: { borderWidth: 1, borderColor: '#E9E9E7', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 20 }, providerOn: { borderColor: colors.ink, backgroundColor: colors.ink },
+  providerText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 12.5 },
+  actions: { gap: 8, marginTop: 24 },
+  action: { minHeight: 52, borderRadius: 26, backgroundColor: colors.ink, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10, paddingHorizontal: 18 }, uberAction: { backgroundColor: '#06C167' },
+  actionText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14, lineHeight: 20 },
+  retry: { alignItems: 'center', paddingTop: 14 }, retryText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
+  error: { color: '#9E403A', fontFamily: fonts.medium, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 14 },
+});

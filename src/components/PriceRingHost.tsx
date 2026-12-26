@@ -4,8 +4,8 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Reanimated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { MotionSurface } from './MotionSurface';
+import { POPUP_BACKDROP, POPUP_CARD, PopupButton, PopupClose } from './PopupCard';
 import { SmoothModal as Modal } from './SmoothModal';
-import { SpringPressable } from './Motion';
 import { Notifications } from '../lib/notifications';
 import { dismissPriceRing, getPriceRing, isRingtonePriceAlert, ringPriceAlert, silencePriceRing, subscribePriceRing, type PriceRing } from '../lib/priceRing';
 import { useReducedMotion } from '../lib/motionPreferences';
@@ -52,26 +52,17 @@ export function PriceRingHost({ onView }: { onView: (productId?: string) => void
   };
 
   return <Modal motion="popup" transparent animationType="fade" statusBarTranslucent visible={!closing} onDismiss={finish} onRequestClose={() => close()}>
-    <View style={s.backdrop}>
+    <View style={POPUP_BACKDROP}>
       <Pressable accessibilityLabel="Dismiss price alert" onPress={() => close()} style={StyleSheet.absoluteFill} />
       <MotionSurface accessibilityViewIsModal accessibilityRole="alert" style={s.card}>
-        <View style={s.brand}>
-          <Text style={s.wordmark}>drink2</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close price alert" hitSlop={12} onPress={() => close()} style={s.close}><Ionicons name="close" size={12} color={colors.inverse} /></Pressable>
-        </View>
+        <PopupClose label="Close price alert" onPress={() => close()} />
         <RingingBell ringing={!closing} />
-        <Text style={s.eyebrow}>PRICE MONITOR</Text>
         <Text accessibilityRole="header" style={s.product} numberOfLines={3}>{shown.product}</Text>
         {shown.price ? <Text style={s.price} numberOfLines={1} adjustsFontSizeToFit>{shown.price}</Text> : null}
         {shown.retailer ? <Text style={s.retailer} numberOfLines={2}>at {shown.retailer}</Text> : null}
         <View style={s.actions}>
-          <SpringPressable accessibilityRole="button" onPress={() => close(() => onView(shown.productId))} style={s.primary}>
-            <Ionicons name="pricetag-outline" size={16} color={colors.inverse} />
-            <Text style={s.primaryText}>View deal</Text>
-          </SpringPressable>
-          <SpringPressable accessibilityRole="button" onPress={() => close()} style={s.secondary}>
-            <Text style={s.secondaryText}>Dismiss</Text>
-          </SpringPressable>
+          <PopupButton label="View deal" onPress={() => close(() => onView(shown.productId))} />
+          <PopupButton kind="quiet" label="Dismiss" onPress={() => close()} />
         </View>
       </MotionSurface>
     </View>
@@ -107,22 +98,13 @@ function RingingBell({ ringing }: { ringing: boolean }) {
 }
 
 const s = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'center', padding: 26, backgroundColor: '#11110F66' },
-  card: { width: '100%', maxWidth: 400, alignSelf: 'center', backgroundColor: colors.canvas, borderRadius: 26, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 20, alignItems: 'center' },
-  brand: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  wordmark: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 10, lineHeight: 14, letterSpacing: -.5 },
-  close: { height: 22, width: 22, borderRadius: 11, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  card: { ...POPUP_CARD, paddingTop: 22, alignItems: 'center' },
   bellWrap: { width: 132, height: 132, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   ring: { position: 'absolute', width: 78, height: 78, borderRadius: 39, backgroundColor: GREEN },
   bell: { width: 78, height: 78, borderRadius: 39, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   drop: { position: 'absolute', right: 30, bottom: 30, width: 26, height: 26, borderRadius: 13, borderWidth: 3, borderColor: colors.canvas, backgroundColor: GREEN, alignItems: 'center', justifyContent: 'center' },
-  eyebrow: { marginTop: 4, color: GREEN, fontFamily: fonts.bold, fontSize: 10.5, lineHeight: 15, letterSpacing: 1.4 },
   product: { marginTop: 8, color: colors.ink, fontFamily: fonts.semibold, fontSize: 20, lineHeight: 27, letterSpacing: -.6, textAlign: 'center' },
   price: { marginTop: 6, color: colors.ink, fontFamily: fonts.extraBold, fontSize: 38, lineHeight: 48, letterSpacing: -1.6, textAlign: 'center' },
   retailer: { marginTop: 2, color: colors.muted, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, textAlign: 'center' },
   actions: { alignSelf: 'stretch', gap: 8, marginTop: 20 },
-  primary: { minHeight: 50, borderRadius: 16, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, paddingHorizontal: 16 },
-  primaryText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 14, lineHeight: 20 },
-  secondary: { minHeight: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, paddingHorizontal: 16 },
-  secondaryText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 19 },
 });

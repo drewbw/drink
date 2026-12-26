@@ -21,7 +21,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { IconButton, SpringPressable, WiggleIcon } from '../components/Motion';
+import { IconButton, SpringPressable } from '../components/Motion';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { authRedirectUrl, signInWithGoogle } from '../lib/googleAuth';
 import { signInWithPasswordResilient } from '../lib/emailAuth';
@@ -466,7 +466,7 @@ function Field({ icon, label, rightAction, onReveal, ...props }: FieldProps) {
   const [focused, setFocused] = useState(false);
   const containerRef = useRef<ViewInstance>(null);
   const wiggle = useRef(new Animated.Value(0)).current;
-  // 0 = resting, 1 = active. Drives the fill, outline and label colour together.
+  // 0 = resting, 1 = active. Drives the outline and label colour together.
   const focus = useRef(new Animated.Value(0)).current;
 
   const animateFocus = (toValue: 0 | 1) => {
@@ -515,14 +515,13 @@ function Field({ icon, label, rightAction, onReveal, ...props }: FieldProps) {
     outputRange: ['-7deg', '0deg', '7deg'],
   });
 
-  const fieldBackground = focus.interpolate({ inputRange: [0, 1], outputRange: [colors.surface, colors.canvas] });
   // Soft grey rather than full ink, so the active outline reads clearly without feeling harsh.
-  const fieldBorder = focus.interpolate({ inputRange: [0, 1], outputRange: [colors.surface, colors.faint] });
+  const fieldBorder = focus.interpolate({ inputRange: [0, 1], outputRange: [colors.line, colors.faint] });
   const labelColor = focus.interpolate({ inputRange: [0, 1], outputRange: [colors.muted, colors.ink] });
 
   return (
     <View ref={containerRef}>
-      <Animated.View style={[styles.field, { backgroundColor: fieldBackground, borderColor: fieldBorder }]}>
+      <Animated.View style={[styles.field, { borderColor: fieldBorder }]}>
       <View style={styles.fieldIconColumn}>
         <Animated.View style={{ transform: [{ rotate: iconRotation }] }}>
           <Ionicons
@@ -568,19 +567,14 @@ type SubmitButtonProps = {
 function SubmitButton({ label, loading, onPress }: SubmitButtonProps) {
   return (
     <SpringPressable
+      accessibilityLabel={label}
       accessibilityRole="button"
+      accessibilityState={{ busy: loading, disabled: loading }}
       disabled={loading}
       onPress={onPress}
-      style={[styles.submit, loading && styles.pressed]}
+      style={styles.submit}
     >
-      <Text style={styles.submitLabel}>{label}</Text>
-      <View style={styles.submitArrow}>
-        {loading ? (
-          <ActivityIndicator color={colors.ink} size="small" />
-        ) : (
-          <WiggleIcon color={colors.ink} name="arrow-forward" size={18} />
-        )}
-      </View>
+      {loading ? <ActivityIndicator color={colors.inverse} size="small" /> : <Text style={styles.submitLabel}>{label}</Text>}
     </SpringPressable>
   );
 }
@@ -628,22 +622,22 @@ const styles = StyleSheet.create({
     gap: 12,
     marginVertical: 3,
   },
-  dividerLine: { flex: 1, height: 1, backgroundColor: colors.surface },
+  dividerLine: { flex: 1, height: 1, backgroundColor: colors.line },
   dividerText: {
     color: colors.muted,
     fontFamily: fonts.medium,
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
   field: {
     minHeight: 68,
-    borderRadius: 19,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: colors.surface,
+    borderColor: colors.line,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: colors.canvas,
   },
   fieldIconColumn: {
     width: 26,
@@ -656,11 +650,9 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     color: colors.muted,
-    fontFamily: fonts.semibold,
-    fontSize: 9,
-    lineHeight: 13,
-    letterSpacing: 0.75,
-    textTransform: 'uppercase',
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    lineHeight: 16,
   },
   input: {
     color: colors.ink,
@@ -677,36 +669,26 @@ const styles = StyleSheet.create({
   message: {
     color: colors.muted,
     fontFamily: fonts.medium,
-    fontSize: 11,
-    lineHeight: 17,
+    fontSize: 13,
+    lineHeight: 18,
     marginHorizontal: 4,
     marginVertical: 2,
   },
   submit: {
-    minHeight: 62,
-    borderRadius: 31,
-    paddingLeft: 24,
-    paddingRight: 8,
-    flexDirection: 'row',
+    minHeight: 60,
+    borderRadius: 30,
+    paddingHorizontal: 24,
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     backgroundColor: colors.ink,
     marginTop: 8,
   },
   submitLabel: {
     color: colors.inverse,
     fontFamily: fonts.semibold,
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: 16,
+    lineHeight: 23,
     letterSpacing: -0.15,
-  },
-  submitArrow: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.inverse,
   },
   alternateRow: {
     marginTop: 'auto',
@@ -719,14 +701,13 @@ const styles = StyleSheet.create({
   alternateText: {
     color: colors.muted,
     fontFamily: fonts.regular,
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 14,
+    lineHeight: 20,
   },
   alternateLink: {
     color: colors.ink,
     fontFamily: fonts.semibold,
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 14,
+    lineHeight: 20,
   },
-  pressed: { opacity: 0.62, transform: [{ scale: 0.992 }] },
 });

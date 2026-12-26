@@ -9,6 +9,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { LIQUID, tapHaptic } from '../lib/liquid';
 import { POLL_OPTION_MAX, POLL_QUESTION_MAX, pollReady, type MomentPoll, type MomentPollDraft, type PollStyle } from '../lib/momentPolls';
 import { useReducedMotion } from '../lib/motionPreferences';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 import { ProfileAvatar } from './ProfileAvatar';
 import { SheetGrip, SmoothModal } from './SmoothModal';
@@ -407,7 +408,7 @@ export function PollVotersSheet({ poll, onClose }: { poll: MomentPoll | null; on
   return <SmoothModal motion="sheet" onRequestClose={onClose} scrimColor={colors.scrim} statusBarTranslucent visible={Boolean(poll)}>
     <View style={s.sheetHost}>
       <Pressable accessibilityLabel="Close" onPress={onClose} style={StyleSheet.absoluteFill} />
-      {poll ? <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 10, maxHeight: screenHeight * .78 }]}>
+      {poll ? <View accessibilityViewIsModal style={[s.sheet, { marginBottom: sheetGap(insets.bottom), maxHeight: screenHeight * .78 }]}>
         <SheetGrip style={s.sheetGrip} />
         <Text accessibilityRole="header" style={s.sheetTitle}>{poll.question}</Text>
         <Text style={s.sheetSub}>{poll.total} {poll.total === 1 ? 'vote' : 'votes'}</Text>
@@ -479,8 +480,8 @@ const s = StyleSheet.create({
   guide: { position: 'absolute', width: 1, backgroundColor: '#FFFFFFB3' },
   bin: { position: 'absolute', width: BIN_SIZE, height: BIN_SIZE, borderRadius: BIN_SIZE / 2, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#FFFFFF66' },
   feedLayer: { position: 'absolute', left: 0, right: 0, zIndex: 6, elevation: 6 },
-  sheetHost: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 22, paddingTop: 10, backgroundColor: colors.canvas },
+  sheetHost: FLOATING_HOST,
+  sheet: { ...FLOATING_SHEET, paddingHorizontal: 22, paddingTop: 10, paddingBottom: 20, backgroundColor: colors.canvas },
   sheetGrip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 18 },
   sheetTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 20, letterSpacing: -.4 },
   sheetSub: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, marginTop: 4 },

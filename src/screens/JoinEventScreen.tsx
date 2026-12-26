@@ -45,7 +45,9 @@ export function JoinEventScreen({ navigation }: Props) {
         ]);
         return;
       }
-      setNearby(await getNearbyEvents());
+      setNearby(await getNearbyEvents(true));
+    } catch (error) {
+      Alert.alert('Couldn’t look nearby', error instanceof Error && error.message ? error.message : 'Check your connection and try again.');
     } finally { setLooking(false); }
   };
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -89,8 +91,6 @@ export function JoinEventScreen({ navigation }: Props) {
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0} style={styles.flex}>
         <View style={styles.header}>
           <IconButton accessibilityLabel="Go back" color={colors.ink} hitSlop={12} name="arrow-back" onPress={() => goBackSafely(navigation)} size={21} style={styles.headerButton} />
-          <Text style={styles.wordmark}>JOIN EVENT</Text>
-          <View style={styles.headerButton} />
         </View>
 
         <ScrollView
@@ -100,8 +100,7 @@ export function JoinEventScreen({ navigation }: Props) {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <Text style={styles.eyebrow}>YOUR INVITATION</Text>
-          <Text accessibilityRole="header" style={styles.title}>Enter a code{`\n`}or scan the QR.</Text>
+          <Text accessibilityRole="header" style={styles.title}>Join event</Text>
 
           {scannerOpen ? (
             <View style={styles.cameraWrap}>
@@ -130,7 +129,7 @@ export function JoinEventScreen({ navigation }: Props) {
             </View>
           ) : (
             <SpringPressable onPress={() => void openScanner()} style={styles.scanButton}>
-              <View style={styles.scanIcon}><WiggleIcon color={colors.inverse} name="qr-code-outline" size={24} /></View>
+              <View style={styles.scanIcon}><WiggleIcon color={colors.ink} name="qr-code-outline" size={24} /></View>
               <View style={styles.scanCopy}>
                 <Text style={styles.scanTitle}>Scan QR code</Text>
               </View>
@@ -139,11 +138,11 @@ export function JoinEventScreen({ navigation }: Props) {
           )}
 
           {nearby?.length ? nearby.map((event) => <SpringPressable key={event.event_id} accessibilityRole="button" accessibilityLabel={`Join ${event.title}, hosted by ${event.host_name}, near you`} onPress={() => navigation.navigate('JoinRole', { code: event.join_code })} style={[styles.scanButton, styles.nearbyButton]}>
-            <View style={[styles.scanIcon, styles.nearbyIcon]}><WiggleIcon color={colors.ink} name="navigate-outline" size={22} /></View>
+            <View style={styles.scanIcon}><WiggleIcon color={colors.ink} name="navigate-outline" size={22} /></View>
             <View style={styles.scanCopy}><Text numberOfLines={1} style={styles.scanTitle}>{event.title}</Text><Text numberOfLines={1} style={styles.nearbyMeta}>Near you · hosted by {event.host_name}</Text></View>
             <WiggleIcon color={colors.ink} name="arrow-forward" size={18} />
           </SpringPressable>) : <SpringPressable accessibilityRole="button" disabled={looking} onPress={() => void lookNearby()} style={[styles.scanButton, styles.nearbyButton]}>
-            <View style={[styles.scanIcon, styles.nearbyIcon]}><WiggleIcon color={colors.ink} name="navigate-outline" size={22} /></View>
+            <View style={styles.scanIcon}><WiggleIcon color={colors.ink} name="navigate-outline" size={22} /></View>
             <View style={styles.scanCopy}><Text style={styles.scanTitle}>{looking ? 'Looking nearby…' : 'Find events near you'}</Text>{nearby ? <Text style={styles.nearbyMeta}>Nothing nearby right now</Text> : null}</View>
             <WiggleIcon color={colors.ink} name={nearby ? 'refresh' : 'arrow-forward'} size={18} />
           </SpringPressable>}
@@ -173,7 +172,7 @@ export function JoinEventScreen({ navigation }: Props) {
           />
 
           <SpringPressable containerStyle={styles.joinWrap} onPress={() => join()} style={styles.joinButton}>
-            <Text style={styles.joinText}>Choose your role</Text>
+            <Text style={styles.joinText}>Join</Text>
             <WiggleIcon color={colors.inverse} name="arrow-forward" size={20} />
           </SpringPressable>
         </ScrollView>
@@ -187,26 +186,23 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
   header: { minHeight: 62, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  wordmark: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 11, letterSpacing: 2.2 },
-  content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 38, paddingBottom: 28 },
-  eyebrow: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.5 },
-  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 40, lineHeight: 56, letterSpacing: -1.8, marginTop: 14 },
-  scanButton: { minHeight: 82, borderRadius: 23, backgroundColor: colors.surface, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', marginTop: 30 },
-  scanIcon: { width: 50, height: 50, borderRadius: 17, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 28 },
+  title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 40, lineHeight: 50, letterSpacing: -1.8 },
+  scanButton: { minHeight: 68, borderRadius: 20, backgroundColor: colors.surface, paddingHorizontal: 20, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', marginTop: 24 },
+  scanIcon: { width: 26, alignItems: 'center', justifyContent: 'center' },
   scanCopy: { flex: 1, minWidth: 0, marginLeft: 14 },
-  nearbyButton: { minHeight: 70, marginTop: 10, backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.line },
-  nearbyIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.surface },
-  nearbyMeta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, marginTop: 2 },
-  scanTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
-  cameraWrap: { height: 270, borderRadius: 24, overflow: 'hidden', backgroundColor: colors.ink },
+  nearbyButton: { marginTop: 12 },
+  nearbyMeta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 15, marginTop: 3 },
+  scanTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 17 },
+  cameraWrap: { height: 270, marginTop: 24, borderRadius: 20, overflow: 'hidden', backgroundColor: colors.ink },
   camera: { flex: 1 },
   scanFrame: { position: 'absolute', width: 160, height: 160, left: '50%', top: '50%', marginLeft: -80, marginTop: -80, borderWidth: 2, borderColor: colors.inverse, borderRadius: 22 },
   closeScanner: { position: 'absolute', right: 12, top: 12, width: 38, height: 38, borderRadius: 19, backgroundColor: '#00000088', alignItems: 'center', justifyContent: 'center' },
-  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 28 },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginVertical: 24 },
   divider: { flex: 1, height: 1, backgroundColor: colors.line },
-  or: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 8, letterSpacing: 1.2 },
+  or: { color: colors.muted, fontFamily: fonts.semibold, fontSize: 14, letterSpacing: 1.2 },
   codeInput: { minHeight: 68, borderRadius: 20, backgroundColor: colors.surface, color: colors.ink, textAlign: 'center', fontFamily: fonts.extraBold, fontSize: 22, letterSpacing: 5 },
-  joinWrap: { marginTop: 14 },
+  joinWrap: { marginTop: 12 },
   joinButton: { minHeight: 60, borderRadius: 20, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  joinText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 14 },
+  joinText: { color: colors.inverse, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 17 },
 });

@@ -10,7 +10,8 @@ import { colors, fonts } from '../theme';
 import { WiggleIcon } from './Motion';
 
 type Relationship = { id: string; status: string; requested_by: string };
-export function ProfileFriendButton({ profileId, onSignIn }: { profileId: string; onSignIn: () => void }) {
+/** `wide`: the main button of a sheet, dark and full width until there is nothing left to do. */
+export function ProfileFriendButton({ profileId, onSignIn, wide = false }: { profileId: string; onSignIn: () => void; wide?: boolean }) {
   const [relationship, setRelationship] = useState<Relationship | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
   const [guest, setGuest] = useState(false);
@@ -49,6 +50,9 @@ export function ProfileFriendButton({ profileId, onSignIn }: { profileId: string
     finally { lock.current = false; setBusy(false); }
   };
   if (viewer === profileId) return null;
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: loading || busy || done, busy }} disabled={loading || busy || done} onPress={() => void act()} style={({ pressed }) => [styles.button, pressed && styles.pressed]}>{loading || busy ? <ActivityIndicator size="small" color={colors.muted} /> : <WiggleIcon name={done ? 'checkmark' : 'person-add-outline'} size={14} color={colors.muted} />}<Text style={styles.text}>{failed ? 'Retry friend status' : relationship?.status === 'accepted' ? 'Friends' : done ? 'Request sent' : incoming ? 'Accept friend request' : 'Request friend'}</Text></Pressable>;
+  const quiet = loading || done;
+  const tint = !wide ? colors.muted : quiet ? colors.ink : colors.inverse;
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: loading || busy || done, busy }} disabled={loading || busy || done} onPress={() => void act()} style={({ pressed }) => [styles.button, wide && styles.wide, wide && quiet && styles.wideQuiet, pressed && styles.pressed]}>{loading || busy ? <ActivityIndicator size="small" color={tint} /> : <WiggleIcon name={done ? 'checkmark' : 'person-add-outline'} size={wide ? 17 : 14} color={tint} />}<Text style={[styles.text, wide && styles.wideText, wide && { color: tint }]}>{failed ? 'Retry friend status' : relationship?.status === 'accepted' ? 'Friends' : done ? 'Request sent' : incoming ? 'Accept friend request' : 'Request friend'}</Text></Pressable>;
 }
-const styles = StyleSheet.create({ button: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 42, paddingHorizontal: 14, borderRadius: 21, borderWidth: 1, borderColor: colors.line, marginTop: 12 }, text: { fontFamily: fonts.medium, fontSize: 10, color: colors.muted }, pressed: { opacity: .6 } });
+const styles = StyleSheet.create({ button: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 42, paddingHorizontal: 14, borderRadius: 21, borderWidth: 1, borderColor: colors.line, marginTop: 12 }, text: { fontFamily: fonts.medium, fontSize: 10, color: colors.muted }, pressed: { opacity: .6 },
+  wide: { alignSelf: 'stretch', justifyContent: 'center', minHeight: 54, borderRadius: 27, borderWidth: 0, backgroundColor: colors.ink, marginTop: 14 }, wideQuiet: { backgroundColor: '#F3F3F3' }, wideText: { fontFamily: fonts.semibold, fontSize: 14 } });

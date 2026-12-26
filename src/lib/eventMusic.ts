@@ -281,9 +281,9 @@ export async function shareMusicIntoEvent(eventId: string) {
 
 const COLUMNS = 'event_id,host_id,title,artist,album,artwork,source_package,source_name,source_icon,is_playing,position_ms,duration_ms,position_at,can_next,can_previous,explicit,volume,allow_play,allow_skip,allow_volume,playing_at,updated_at';
 
-/** The event's player, kept live. `null` when nobody is sharing music there. */
+/** The event's player, kept live. `null` when nobody is sharing music there; `undefined` until that is known. */
 export function useEventMusic(eventId: string) {
-  const [music, setMusic] = useState<NowPlaying | null>(null);
+  const [music, setMusic] = useState<NowPlaying | null | undefined>(undefined);
   const trackKey = useRef<string | null>(null);
   useEffect(() => {
     const client = supabase;
@@ -291,8 +291,9 @@ export function useEventMusic(eventId: string) {
     let active = true;
     const keyOf = (row: Partial<NowPlaying>) => `${row.host_id}|${row.source_package}|${row.title}|${row.artist}`;
     const load = async () => {
-      const { data } = await client.from('event_now_playing').select(COLUMNS).eq('event_id', eventId).maybeSingle();
-      if (!active) return;
+      const { data, error } = await client.from('event_now_playing').select(COLUMNS).eq('event_id', eventId).maybeSingle();
+      // A failed read says nothing about who is sharing: keep what was known.
+      if (!active || error) return;
       trackKey.current = data ? keyOf(data as NowPlaying) : null;
       setMusic((data as NowPlaying | null) ?? null);
     };

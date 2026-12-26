@@ -8,6 +8,7 @@ import { IconButton, SpringPressable } from '../components/Motion';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { PlatinumBadge } from '../components/PlatinumBadge';
 import { ProfileFlag } from '../components/ProfileFlag';
+import { ProfilePreviewSheet } from '../components/ProfilePreviewSheet';
 import { ShareImageSheet } from '../components/ShareImageSheet';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { PLATINUM_FALLBACK_PRICE, usePlatinum } from '../lib/platinum';
@@ -48,6 +49,7 @@ export function LeaderboardScreen({ navigation }: Props) {
   const mounted = useRef(true);
   const posterRef = useRef<ViewInstance>(null);
   const [sharing, setSharing] = useState(false);
+  const [preview, setPreview] = useState<LeaderboardBartender | null>(null);
   useEffect(() => () => { mounted.current = false; }, []);
 
   const load = useCallback(async () => {
@@ -135,30 +137,31 @@ export function LeaderboardScreen({ navigation }: Props) {
           </View> : <>
             <View style={styles.podium}>
               {podiumOrder.map(({ person, tier }) => person
-                ? <PodiumColumn key={person.profileId} person={person} tier={tier} verified={verified.has(person.profileId)} onProfile={openProfile} />
+                ? <PodiumColumn key={person.profileId} person={person} tier={tier} verified={verified.has(person.profileId)} onOpen={setPreview} onProfile={openProfile} />
                 : <View key={`empty-${tier}`} pointerEvents="none" style={styles.podiumColumn} />)}
             </View>
 
             {standings.length ? <View style={styles.table}>
-              {standings.map((person) => <StandingRow key={person.profileId} person={person} self={person.profileId === myId} verified={verified.has(person.profileId)} onProfile={openProfile} />)}
+              {standings.map((person) => <StandingRow key={person.profileId} person={person} self={person.profileId === myId} verified={verified.has(person.profileId)} onOpen={setPreview} onProfile={openProfile} />)}
             </View> : null}
           </>}
         </ScrollView>}
       </View>
       <ShareImageSheet visible={sharing} onClose={() => setSharing(false)} title="Share top pourers" capture={capturePoster} aspectRatio={POSTER_EXPORT.width / POSTER_EXPORT.height} />
+      <ProfilePreviewSheet person={preview} self={preview?.profileId === myId} verified={!!preview && verified.has(preview.profileId)} onClose={() => setPreview(null)} onProfile={openProfile} onSignIn={() => navigation.navigate('SignIn')} />
 
     </SafeAreaView>
   );
 }
 
-function PodiumColumn({ person, tier, verified, onProfile }: { person: LeaderboardBartender; tier: number; verified: boolean; onProfile: (profileId: string) => void }) {
+function PodiumColumn({ person, tier, verified, onOpen, onProfile }: { person: LeaderboardBartender; tier: number; verified: boolean; onOpen: (person: LeaderboardBartender) => void; onProfile: (profileId: string) => void }) {
   const top = tier === 0;
   const height = PLINTH_HEIGHTS[tier];
   const delay = RISE_DELAYS[tier];
   return <View style={styles.podiumColumn}>
     <Rise delay={delay + 120} distance={14} fade>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Number ${person.rank}, ${person.displayName}, ${person.serves} drinks served. View profile`} onPress={() => onProfile(person.profileId)} style={({ pressed }) => [styles.podiumTop, pressed && styles.pressed]}>
-        <View style={[styles.podiumRing, top && styles.podiumRingFirst]}><ProfileAvatar name={person.displayName} size={top ? 64 : 50} uri={person.avatarUrl} /></View>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Number ${person.rank}, ${person.displayName}, ${person.serves} drinks served. View preview`} onPress={() => onOpen(person)} style={({ pressed }) => [styles.podiumTop, pressed && styles.pressed]}>
+        <Pressable accessible={false} onPress={() => onProfile(person.profileId)} style={({ pressed }) => [styles.podiumRing, top && styles.podiumRingFirst, pressed && styles.pressed]}><ProfileAvatar name={person.displayName} size={top ? 64 : 50} uri={person.avatarUrl} /></Pressable>
         <View style={styles.podiumNameRow}>
           <Text numberOfLines={1} style={[styles.podiumName, top && styles.podiumNameFirst]}>{person.displayName}</Text>
           <ProfileFlag profileId={person.profileId} size={top ? 12 : 11} verifiedSize={verified ? (top ? 15 : 13) : undefined} />
@@ -176,10 +179,11 @@ function PodiumColumn({ person, tier, verified, onProfile }: { person: Leaderboa
   </View>;
 }
 
-function StandingRow({ person, self, verified, onProfile }: { person: LeaderboardBartender; self: boolean; verified: boolean; onProfile: (profileId: string) => void }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={`Number ${person.rank}, ${person.displayName}${self ? ' (you)' : ''}, ${person.serves} drinks served. View profile`} onPress={() => onProfile(person.profileId)} style={({ pressed }) => [styles.row, self && styles.rowSelf, pressed && styles.rowPressed]}>
+function StandingRow({ person, self, verified, onOpen, onProfile }: { person: LeaderboardBartender; self: boolean; verified: boolean; onOpen: (person: LeaderboardBartender) => void; onProfile: (profileId: string) => void }) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={`Number ${person.rank}, ${person.displayName}${self ? ' (you)' : ''}, ${person.serves} drinks served. View preview`} onPress={() => onOpen(person)} style={({ pressed }) => [styles.row, self && styles.rowSelf, pressed && styles.rowPressed]}>
     <Text style={styles.rowPlace}>{person.rank}</Text>
-    <ProfileAvatar name={person.displayName} size={38} uri={person.avatarUrl} />
+    {/* The photo goes straight to the full profile; the rest of the row opens the preview. */}
+    <Pressable accessible={false} hitSlop={6} onPress={() => onProfile(person.profileId)} style={({ pressed }) => pressed && styles.pressed}><ProfileAvatar name={person.displayName} size={38} uri={person.avatarUrl} /></Pressable>
     <View style={styles.rowNameLine}>
       <Text numberOfLines={1} style={styles.rowName}>{person.displayName}</Text>
       <ProfileFlag profileId={person.profileId} size={11} verifiedSize={verified ? 14 : undefined} />

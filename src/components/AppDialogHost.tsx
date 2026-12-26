@@ -1,12 +1,11 @@
 import { MotionSurface } from './MotionSurface';
+import { POPUP_BACKDROP, POPUP_CARD, PopupButton, PopupClose, PopupMark, type PopupButtonKind, type PopupTone } from './PopupCard';
 import { SmoothModal as Modal } from './SmoothModal';
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Reanimated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
-import { Ionicons } from '@expo/vector-icons';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import type { Ionicons } from '@expo/vector-icons';
 import { dismissDialog, getDialog, subscribeDialogs, type AppDialog } from '../lib/dialogs';
-import { POPUP_PRESS, PopupMotionContext } from '../lib/modalTransition';
-import { useReducedMotion } from '../lib/motionPreferences';
+import { PopupMotionContext } from '../lib/modalTransition';
 import { colors, fonts } from '../theme';
 
 export function AppDialogHost() {
@@ -15,6 +14,7 @@ export function AppDialogHost() {
   const pending = useRef<(() => void) | null>(null);
   const closingRef = useRef<number | null>(null);
   const nudge = useRef<(() => void) | null>(null);
+  const { fontScale } = useWindowDimensions();
   const finish = () => { const callback = pending.current; pending.current = null; callback?.(); };
   const close = (dialog: AppDialog, action?: AppDialog['buttons'][number]['onPress'], cancelled = false) => {
     if (closingRef.current === dialog.id) return;
@@ -33,14 +33,25 @@ export function AppDialogHost() {
     const button = current.buttons.find((item) => item.style === 'cancel');
     close(current, button?.onPress, true);
   };
+  // The way out always comes last when stacked, and first (on the left) when two short buttons share a row.
+  const choices = current.buttons.filter((button) => button.style !== 'cancel');
+  const ways = current.buttons.filter((button) => button.style === 'cancel');
+  const sideBySide = choices.length === 1 && ways.length === 1 && fontScale <= 1.2 && current.buttons.every((button) => (button.text ?? 'OK').length <= 14);
+  const buttons = sideBySide ? [...ways, ...choices] : [...choices, ...ways];
   return <Modal motion="popup" transparent animationType="fade" statusBarTranslucent visible={closing !== current.id} onDismiss={finish} onRequestClose={cancel}>
-    <View style={styles.backdrop}>
+    <View style={POPUP_BACKDROP}>
       <NudgeBridge target={nudge} />
       <Pressable accessibilityLabel="Dismiss notice" onPress={cancel} style={StyleSheet.absoluteFill} />
       <MotionSurface accessibilityViewIsModal accessibilityRole="alert" style={styles.dialog}>
-        <View style={styles.brand}><Text style={styles.wordmark}>drink2</Text><Pressable accessibilityRole="button" accessibilityLabel="Close notice" hitSlop={12} onPress={() => { const button = current.buttons.find((item) => item.style === 'cancel') ?? (current.buttons.length === 1 && current.buttons[0].style !== 'destructive' ? current.buttons[0] : undefined); close(current, button?.onPress, true); }} style={styles.close}><Ionicons name="close" size={12} color={colors.inverse} /></Pressable></View>
-        <ScrollView keyboardShouldPersistTaps="handled" bounces={false} style={styles.copy}><Text accessibilityRole="header" style={styles.title}>{current.title}</Text>{current.message ? <Text style={styles.message}>{current.message}</Text> : null}</ScrollView>
-        <View style={styles.actions}>{current.buttons.map((button, index) => <DialogButton key={`${index}:${button.text}`} button={button} onPress={() => close(current, button.onPress)} />)}</View>
+        <PopupClose label="Close notice" onPress={() => { const button = current.buttons.find((item) => item.style === 'cancel') ?? (current.buttons.length === 1 && current.buttons[0].style !== 'destructive' ? current.buttons[0] : undefined); close(current, button?.onPress, true); }} />
+        <ScrollView keyboardShouldPersistTaps="handled" bounces={false} showsVerticalScrollIndicator={false} style={styles.copy}>
+          <PopupMark {...markFor(current)} />
+          <Text accessibilityRole="header" style={styles.title}>{current.title}</Text>
+          {current.message ? <Text style={styles.message}>{current.message}</Text> : null}
+        </ScrollView>
+        <View style={[styles.actions, sideBySide && styles.actionsRow]}>
+          {buttons.map((button, index) => <PopupButton key={`${index}:${button.text}`} kind={kindOf(button, choices.length > 1)} label={button.text ?? 'OK'} onPress={() => close(current, button.onPress)} wrapStyle={sideBySide && styles.half} />)}
+        </View>
       </MotionSurface>
     </View>
   </Modal>;
@@ -52,28 +63,32 @@ function NudgeBridge({ target }: { target: MutableRefObject<(() => void) | null>
   return null;
 }
 
-/** A dialog action: squeezes softly to POPUP_PRESS.scale while held and springs back on release (UI thread). */
-function DialogButton({ button, onPress }: { button: AppDialog['buttons'][number]; onPress: () => void }) {
-  const reduced = useReducedMotion();
-  const scale = useSharedValue(1);
-  const squeeze = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-  return <Reanimated.View style={squeeze}>
-    <Pressable accessibilityRole="button" onPress={onPress}
-      onPressIn={() => { if (!reduced) scale.value = withSpring(POPUP_PRESS.scale, POPUP_PRESS.spring); }}
-      onPressOut={() => { scale.value = reduced ? 1 : withSpring(1, POPUP_PRESS.spring); }}
-      style={({ pressed }) => [styles.button, button.style === 'cancel' && styles.cancel, button.style === 'destructive' && styles.destructive, pressed && styles.pressed]}>
-      <Text style={[styles.buttonText, button.style === 'cancel' && styles.cancelText]}>{button.text ?? 'OK'}</Text>
-    </Pressable>
-  </Reanimated.View>;
+/** One clear action is dark (or red). When there are several to choose between, they're all quiet, so none shouts. */
+function kindOf(button: AppDialog['buttons'][number], several: boolean): PopupButtonKind {
+  if (button.style === 'cancel') return 'quiet';
+  if (button.style === 'destructive') return several ? 'quietDanger' : 'danger';
+  return several ? 'quiet' : 'primary';
+}
+
+/** The tile says what kind of moment this is: something being removed, something that went wrong, or just drink2. */
+function markFor({ title, buttons }: AppDialog): { icon?: keyof typeof Ionicons.glyphMap; tone?: PopupTone } {
+  const risky = buttons.find((button) => button.style === 'destructive');
+  if (risky) {
+    const words = `${risky.text ?? ''} ${title}`;
+    const icon = /delete|remove|clear|discard/i.test(words) ? 'trash-outline' : /leave|sign out|log out/i.test(words) ? 'exit-outline' : /block|report/i.test(words) ? 'flag-outline' : /\b(end|stop)\b/i.test(words) ? 'stop-circle-outline' : 'alert-circle-outline';
+    return { icon, tone: 'danger' };
+  }
+  if (/^report\b/i.test(title)) return { icon: 'flag-outline', tone: 'warn' };
+  if (/^(could|can)(n[’']t| ?not)\b|went wrong|failed|unavailable/i.test(title)) return { icon: 'alert-circle-outline', tone: 'warn' };
+  return {};
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'center', padding: 26, backgroundColor: '#11110F66' },
-  dialog: { width: '100%', maxWidth: 420, maxHeight: '80%', alignSelf: 'center', backgroundColor: colors.canvas, borderRadius: 24, padding: 18 },
-  brand: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
-  wordmark: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 10, letterSpacing: -.5 }, close: { height: 22, width: 22, borderRadius: 11, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  copy: { flexGrow: 0, flexShrink: 1 }, title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 23, lineHeight: 32, letterSpacing: -.8 },
-  message: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 21, marginTop: 10 },
-  actions: { gap: 8, marginTop: 18 }, button: { minHeight: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, paddingHorizontal: 16, paddingVertical: 12 },
-  buttonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 }, cancel: { backgroundColor: colors.surface }, cancelText: { color: colors.ink }, destructive: { backgroundColor: '#A44137' }, pressed: { opacity: .65 },
+  dialog: { ...POPUP_CARD, maxHeight: '80%' },
+  copy: { flexGrow: 0, flexShrink: 1 },
+  title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 22, lineHeight: 30, letterSpacing: -.7, textAlign: 'center', marginTop: 18 },
+  message: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 21, textAlign: 'center', marginTop: 6, paddingHorizontal: 4 },
+  actions: { gap: 8, marginTop: 24 },
+  actionsRow: { flexDirection: 'row' },
+  half: { flex: 1, minWidth: 0 },
 });

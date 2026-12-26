@@ -515,6 +515,17 @@ export function makeableCocktails(items: BarItem[], fullMenu = false) {
     .map((recipe) => ({ ...recipeToDrink(recipe), on: !pulled.has(recipe.key) }));
 }
 
+/**
+ * Spirits that are commonly served with two mixers ("Vodka, soda & lime", "Tequila, orange & grenadine").
+ * Every other base takes one mixer; alcohol free takes up to two.
+ */
+export const TWO_MIXER_POUR_KEYS = ['vodka', 'gin', 'tequila', 'white-rum', 'dark-rum', 'spiced-rum', 'peach-schnapps'] as const;
+/** How many mixers a base takes. Accepts a pour's key or its name; null is alcohol free. */
+export function mixerLimitFor(base: string | null | undefined) {
+  if (!base) return 2;
+  return (TWO_MIXER_POUR_KEYS as readonly string[]).includes(base.trim().toLowerCase().replace(/\s+/g, '-')) ? 2 : 1;
+}
+
 /** Names a built drink the way a bartender would call it out: "Vodka & coke", "Vodka, coke & lemonade". */
 export function nameBuiltDrink(pour: string | null, mixer: string | null, mixerKey?: string, mixer2?: string | null) {
   if (pour && mixerKey === ICE) return `${pour}, on the rocks`;

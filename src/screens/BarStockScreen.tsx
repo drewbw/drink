@@ -18,7 +18,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Bottle, GhostBottle } from '../components/Bottle';
 import { StockPresets } from '../components/StockPresets';
@@ -47,6 +47,7 @@ import {
 import { getGuestFullMenu, setGuestFullMenu } from '../lib/events';
 import { supabase } from '../lib/supabase';
 import type { RootStackParamList } from '../navigation/types';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 import { LoadFailure } from '../components/LoadFailure';
 import { withTimeout } from '../lib/network';
@@ -67,6 +68,7 @@ const CUSTOM_POSITION = 900;
 const MINE = 'Yours';
 
 export function BarStockScreen({ navigation, route }: Props) {
+  const insets = useSafeAreaInsets();
   const { eventId } = route.params;
   const [items, setItems] = useState<BarItem[]>([]);
   // Voice to stock (Platinum): a quiet mic in the header. Development builds without a recognizer get a preview.
@@ -425,7 +427,7 @@ export function BarStockScreen({ navigation, route }: Props) {
       <Modal animationType="fade" onRequestClose={() => setAdding(false)} transparent visible={adding}>
         <Pressable onPress={() => setAdding(false)} style={styles.sheetBackdrop}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <MotionSurface pressable style={styles.sheet}>
+            <MotionSurface pressable style={[styles.sheet, { marginBottom: sheetGap(insets.bottom) }]}>
               <Text style={styles.sheetTitle}>Add your own</Text>
               <Text style={styles.sheetCaption}>Anything the list missed. It goes straight on the menu.</Text>
               <TextInput
@@ -555,8 +557,8 @@ const styles = StyleSheet.create({
   recipeAdd: { minHeight: 56, paddingVertical: 8, borderRadius: 19, borderWidth: 1, borderColor: colors.line, borderStyle: 'dashed', marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   recipeAddText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 11 },
 
-  sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingTop: 26, paddingBottom: 30 },
+  sheetBackdrop: { ...FLOATING_HOST, backgroundColor: colors.scrim },
+  sheet: { ...FLOATING_SHEET, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingTop: 26, paddingBottom: 22 },
   sheetTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 27, lineHeight: 38, letterSpacing: -1.2 },
   sheetCaption: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, marginTop: 8, marginBottom: 20 },
   input: { minHeight: 54, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 16, color: colors.ink, fontFamily: fonts.medium, fontSize: 13 },

@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Reanimated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { CARD_PARALLAX, PAGER, SWIPE, SWIPE_RETURN_SPRING, cardOffset, homeUnderCard, momentsOffset, myBarOffset, swipeCommitsOnRelease, swipeTick, usePagerPan, type SidePage } from '../lib/homeSwipe';
+import { PAGER, SWIPE, SWIPE_RETURN_SPRING, cardOffset, homeUnderCard, momentsOffset, myBarOffset, swipeCommitsOnRelease, swipeTick, usePagerPan, type SidePage } from '../lib/homeSwipe';
 import { PagerPanel } from '../components/PagerPanel';
 import { lazyScreens } from '../navigation/lazyScreens';
 import { cachedRead } from '../lib/dataCache';
@@ -31,8 +31,9 @@ import { getNearbyEvents, type NearbyEvent } from '../lib/nearbyEvents';
 import { RECAP_CARD_HEIGHT, RECAP_CARD_SLIM, RecapHomeCard } from '../components/RecapHomeCard';
 import { MEMORY_TILE_MAX, MEMORY_TILE_MIN, MomentMemoriesCard, MomentMemoriesViewer } from '../components/MomentMemories';
 import { dismissMemories, getMomentMemories, memoriesDismissed, type MomentMemory } from '../lib/momentMemories';
-import { recapYear } from '../lib/recap';
+import { recapSeason } from '../lib/recap';
 import { HomeMarketChip } from '../components/HomeMarketChip';
+import { HomeRankChip } from '../components/HomeRankChip';
 import { getActiveEvents, type DrinkEvent } from '../lib/events';
 import { getPendingBartenderRequests, respondToBartenderRequest, type BartenderRequest } from '../lib/invites';
 import { getMyProfile, getProfileStats } from '../lib/profile';
@@ -61,6 +62,9 @@ function greeting(hour: number) {
   return ['Still up', 'Whenever inspiration arrives, you are ready.'];
 }
 
+/** The year on Home's recap card: in season only, and never while developing (Expo). */
+const homeRecap = () => __DEV__ ? null : recapSeason();
+
 /**
  * Home. On Android it is a strip of three panels, Mix · Home · Moments, side by side in this one screen (HomeStrip):
  * a swipe moves the strip, so the panels stay built and swiping between them never waits on anything. iOS keeps
@@ -71,7 +75,7 @@ export function HomeScreen(props: Props) {
 }
 
 function HomeContent({ navigation }: Props) {
-  // The leaderboard button sits just before Moments, for Platinum members only.
+  // The leaderboard sits at the end of the date line, for Platinum members only.
   const { platinum } = usePlatinum();
   const platinumMember = platinum?.active === true;
   // Swipe right for Mix, left for Moments. Android: Home's swipe is one of the pager's pans (lib/homeSwipe): it grabs
@@ -160,7 +164,7 @@ function HomeContent({ navigation }: Props) {
   const requestVersion = useRef(0);
   const [loadError, setLoadError] = useState(false);
   // drink2 recap: on Home from 16 December until it expires (checked again each time Home comes back).
-  const [recap, setRecap] = useState(() => recapYear());
+  const [recap, setRecap] = useState(() => homeRecap());
   const openRecap = useCallback(() => navigation.navigate('Recap'), [navigation]);
   const openLive = () => { if (activeEvent) navigation.navigate('EventDetails', { eventId: activeEvent.id, previewTitle: activeEvent.title }); };
   // "On this day": your moments from this day in past months and years, above the greeting; they open right here.
@@ -193,7 +197,7 @@ function HomeContent({ navigation }: Props) {
   // The greeting never moves, so the floating cards fit themselves into the space beneath it. When they would
   // reach it (a live event on top of the recap card, say), the recap card goes slim. When even that would reach it,
   // the live event card goes slim too (fit 2), and only if that still reaches it do the two sit side by side as
-  // tiles (fit 3). The live card only ever changes shape when the recap card is out.
+  // tiles (fit 3). With no recap card out, the live card goes slim by itself when its full size would reach the greeting.
   const [areaHeight, setAreaHeight] = useState(0);
   const [greetingHeight, setGreetingHeight] = useState(0);
   const [fullStack, setFullStack] = useState(0);
@@ -206,15 +210,15 @@ function HomeContent({ navigation }: Props) {
   const slimSaves = recap ? RECAP_CARD_HEIGHT - RECAP_CARD_SLIM : 0;
   // Slim, the live card saves what it takes over the slim height; side by side, it (and the gap under it) moves up
   // beside the recap card.
-  const pairs = !!(recap && activeEvent);
+  const hasLive = !!activeEvent, hasRecap = !!recap;
   const liveSaves = (step: number) => step === 2 ? Math.max(0, liveFull.current - LIVE_CARD_SLIM) : step >= 3 ? liveFull.current + 10 : 0;
   const measureStack = (height: number) => setFullStack(height + (fitRef.current >= 1 ? slimSaves : 0) + liveSaves(fitRef.current));
   useEffect(() => {
     if (!areaHeight || !greetingHeight || !fullStack) return;
     const room = (areaHeight - greetingHeight) / 2 - 10;
     const slim = fullStack - slimSaves;
-    setFit(fullStack <= room ? 0 : slim <= room || !pairs || !liveFull.current ? 1 : slim - liveSaves(2) <= room ? 2 : 3);
-  }, [areaHeight, greetingHeight, fullStack, slimSaves, pairs]);
+    setFit(fullStack <= room ? 0 : slim <= room || !hasLive || !liveFull.current ? 1 : !hasRecap || slim - liveSaves(2) <= room ? 2 : 3);
+  }, [areaHeight, greetingHeight, fullStack, slimSaves, hasLive, hasRecap]);
   const naturalTop = areaY + 18 + Math.max(0, areaHeight - 36 - greetingHeight) / 2;
   const memoryMeasured = areaHeight > 0 && greetingHeight > 0;
   const memoryHeight = Math.max(MEMORY_TILE_MIN, Math.min(MEMORY_TILE_MAX, Math.floor(naturalTop - MEMORY_TOP - MEMORY_GAP)));
@@ -252,7 +256,7 @@ function HomeContent({ navigation }: Props) {
     try { setActiveEvent((await withTimeout(cachedRead('home:active-events', getActiveEvents, HOME_FRESH_MS)))[0] ?? null); } catch { setLoadError(true); }
     finally { activeHold(); }
   }, [activeHold]);
-  useFocusEffect(useCallback(() => { setLoadError(false); setRecap(recapYear()); void load(); void loadRequest(); void loadActive(); }, [load, loadActive, loadRequest]));
+  useFocusEffect(useCallback(() => { setLoadError(false); setRecap(homeRecap()); void load(); void loadRequest(); void loadActive(); }, [load, loadActive, loadRequest]));
   // A public event right where you are (only if location is already allowed: Home never asks for it).
   const [nearby, setNearby] = useState<NearbyEvent | null>(null);
   useFocusEffect(useCallback(() => {
@@ -291,7 +295,7 @@ function HomeContent({ navigation }: Props) {
 
   return <GestureHandlerRootView style={styles.swipeBackdrop}><GestureDetector gesture={swipe}><Reanimated.View collapsable={false} style={[styles.swipeCard, cardStyle]}><SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <View style={styles.page}><EntranceTempoScope tempo={HOME_TEMPO}>
-    <Entrance fade={false} delay={30}><View style={styles.header}><View style={styles.headerSide}><Text style={styles.wordmark}>drink2</Text></View><NavSlider page="Home" onSelect={(page) => { if (page === 'Mix') navigation.navigate('MyBar', { swipe: false }); else if (page === 'Moments') navigation.navigate('Moments'); }} /><View style={[styles.headerSide, styles.headerSideRight]}><View style={styles.headerIcons}>{platinumMember ? <SpringPressable accessibilityRole="button" accessibilityLabel="Leaderboard" onPress={() => navigation.navigate('Leaderboard')} hitSlop={{ left: 10, right: 10 }} style={styles.headerIcon}><WiggleIcon color={colors.ink} name="podium-outline" size={22} /></SpringPressable> : null}<SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={1} style={styles.avatar}><ProfileAvatar name={firstName} uri={avatarUrl} size={38} inverse /></SpringPressable></View></View></View></Entrance>
+    <Entrance fade={false} delay={30}><View style={styles.header}><View style={styles.headerSide}><Text style={styles.wordmark}>drink2</Text></View><NavSlider page="Home" onSelect={(page) => { if (page === 'Mix') navigation.navigate('MyBar', { swipe: false }); else if (page === 'Moments') navigation.navigate('Moments'); }} /><View style={[styles.headerSide, styles.headerSideRight]}><SpringPressable accessibilityLabel="Open profile" onPress={() => navigation.navigate('Profile')} scaleTo={1} style={styles.avatar}><ProfileAvatar name={firstName} uri={avatarUrl} size={38} inverse /></SpringPressable></View></View></Entrance>
     <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroller} contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
     <HomeUpdateBanner />
     {/* On this day: floats at the top of Home, under the header, edge to edge. It takes no room in the layout,
@@ -302,7 +306,7 @@ function HomeContent({ navigation }: Props) {
     <View onLayout={(e) => { setAreaHeight(e.nativeEvent.layout.height); setAreaY(e.nativeEvent.layout.y); }} style={[styles.welcomeArea, memoryShift > 0 && { paddingTop: 18 + memoryShift * 2 }]}>
       <View onLayout={(e) => setGreetingHeight(e.nativeEvent.layout.height)}>
       {/* The greeting glides to its new centre when a live event or alert arrives, instead of jumping. */}
-      <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80} style={styles.dateRow}><Text style={styles.date}>{today.toUpperCase()}</Text><HomeMarketChip member={platinumMember} onPress={() => navigation.navigate('PriceMarket')} /></Entrance><View><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} />{festive && nameReady ? <Entrance delay={1_250} distance={10} style={{ position: 'absolute', left: hat.left, top: hat.top }}><SantaHat size={hat.size} style={{ position: 'relative' }} /></Entrance> : null}</View></MotionSurface>
+      <MotionSurface style={styles.welcome}><Entrance fade={false} delay={80} style={[styles.dateRow, platinumMember && styles.dateRowChips]}><Text style={styles.date}>{today.toUpperCase()}</Text><View style={styles.dateChips}><HomeMarketChip member={platinumMember} onPress={() => navigation.navigate('PriceMarket')} /><HomeRankChip member={platinumMember} onPress={() => navigation.navigate('Leaderboard')} /></View></Entrance><View><GreetingReveal ready={nameReady} style={[styles.title, { fontSize: titleSize, lineHeight: Math.ceil(titleSize * 1.2) }]} text={`${salutation},\n${firstName}.`} />{festive && nameReady ? <Entrance delay={1_250} distance={10} style={{ position: 'absolute', left: hat.left, top: hat.top }}><SantaHat size={hat.size} style={{ position: 'relative' }} /></Entrance> : null}</View></MotionSurface>
       <HomePriorityAlerts availableHeight={Infinity} invitations={requests} responding={responding} onInvite={answer} onProfile={(profileId) => navigation.navigate('Profile', { profileId })} onOpen={(destination) => { if (destination.screen === 'EventDetails') navigation.navigate('EventDetails', { eventId: destination.eventId, openTab: destination.openTab, notificationRequestId: destination.notificationRequestId }); else if (destination.screen === 'EventWrapped') navigation.navigate('EventWrapped', { eventId: destination.eventId }); else if (destination.screen === 'CrashPad') navigation.navigate('CrashPad', { eventId: destination.eventId }); else if (destination.screen === 'DrinkRequest') navigation.navigate('DrinkRequest', { eventId: destination.eventId, eventTitle: destination.eventTitle, roundId: destination.roundId }); else if (destination.screen === 'Friends') navigation.navigate('Friends'); }} />
       </View>
     </View>
@@ -320,7 +324,7 @@ function HomeContent({ navigation }: Props) {
           </View>
         </> : <>
           {activeEvent ? <Entrance delay={225} distance={20} style={styles.liveWrap}>
-            <View onLayout={(e) => { if (fitRef.current < 2) liveFull.current = e.nativeEvent.layout.height; }}><LiveEventCard size={fit === 2 && recap ? 'slim' : 'full'} event={activeEvent} onPress={openLive} /></View>
+            <View onLayout={(e) => { if (fitRef.current < 2) liveFull.current = e.nativeEvent.layout.height; }}><LiveEventCard size={fit >= 2 ? 'slim' : 'full'} event={activeEvent} onPress={openLive} /></View>
           </Entrance> : null}
           <CrashPadHomeCards />
           {nearby && !activeEvent ? <Entrance delay={230} distance={20} style={styles.liveWrap}><NearbyEventCard event={nearby} onJoin={() => navigation.navigate('JoinRole', { code: nearby.join_code })} /></Entrance> : null}
@@ -393,8 +397,8 @@ function HomeStrip({ navigation, route }: Props) {
     return () => back.remove();
   }, [navigation]);
 
-  // A card (a profile) opened straight over the strip drifts it back under the card as it covers it. Decided as
-  // Home loses focus, before the card has moved.
+  // A profile opened straight from the strip is the page to its right: the strip slides out as the profile slides in,
+  // and back again, edges joined. Decided as Home loses focus, before anything has moved.
   useEffect(() => {
     const offBlur = navigation.addListener('blur', () => {
       const state = navigation.getState();
@@ -407,7 +411,7 @@ function HomeStrip({ navigation, route }: Props) {
   }, [navigation]);
 
   // Panels edge to edge: Mix's right edge is Home's left edge, Home's right edge is Moments' left edge.
-  const stripStyle = useAnimatedStyle(() => ({ transform: [{ translateX: homeUnderCard.value ? -width * CARD_PARALLAX * (1 - cardOffset.value) : 0 }] }));
+  const stripStyle = useAnimatedStyle(() => ({ transform: [{ translateX: homeUnderCard.value ? -width * (1 - cardOffset.value) : 0 }] }));
   const barStyle = useAnimatedStyle(() => ({ transform: [{ translateX: -width * myBarOffset.value }] }));
   const homeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: width * ((1 - myBarOffset.value) - (1 - momentsOffset.value)) }] }));
   const momentsStyle = useAnimatedStyle(() => ({ transform: [{ translateX: width * momentsOffset.value }] }));
@@ -436,15 +440,16 @@ function EventButton({ dark = false, bow = false, icon, label, onPress }: { dark
 
 const styles = StyleSheet.create({
   memoryWrap: { position: 'absolute', top: 6, left: 0, right: 0, zIndex: 2 },
-  screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: 24, paddingBottom: 12 }, header: { paddingTop: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, wordmark: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 21, letterSpacing: -1 }, // Every header icon is boxed at its drawn size (no side padding; hitSlop widens the tap target),
-  // so one gap spaces all four evenly.
-  headerIcons: { flexDirection: 'row', alignItems: 'center', gap: 18 },
-  // drink2 on the left, the page slider dead centre, your icons on the right (the two sides share the width equally).
-  headerSide: { flex: 1, flexDirection: 'row', alignItems: 'center' }, headerSideRight: { justifyContent: 'flex-end' }, headerIcon: { height: 44, alignItems: 'center', justifyContent: 'center' },
+  screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: 24, paddingBottom: 12 }, header: { paddingTop: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, wordmark: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 21, letterSpacing: -1 },
+  // drink2 on the left, the page slider dead centre, your photo on the right (the two sides share the width equally).
+  headerSide: { flex: 1, flexDirection: 'row', alignItems: 'center' }, headerSideRight: { justifyContent: 'flex-end' },
   avatar: { width: 38, height: 38, borderRadius: 13.3, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent' }, avatarImage: { width: '100%', height: '100%' }, avatarText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
   // The scroller spans the full screen width and keeps the page's 24pt margins inside it: Android clips a scroll
   // view's children to its edges, so anything that overhangs the text (the Santa hat's pompom) can draw into the margin.
   scroller: { flex: 1, marginHorizontal: -24 }, homeContent: { flexGrow: 1, paddingHorizontal: 24 }, welcomeArea: { flexGrow: 1, justifyContent: 'center', paddingVertical: 18 }, welcome: { paddingBottom: 8, flexShrink: 0 }, dateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }, date: { flexShrink: 1, color: colors.muted, fontFamily: fonts.semibold, fontSize: 9, letterSpacing: 1.4 }, title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 48, lineHeight: 67, letterSpacing: -2.5 },
+  dateChips: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  // The leaderboard button is taller than the date: the row takes that from its own margins, so the greeting never moves.
+  dateRowChips: { minHeight: 30, marginTop: -9, marginBottom: 5 },
   actions: { gap: 8 },
   invitation: { backgroundColor: colors.surface, padding: 16, borderRadius: 19, marginBottom: 12 }, invitationTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 }, invitationBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, marginTop: 6 }, invitationActions: { flexDirection: 'row', gap: 8, marginTop: 12 }, declineInvite: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }, acceptInvite: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }, invitationActionText: { color: colors.ink, fontFamily: fonts.medium, fontSize: 11 }, acceptInviteText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 11 },
   page: { flex: 1, minHeight: 0, paddingBottom: 8 },

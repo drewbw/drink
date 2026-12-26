@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, FlatList, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SuccessTick } from '../components/SuccessTick';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -23,6 +23,7 @@ import { getPreferences } from '../lib/preferences';
 import { stopRing } from '../lib/sounds';
 import { previewPriceRing } from '../lib/priceRing';
 import { AppAlert } from '../lib/dialogs';
+import { FLOATING_HOST, FLOATING_SHEET, SHEET_EDGE, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 
@@ -42,6 +43,7 @@ const ageLabel = (at: string | null | undefined, now: number) => {
 };
 
 export function PriceMarketScreen({ navigation, route }: Props) {
+  const insets = useSafeAreaInsets();
   const { platinum } = usePlatinum();
   const unlocked = platinum?.active === true;
   const [snapshot, setSnapshot] = useState<MarketSnapshot>(empty);
@@ -58,7 +60,7 @@ export function PriceMarketScreen({ navigation, route }: Props) {
   const { width } = useWindowDimensions();
   const contentWidth = Math.min(width, 640) - GUTTER * 2;
   const cell = Math.floor(contentWidth / 2);
-  const tileWidth = (Math.min(width, 640) - 48 - 20) / 3;
+  const tileWidth = (Math.min(width - SHEET_EDGE * 2, 480) - 48 - 20) / 3;
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; version.current++; catalogueVersion.current++; }; }, []);
   const [askCountry, setAskCountry] = useState(false), [savingCountry, setSavingCountry] = useState<PriceCountry | null>(null);
@@ -256,7 +258,7 @@ export function PriceMarketScreen({ navigation, route }: Props) {
       </>}
     </ScrollView>
 
-    <SmoothModal visible={setup} onRequestClose={() => selected ? setSelected(null) : closeSetup()} onDismiss={showPendingSuccess} transparent motion="sheet"><KeyboardAvoidingView style={s.scrim} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><SafeAreaView edges={['bottom']} style={s.sheet}>
+    <SmoothModal visible={setup} onRequestClose={() => selected ? setSelected(null) : closeSetup()} onDismiss={showPendingSuccess} transparent motion="sheet"><KeyboardAvoidingView style={s.scrim} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><View style={[s.sheet, { marginBottom: sheetGap(insets.bottom) }]}>
       <View style={s.grabber} />
       {selected ? <MonitorEditor key={selected.id} product={snapshot.products.find((p) => p.id === selected.id) ?? selected} watch={watches.get(selected.id)} busy={busy} now={now} onBack={() => { setSelected(null); if (!catalogue.length) void loadCatalogue(); }} onClose={closeSetup} onSave={(target, mode) => void save(selected, target, mode)} onRemove={() => void remove(selected)} /> : <>
         <View style={s.sheetHeader}>
@@ -290,11 +292,11 @@ export function PriceMarketScreen({ navigation, route }: Props) {
             ListEmptyComponent={<Text style={s.noResults}>No bottles found.</Text>}
           />}
       </>}
-    </SafeAreaView></KeyboardAvoidingView></SmoothModal>
+    </View></KeyboardAvoidingView></SmoothModal>
 
     <SmoothModal visible={askCountry} onRequestClose={() => navigation.canGoBack() ? navigation.goBack() : setAskCountry(false)} transparent motion="sheet" dragToDismiss={false}>
       <View style={s.scrim}>
-        <SafeAreaView edges={['bottom']} style={s.countrySheet}>
+        <View style={[s.countrySheet, { marginBottom: sheetGap(insets.bottom) }]}>
           <SheetGrip style={s.grabber} />
           <Text accessibilityRole="header" style={s.countryTitle}>Where do you shop?</Text>
           <Text style={s.countryBody}>We’ll track prices at the stores in your country. You can change this any time in Settings.</Text>
@@ -308,13 +310,13 @@ export function PriceMarketScreen({ navigation, route }: Props) {
               {savingCountry === code ? <ActivityIndicator color={colors.ink} /> : <Ionicons name="chevron-forward" size={18} color={colors.faint} />}
             </SpringPressable>
           </Animated.View>)}
-        </SafeAreaView>
+        </View>
       </View>
     </SmoothModal>
 
     <SmoothModal visible={successOpen && !!success} onRequestClose={() => setSuccessOpen(false)} onDismiss={() => setSuccess(null)} transparent motion="sheet">
       <View style={s.scrim}>
-        <Pressable accessibilityLabel="Dismiss" onPress={() => setSuccessOpen(false)} style={{ flex: 1 }} />
+        <Pressable accessibilityLabel="Dismiss" onPress={() => setSuccessOpen(false)} style={StyleSheet.absoluteFill} />
         {success ? <MonitorSuccessSheet key={success.key} info={success} onDone={() => setSuccessOpen(false)} /> : null}
       </View>
     </SmoothModal>
@@ -325,6 +327,7 @@ type MonitorSuccessInfo = { key: number; added: boolean; product: MarketProduct;
 
 /** The confirmation sheet after saving a monitor: the app's drawn-on check and what we are watching for. */
 function MonitorSuccessSheet({ info, onDone }: { info: MonitorSuccessInfo; onDone: () => void }) {
+  const insets = useSafeAreaInsets();
   const copy = useSharedValue(0);
   const done = useRef(onDone);
   done.current = onDone;
@@ -337,7 +340,7 @@ function MonitorSuccessSheet({ info, onDone }: { info: MonitorSuccessInfo; onDon
     return () => clearTimeout(timer);
   }, [info.note]);
   const text = useAnimatedStyle(() => ({ opacity: copy.value, transform: [{ translateY: 10 * (1 - copy.value) }] }));
-  return <SafeAreaView edges={['bottom']} style={s.successSheet}>
+  return <View style={[s.successSheet, { marginBottom: sheetGap(insets.bottom) }]}>
     <SheetGrip style={s.grabber} />
     <View accessibilityLiveRegion="polite" style={s.successInner}>
       <SuccessTick size={78} delay={260} color={colors.ink} tickColor={colors.inverse} haptic />
@@ -358,7 +361,7 @@ function MonitorSuccessSheet({ info, onDone }: { info: MonitorSuccessInfo; onDon
         </SpringPressable>
       </Animated.View>
     </View>
-  </SafeAreaView>;
+  </View>;
 }
 
 /** The lowest recorded shelf price over time, carried in from before the window so the line starts at its edge. */
@@ -470,13 +473,13 @@ const s = StyleSheet.create({
   successTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 21, letterSpacing: -.6 },
   successBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, textAlign: 'center', marginTop: 6, maxWidth: 280 },
   successNote: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12, lineHeight: 17, textAlign: 'center', marginTop: 14 },
-  countrySheet: { backgroundColor: colors.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 8, paddingBottom: 12, maxWidth: 640, width: '100%', alignSelf: 'center' },
+  countrySheet: { ...FLOATING_SHEET, backgroundColor: colors.canvas, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 14 },
   countryTitle: { color: colors.ink, fontFamily: fonts.extraBold, fontSize: 26, letterSpacing: -.9, marginTop: 4 },
   countryBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, marginTop: 6, marginBottom: 18 },
   countryOption: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 76, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, paddingHorizontal: 16, marginBottom: 10 },
   countryName: { color: colors.ink, fontFamily: fonts.bold, fontSize: 16, letterSpacing: -.3 },
   countryStores: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12, lineHeight: 17, marginTop: 2 },
-  successSheet: { backgroundColor: colors.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 8, maxWidth: 640, width: '100%', alignSelf: 'center' },
+  successSheet: { ...FLOATING_SHEET, backgroundColor: colors.canvas, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 10 },
   successInner: { alignItems: 'center', paddingTop: 14, paddingBottom: 12 },
   successCopy: { alignItems: 'center', alignSelf: 'stretch', marginTop: 20 },
   successChip: { flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'stretch', borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: 12, marginTop: 22 },
@@ -517,8 +520,8 @@ const s = StyleSheet.create({
   lockButton: { minHeight: 56, borderRadius: 999, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginTop: 28 },
   lockButtonText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 15 },
   lockPrice: { color: colors.faint, fontFamily: fonts.medium, fontSize: 11, marginTop: 12 },
-  scrim: { flex: 1, backgroundColor: colors.scrim, justifyContent: 'flex-end' },
-  sheet: { backgroundColor: colors.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 8, height: '92%', maxWidth: 640, width: '100%', alignSelf: 'center' },
+  scrim: { ...FLOATING_HOST, backgroundColor: colors.scrim },
+  sheet: { ...FLOATING_SHEET, overflow: 'hidden', backgroundColor: colors.canvas, paddingHorizontal: 24, paddingTop: 10, height: '86%' },
   grabber: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: colors.line, marginBottom: 14 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 },
   sheetTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 19, letterSpacing: -.4 },

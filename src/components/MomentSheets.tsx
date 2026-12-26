@@ -12,6 +12,7 @@ import { deleteMomentCircle, getMomentActivity, saveMomentCircle, saveMomentPref
 import { addMomentWidget } from '../lib/momentWidget';
 import { markMomentActivityRead } from '../lib/activity';
 import { ProfileAvatar } from './ProfileAvatar';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 export function MomentSheet({ title, children, close, scroll = true }: { title: string; children: ReactNode; close: () => void; scroll?: boolean }) {
@@ -22,7 +23,7 @@ export function MomentSheet({ title, children, close, scroll = true }: { title: 
   return <Modal visible transparent statusBarTranslucent onRequestClose={dismiss}>
     <View style={[s.modal, { paddingBottom: keyboard }]}>
       <Pressable accessibilityLabel="Close sheet" onPress={dismiss} style={StyleSheet.absoluteFill} />
-      <MotionSurface accessibilityViewIsModal style={[s.sheet, { paddingBottom: keyboard ? 18 : Math.max(insets.bottom, 18), maxHeight: Math.max(100, height - keyboard - insets.top - 16) }]}>
+      <MotionSurface accessibilityViewIsModal style={[s.sheet, { marginBottom: sheetGap(insets.bottom, keyboard), maxHeight: Math.max(100, height - keyboard - insets.top - 16 - sheetGap(insets.bottom, keyboard)) }]}>
         <View style={s.handle} /><View style={s.heading}><Text accessibilityRole="header" style={s.title}>{title}</Text><Pressable accessibilityRole="button" accessibilityLabel="Close sheet" onPress={dismiss} style={s.icon}><Ionicons name="close" size={22} color={colors.ink} /></Pressable></View>
         {scroll ? <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" bounces={false} showsVerticalScrollIndicator={false} style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 6 }}>{children}</ScrollView> : children}
       </MotionSurface>
@@ -153,7 +154,7 @@ export function MomentSettingsSheet({ settings, friends, onSettings, close }: { 
 }
 const s = StyleSheet.create({
   audienceModes: { flexDirection: 'row', gap: 8, marginBottom: 16 }, audienceMode: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 54, borderRadius: 18, backgroundColor: '#F4F4F1' }, audienceModeActive: { backgroundColor: colors.ink },
-  modal: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#11110F3D' }, sheet: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 24, maxHeight: '88%', boxShadow: '0 -6px 24px rgba(0, 0, 0, 0.10)' },
+  modal: { ...FLOATING_HOST, backgroundColor: '#11110F3D' }, sheet: { ...FLOATING_SHEET, backgroundColor: '#FFFFFF', paddingHorizontal: 24, paddingBottom: 18, maxHeight: '88%' },
   handle: { alignSelf: 'center', width: 32, height: 4, backgroundColor: '#DDDDDA', borderRadius: 2, marginTop: 10, marginBottom: 8 }, heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
   title: { color: colors.ink, fontFamily: fonts.semibold, flexShrink: 1, fontSize: 25, letterSpacing: -1 }, icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   body: { fontFamily: fonts.regular, fontSize: 12, color: colors.muted, lineHeight: 19, marginBottom: 12 }, input: { minHeight: 46, borderRadius: 14, paddingHorizontal: 14, backgroundColor: '#F4F4F1', fontFamily: fonts.medium, fontSize: 13, color: colors.ink, marginBottom: 10 },

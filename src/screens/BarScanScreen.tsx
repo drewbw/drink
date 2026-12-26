@@ -23,6 +23,7 @@ import { useReducedMotion } from '../lib/motionPreferences';
 import { usePlatinum } from '../lib/platinum';
 import { goBackSafely } from '../navigation/actions';
 import type { RootStackParamList } from '../navigation/types';
+import { SHEET_EDGE, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'BarScan'>;
@@ -391,7 +392,7 @@ function ResultStage({ stage, photo, detections, lines, excluded, focus, autoQua
 
     {scanning ? <StatusTicker /> : null}
 
-    {showSheet ? <Reanimated.View entering={SlideInDown.springify().damping(20).stiffness(170)} style={[s.sheet, { paddingBottom: Math.max(bottomInset, 12) + 8 }]}>
+    {showSheet ? <Reanimated.View entering={SlideInDown.springify().damping(20).stiffness(170)} style={[s.sheet, { marginBottom: sheetGap(bottomInset) }]}>
       <View style={s.sheetGrip} />
       {lines.length ? <>
         <Text style={s.sheetTitle}>Found {detections.length} {detections.length === 1 ? 'item' : 'items'}</Text>
@@ -611,7 +612,7 @@ const s = StyleSheet.create({
   addedAiText: { color: AI, fontFamily: fonts.semibold, fontSize: 12.5 },
   doneButton: { minHeight: 56, borderRadius: 999, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', marginHorizontal: 24 },
   doneButtonText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 15.5 },
-  sheet: { flex: 1, marginTop: 14, borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 20, paddingTop: 10 },
+  sheet: { flex: 1, marginTop: 14, marginHorizontal: SHEET_EDGE, borderRadius: 34, overflow: 'hidden', backgroundColor: colors.canvas, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 14 },
   sheetGrip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 14 },
   sheetTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 21, lineHeight: 27, letterSpacing: -.6 },
   sheetSub: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, marginTop: 3 },

@@ -6,6 +6,7 @@ import Reanimated from 'react-native-reanimated';
 import { PaperPlaneGlyph, PaperPlaneRipple, usePaperPlane } from './PaperPlane';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { handleSongRequest, openSongInSpotify, requestSong, useSongRequests, withdrawSongRequest, type SongRequest } from '../lib/eventMusic';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 import { Entrance, SpringPressable } from './Motion';
 import { ProfileAvatar } from './ProfileAvatar';
@@ -77,9 +78,9 @@ function SongRequestSheet({ visible, onClose, eventId, people, viewerId, dj, djN
 
   const recent = requests.filter((request) => request.status === 'pending' || Date.now() - new Date(request.handled_at ?? request.created_at).getTime() < 3 * 3_600_000);
   return <SmoothModal motion="sheet" onRequestClose={onClose} scrimColor={colors.scrim} statusBarTranslucent visible={visible}>
-    <View style={s.host}>
+    <View style={[s.host, { paddingBottom: keyboard }]}>
       <Pressable accessibilityLabel="Close" onPress={onClose} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 10 + keyboard }]}>
+      <View accessibilityViewIsModal style={[s.sheet, { marginBottom: sheetGap(insets.bottom, keyboard) }]}>
         <SheetGrip style={s.grip} />
         <Text accessibilityRole="header" style={s.title}>Request a song</Text>
         <Text style={s.sub}>{dj ? 'Tap a song to open it in Spotify and add it to your queue, then tick it off.' : djName ? `Your request goes to ${djName}, who’s playing the music.` : 'Your request goes to whoever’s playing the music.'}</Text>
@@ -169,8 +170,8 @@ const s = StyleSheet.create({
   pillTextLoud: { color: colors.inverse },
   count: { minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 6, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   countText: { color: colors.inverse, fontFamily: fonts.bold, fontSize: 10 },
-  host: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 22, paddingTop: 10, backgroundColor: colors.canvas },
+  host: FLOATING_HOST,
+  sheet: { ...FLOATING_SHEET, paddingHorizontal: 22, paddingTop: 10, paddingBottom: 20, backgroundColor: colors.canvas },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 18 },
   title: { color: colors.ink, fontFamily: fonts.medium, fontSize: 27, letterSpacing: -.9 },
   sub: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18, marginTop: 6 },

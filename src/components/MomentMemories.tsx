@@ -110,7 +110,7 @@ function Viewer({ memories, start, onClose }: { memories: MomentMemory[]; start:
       </View>
     </View>
     <View pointerEvents="box-none" style={[s.bottom, { paddingBottom: insets.bottom + 18 }]}>
-      {post.caption ? <View style={s.captionChip}><Text numberOfLines={2} style={s.caption}>{post.caption}</Text></View> : null}
+      {post.caption ? <View style={s.captionChip}><Text textBreakStrategy="simple" style={s.caption}>{post.caption}</Text></View> : null}
     </View>
   </View>;
 }
@@ -151,5 +151,5 @@ const s = StyleSheet.create({
   viewerClose: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: GLASS },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 20, gap: 12, alignItems: 'center' },
   captionChip: { maxWidth: '100%', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: GLASS },
-  caption: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 15, textAlign: 'center' },
+  caption: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 15, lineHeight: 21, textAlign: 'center' },
 });

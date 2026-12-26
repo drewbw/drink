@@ -7,8 +7,8 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { LinearGradient } from 'expo-linear-gradient';
 import { PanelContext } from './PagerPanel';
 import { setPanelSwipeEnabled } from '../lib/pagerStrip';
-import { CARD_EDGE, CARD_LANDED_AT, CARD_SPRING, PAGER, PAGE_SIDE, SWIPE, cardOffset, pageCommits, swipeCommitsOnRelease, type SidePage } from '../lib/homeSwipe';
-import { SHEET_CONTENT_TRAIL, SHEET_EXIT, SHEET_FLING, SHEET_FLING_MAX_VELOCITY, SHEET_PAGE_ARRIVE, SHEET_PAGE_SKIRT, SHEET_SNAP_BACK } from '../lib/modalTransition';
+import { CARD_EDGE, CARD_LANDED_AT, CARD_SPRING, PAGER, PAGE_SIDE, SWIPE, cardOffset, homeUnderCard, pageCommits, swipeCommitsOnRelease, type SidePage } from '../lib/homeSwipe';
+import { SHEET_CONTENT_TRAIL, SHEET_PAGE_ARRIVE, SHEET_PAGE_SKIRT, SHEET_SNAP_BACK, SLIDE_DOWN, flingDownMs, slideDownMs } from '../lib/modalTransition';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { pointNavSlider } from './NavSlider';
 import { colors } from '../theme';
@@ -86,7 +86,7 @@ const BACK_ACTIONS = new Set(['GO_BACK', 'POP', 'POP_TO', 'POP_TO_TOP']);
 /** A soft shadow beyond a moving page's leading edge; exits travel this much further so it never lingers. */
 const EDGE_SHADOW = 24;
 /** Leaving from rest: accelerates away and is still at full speed when it crosses the edge (no slow tail there). */
-const EXIT_EASE = Easing.bezier(.4, 0, .9, .45);
+const EXIT_EASE = Easing.bezier(...SLIDE_DOWN.curve);
 /** Leaving from a flick: starts at the finger's speed and carries on out. */
 const FLING_EASE = Easing.out(Easing.quad);
 
@@ -102,11 +102,9 @@ function exitTo(from: number, velocity: number, travel: number, reduced: boolean
   const remaining = Math.max(0, 1 - from) * travel;
   if (velocity > 300) {
     // Easing.out(quad) starts at twice its average speed: match that to the finger.
-    const duration = Math.min(260, Math.max(110, (2 * remaining / velocity) * 1000));
-    return withTiming(1, { duration, easing: FLING_EASE }, finish);
+    return withTiming(1, { duration: flingDownMs(remaining, velocity), easing: FLING_EASE }, finish);
   }
-  const duration = Math.max(150, 270 * Math.sqrt(Math.max(0, 1 - from)));
-  return withTiming(1, { duration, easing: EXIT_EASE }, finish);
+  return withTiming(1, { duration: slideDownMs(1 - from), easing: EXIT_EASE }, finish);
 }
 
 /**
@@ -132,7 +130,7 @@ type SheetNavigation = PageNavigation & { setOptions: (options: { animation: 'sl
  *  - backing out (back arrow, system back, popTo) holds the pop, slides the sheet fully off the bottom (shadow
  *    included) on an accelerating curve, and lets the pop through the frame it is gone: no rest-threshold wait;
  *  - a drag down from the header band follows the finger 1:1 (never above its resting place) and, on release,
- *    either springs off carrying the finger's speed or springs back from it.
+ *    either slides off carrying the finger's speed or springs back from it.
  * Other removals (replaced by the event it just created, a reset) keep the native slide as before.
  * Elsewhere it renders its children as they are (iOS: native sheet slide with its own swipe down).
  */
@@ -180,10 +178,7 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
         return;
       }
       cancelAnimation(offset);
-      // The same soft glide as the modal sheets' close, visible the whole way down.
-      offset.value = reducedRef.current
-        ? exitTo(offset.value, 0, travelRef.current, true, finish)
-        : withTiming(1, { duration: SHEET_EXIT.glide.duration, easing: Easing.bezier(...SHEET_EXIT.glide.curve) }, () => { scheduleOnRN(finish); });
+      offset.value = exitTo(offset.value, 0, travelRef.current, reducedRef.current, finish);
     });
     return off;
   }, [navigation, offset, leaving]);
@@ -209,10 +204,7 @@ export function SheetPage({ navigation, children }: { navigation: SheetNavigatio
       const velocity = event.canceled ? 0 : event.velocityY;
       if (pageCommits(offset.value, velocity)) {
         leaving.value = true;
-        // One spring off the bottom carrying the finger's speed; clamped, so it ends the frame it is off screen.
-        offset.value = reduced
-          ? exitTo(offset.value, velocity, travel, reduced, closeSelf)
-          : withSpring(1, { ...SHEET_FLING, velocity: Math.min(SHEET_FLING_MAX_VELOCITY, velocity / travel) }, () => { scheduleOnRN(closeSelf); });
+        offset.value = exitTo(offset.value, velocity, travel, reduced, closeSelf);
       } else {
         offset.value = withSpring(0, { ...SHEET_SNAP_BACK, velocity: velocity / travel });
       }
@@ -262,20 +254,34 @@ export function useCardLanded() {
 
 let cardOwner: object | null = null;
 
+type CardNavigation = PageNavigation & { getState: () => { index: number; routes: readonly { key: string; name: string }[] } };
+/** A profile opened straight from Home (its Mix and Moments panels included). */
+function sitsBesideHome(navigation: CardNavigation, route: { key: string; name: string }) {
+  if (!PAGER || route.name !== 'Profile') return false;
+  const { index, routes } = navigation.getState();
+  const own = routes.findIndex((item) => item.key === route.key);
+  return routes[own < 0 ? index : own - 1]?.name === 'Home';
+}
+
 /**
  * A conversation as an iOS-style card (Android). The route is a transparent modal with no native animation, so
  * the inbox stays drawn underneath and this card moves itself on the UI thread, one shared value for everything:
  *  - mount: springs in from the right from the very first frame (CARD_SPRING: critically damped, ~250ms), with
- *    the screen beneath dimming and (Messages, Home) drifting back 30%;
+ *    the screen beneath dimming;
+ *  - a profile straight over Home is a page beside it instead: Home travels the full width with it, their edges
+ *    joined both ways, so nothing overlaps, dims or casts a shadow (like Mix · Home · Moments);
  *  - back of any kind (arrow, system back, popTo, a navigate back to a screen below): held, the card springs off
  *    the right on the same spring (the arrival in reverse), and the pop goes through the frame it is gone;
  *  - a swipe from the left edge follows the finger 1:1, interrupts an arrival, and on release springs off or back
  *    carrying the finger's speed.
  * JS hears about it only when the card has (all but) landed (useCardLanded) or left. Elsewhere it renders its children.
  */
-export function CardPage({ navigation, children }: { navigation: PageNavigation; children: ReactNode }) {
+export function CardPage({ navigation, route, children }: { navigation: CardNavigation; route: { key: string; name: string }; children: ReactNode }) {
   const { width } = useWindowDimensions();
-  const travel = width + EDGE_SHADOW;
+  // Decided once, as it opens: what is under a card doesn't change while it is there.
+  const [beside] = useState(() => sitsBesideHome(navigation, route));
+  // Beside Home it travels exactly one page, so the two edges stay joined; over a page, its shadow has to clear too.
+  const travel = beside ? width : width + EDGE_SHADOW;
   const reduced = useReducedMotion();
   const reducedRef = useRef(reduced); reducedRef.current = reduced;
   const offset = useSharedValue(PAGER ? 1 : 0);
@@ -314,6 +320,8 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
     if (!PAGER) { land(); return; }
     cardOwner = owner;
     cardOffset.value = 1;
+    // Also set here (Home does it as it loses focus), for a profile restored at launch over a Home never yet shown.
+    if (beside) homeUnderCard.value = true;
     // Started before the first paint, so the tap's very next frame is already moving.
     offset.value = reducedRef.current
       ? withTiming(0, { duration: 160 }, (finished) => { if (finished) scheduleOnRN(land); })
@@ -329,6 +337,8 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
       leaving.value = true;
       const finish = () => { released.current = true; navigation.dispatch(event.data.action); };
       cancelAnimation(offset);
+      // Going home from a page above this one: Home has to be beside this card again before they move.
+      if (beside) { homeUnderCard.value = true; onTop.value = true; cardOffset.value = reducedRef.current ? 1 : offset.value; }
       offset.value = cardExit(0, reducedRef.current, finish);
     });
     return () => {
@@ -365,7 +375,7 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
   const slide = useAnimatedStyle(() => reduced
     ? { opacity: 1 - offset.value, transform: [{ translateX: 0 }] }
     : { opacity: 1, transform: [{ translateX: travel * offset.value }] });
-  const scrim = useAnimatedStyle(() => ({ opacity: reduced ? 0 : .14 * (1 - offset.value) }));
+  const scrim = useAnimatedStyle(() => ({ opacity: reduced || beside ? 0 : .14 * (1 - offset.value) }));
   if (!PAGER) return <CardContext.Provider value={signal}>{children}</CardContext.Provider>;
   return <CardContext.Provider value={signal}>
     <GestureHandlerRootView pointerEvents={passThrough ? 'none' : 'auto'} style={styles.fill}>
@@ -373,9 +383,9 @@ export function CardPage({ navigation, children }: { navigation: PageNavigation;
       <GestureDetector gesture={pan}>
         <Reanimated.View collapsable={false} style={[styles.fill, styles.card, slide]}>
           {children}
-          <View pointerEvents="none" style={[styles.edge, styles.edgeLeft]}>
+          {beside ? null : <View pointerEvents="none" style={[styles.edge, styles.edgeLeft]}>
             <LinearGradient colors={['rgba(17,17,15,0)', 'rgba(17,17,15,0.10)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
-          </View>
+          </View>}
         </Reanimated.View>
       </GestureDetector>
     </GestureHandlerRootView>

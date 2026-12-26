@@ -2,17 +2,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getMoments, type Moment } from './moments';
 
 /**
- * "On this day": your own moments from this same day a month, a few months or years ago (midnight to midnight,
+ * "On this day": your own moments from this same day a few months or years ago (two months at the nearest; one month back felt too recent) (midnight to midnight,
  * local time). Each anniversary is one feed request (the library feed, paged from the end of that day), and
  * anniversaries with nothing in them are remembered for the day so later visits only ask about the ones that had
  * something. Each day shows just one anniversary, picked at random (the same pick all day), so someone on a posting
- * streak isn't shown "1 month ago" every single day.
+ * streak isn't shown the same anniversary every single day.
  */
 export type MomentMemory = { post: Moment; ago: string; when: string };
 
 const NIGHT_START_HOUR = 0;
 /** Months back, then years back (as months). */
-const ANNIVERSARIES = [1, 2, 3, 6, 12, 24, 36];
+const ANNIVERSARIES = [2, 3, 6, 12, 24, 36];
 const LAST_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
 
 /** The midnight today began at, local time. */

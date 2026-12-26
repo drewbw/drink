@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Text, TurboModuleRegistry, View, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,6 +10,7 @@ import * as Sharing from 'expo-sharing';
 import { SpringPressable } from './Motion';
 import { SheetGrip, SmoothModal } from './SmoothModal';
 import { AppAlert as Alert } from '../lib/dialogs';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 
 type RNShareModule = typeof import('react-native-share').default;
@@ -62,6 +63,7 @@ export function ShareImageSheet({ visible, onClose, title, capture, aspectRatio,
   dialogTitle?: string;
 }) {
   const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [uri, setUri] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -134,8 +136,8 @@ export function ShareImageSheet({ visible, onClose, title, capture, aspectRatio,
 
   return <SmoothModal visible={visible} onRequestClose={onClose} transparent motion="sheet">
     <View style={s.scrim}>
-      <Pressable accessibilityLabel="Close" onPress={onClose} style={{ flex: 1 }} />
-      <SafeAreaView edges={['bottom']} style={s.sheet}>
+      <Pressable accessibilityLabel="Close" onPress={onClose} style={StyleSheet.absoluteFill} />
+      <View style={[s.sheet, { marginBottom: sheetGap(insets.bottom) }]}>
         <SheetGrip style={s.grip} />
         <Text accessibilityRole="header" style={s.title}>{title}</Text>
 
@@ -160,7 +162,7 @@ export function ShareImageSheet({ visible, onClose, title, capture, aspectRatio,
             <View style={[s.circle, s.plain]}><Ionicons name="ellipsis-horizontal" size={24} color={colors.ink} /></View>
           </TargetButton>
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </View>
   </SmoothModal>;
 }
@@ -178,8 +180,8 @@ function TargetButton({ index, label, busy, disabled, onPress, children }: { ind
 }
 
 const s = StyleSheet.create({
-  scrim: { flex: 1, backgroundColor: colors.scrim, justifyContent: 'flex-end' },
-  sheet: { backgroundColor: colors.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 8, maxWidth: 640, width: '100%', alignSelf: 'center' },
+  scrim: { ...FLOATING_HOST, backgroundColor: colors.scrim },
+  sheet: { ...FLOATING_SHEET, backgroundColor: colors.canvas, paddingTop: 10, paddingBottom: 8, overflow: 'hidden' },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: colors.line, marginBottom: 12 },
   title: { color: colors.ink, fontFamily: fonts.bold, fontSize: 16, letterSpacing: -.3, textAlign: 'center' },
   preview: { alignSelf: 'center', marginTop: 18, borderRadius: 16, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', shadowColor: '#11110F', shadowOpacity: .12, shadowRadius: 22, shadowOffset: { width: 0, height: 10 }, elevation: 6 },

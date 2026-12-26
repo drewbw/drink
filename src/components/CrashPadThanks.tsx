@@ -6,6 +6,7 @@ import Reanimated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, use
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useReducedMotion } from '../lib/motionPreferences';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 import { SpringPressable } from './Motion';
 import { SheetGrip, SmoothModal } from './SmoothModal';
@@ -60,7 +61,7 @@ function ThanksCard({ hostName, onDone }: { hostName: string; onDone: () => void
   const body = line(.12);
   const action = line(.24);
 
-  return <View accessibilityViewIsModal style={[s.card, { paddingBottom: Math.max(insets.bottom, 12) + 18 }]}>
+  return <View accessibilityViewIsModal style={[s.card, { marginBottom: sheetGap(insets.bottom) }]}>
     <SheetGrip style={s.grip} />
     <Reanimated.View style={[s.stage, icon]}><Ionicons color={colors.ink} name="bed-outline" size={30} /></Reanimated.View>
     <Reanimated.Text accessibilityRole="header" style={[s.title, title]}>Thanks for staying with us</Reanimated.Text>
@@ -72,8 +73,8 @@ function ThanksCard({ hostName, onDone }: { hostName: string; onDone: () => void
 }
 
 const s = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end' },
-  card: { width: '100%', borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 24, paddingTop: 12, backgroundColor: colors.canvas, alignItems: 'center', boxShadow: '0 -6px 24px rgba(0, 0, 0, 0.10)' },
+  backdrop: FLOATING_HOST,
+  card: { ...FLOATING_SHEET, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 22, backgroundColor: colors.canvas, alignItems: 'center' },
   grip: { width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 18 },
   stage: { width: 72, height: 72, borderRadius: 36, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, lineHeight: 36, letterSpacing: -1.2, marginTop: 18, textAlign: 'center', maxWidth: 320 },

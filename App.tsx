@@ -3,6 +3,7 @@ import { captureInstallReferral, onReferralRedeemed, parseReferralLink, redeemPe
 import { eventResumeDestination, readEventResume, saveEventResume } from './src/lib/eventResume';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
+import { SLIDE_DOWN } from './src/lib/modalTransition';
 import { PAGER, isSidePage, pageTransitionIsQuiet, quietPageTransition } from './src/lib/homeSwipe';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { resumableRoutes, savePageResume, takePageResume, withStripPanel, type ResumeRoute } from './src/lib/pageResume';
@@ -101,20 +102,28 @@ const HOME_PAGES = new Set(['Home', 'MyBar', 'Moments']);
 const SHEET_OPTIONS = Platform.OS === 'android'
   ? SIDE_PAGE
   : { animation: 'slide_from_bottom' as const, animationDuration: 380, gestureEnabled: true, gestureDirection: 'vertical' as const, contentStyle: { backgroundColor: '#FFFFFF' } };
+// iOS uses one duration for both directions. Shorten it only after the opening slide lands.
+function eventSheetListeners({ navigation }: { navigation: { setOptions: (options: { animationDuration: number }) => void } }) {
+  return {
+    transitionEnd: ({ data }: { data: { closing: boolean } }) => {
+      if (!data.closing) navigation.setOptions({ animationDuration: SLIDE_DOWN.duration });
+    },
+  };
+}
 const sheetLayout = Platform.OS === 'android'
   ? ({ children, navigation }: { children: React.ReactNode; navigation: Parameters<typeof SheetPage>[0]['navigation'] }) =>
     <ScreenMotionScope navigation={navigation}><SheetPage navigation={navigation}>{children}</SheetPage></ScreenMotionScope>
   : undefined;
-// Android: a profile opened over Home is a JS-driven card (components/SwipePage CardPage): it springs in from
+// Android: a profile opened from Home is a JS-driven card (components/SwipePage CardPage): it springs in from
 // the right on its first frame, slides off before the pop on any back, and follows an edge swipe. Transparent so
-// Home stays drawn (and drifts back) underneath; no native animation, so nothing native waits on the JS thread
+// Home stays drawn and slides beside it, edge to edge; no native animation, so nothing native waits on the JS thread
 // before the motion starts. iOS keeps the system push with its edge swipe.
 const CARD_OPTIONS = Platform.OS === 'android'
   ? { ...SIDE_PAGE, freezeOnBlur: true }
   : { animation: 'default' as const, gestureEnabled: true, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: '#FFFFFF' }, freezeOnBlur: true };
 const cardLayout = Platform.OS === 'android'
-  ? ({ children, navigation }: { children: React.ReactNode; navigation: Parameters<typeof CardPage>[0]['navigation'] & Parameters<typeof ScreenMotionScope>[0]['navigation'] }) =>
-    <ScreenMotionScope navigation={navigation}><CardPage navigation={navigation}>{children}</CardPage></ScreenMotionScope>
+  ? ({ children, navigation, route }: { children: React.ReactNode; navigation: Parameters<typeof CardPage>[0]['navigation'] & Parameters<typeof ScreenMotionScope>[0]['navigation']; route: Parameters<typeof CardPage>[0]['route'] }) =>
+    <ScreenMotionScope navigation={navigation}><CardPage navigation={navigation} route={route}>{children}</CardPage></ScreenMotionScope>
   : undefined;
 const previewRevision = typeof __DEV__ !== 'undefined' && __DEV__ ? process.env.EXPO_PUBLIC_PREVIEW_REVISION : undefined;
 const PreviewGate = previewRevision ? (require('./src/components/PreviewLaunchGate') as typeof import('./src/components/PreviewLaunchGate')).PreviewLaunchGate : null;
@@ -176,7 +185,7 @@ const RootNavigator = memo(function RootNavigator({ userId, reducedMotion, initi
               <Stack.Screen name="BarShelf" getComponent={lazyScreens.BarShelf} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
               <Stack.Screen name="Shopping" getComponent={lazyScreens.Shopping} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
               <Stack.Screen name="MomentCamera" getComponent={lazyScreens.MomentCamera} options={quiet({ animation: 'fade' as const, animationDuration: 220, gestureEnabled: false })} />
-              {/* Android: CardPage (same spring both ways, edge swipe, Home drifting behind); iOS keeps the default system push. */}
+              {/* Android: CardPage (same spring both ways, edge swipe, Home sliding beside it); iOS keeps the default system push. */}
               <Stack.Screen name="Profile" getComponent={lazyScreens.Profile} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
               {/* A card like Profile, so it slides in over it (a native push over a JS card shows instantly on Android). */}
               <Stack.Screen name="Settings" getComponent={lazyScreens.Settings} layout={cardLayout} options={Platform.OS === 'android' ? CARD_OPTIONS : undefined} />
@@ -185,8 +194,8 @@ const RootNavigator = memo(function RootNavigator({ userId, reducedMotion, initi
               <Stack.Screen name="Leaderboard" getComponent={lazyScreens.Leaderboard} />
               <Stack.Screen name="Friends" getComponent={lazyScreens.Friends} />
               <Stack.Screen name="EventHistory" getComponent={lazyScreens.EventHistory} />
-              <Stack.Screen name="CreateEvent" getComponent={lazyScreens.CreateEvent} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
-              <Stack.Screen name="JoinEvent" getComponent={lazyScreens.JoinEvent} layout={sheetLayout} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
+              <Stack.Screen name="CreateEvent" getComponent={lazyScreens.CreateEvent} layout={sheetLayout} listeners={Platform.OS === 'ios' && !reducedMotion ? eventSheetListeners : undefined} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
+              <Stack.Screen name="JoinEvent" getComponent={lazyScreens.JoinEvent} layout={sheetLayout} listeners={Platform.OS === 'ios' && !reducedMotion ? eventSheetListeners : undefined} options={reducedMotion && Platform.OS !== 'android' ? { ...SHEET_OPTIONS, animation: 'fade', animationDuration: 160 } : SHEET_OPTIONS} />
               <Stack.Screen name="JoinRole" getComponent={lazyScreens.JoinRole} />
               <Stack.Screen name="EventDetails" getComponent={lazyScreens.EventDetails} options={quiet({ presentation: 'transparentModal' as const, contentStyle: { backgroundColor: 'transparent' }, animation: EVENT_OWN_ENTRANCE ? 'none' as const : 'slide_from_bottom' as const, animationDuration: 320, gestureEnabled: false })} />
               <Stack.Screen name="DrinkRequest" getComponent={lazyScreens.DrinkRequest} />
@@ -196,7 +205,7 @@ const RootNavigator = memo(function RootNavigator({ userId, reducedMotion, initi
               <Stack.Screen name="ChaseGame" getComponent={lazyScreens.ChaseGame} options={{ gestureEnabled: false }} />
               <Stack.Screen name="EventWrapped" getComponent={lazyScreens.EventWrapped} options={quiet({ animation: 'fade' as const, animationDuration: 280 })} />
               <Stack.Screen name="Recap" getComponent={lazyScreens.Recap} options={quiet({ animation: 'fade' as const, animationDuration: 320, gestureEnabled: false, contentStyle: { backgroundColor: '#0A0A09' } })} />
-              <Stack.Screen name="CrashPad" getComponent={lazyScreens.CrashPad} getId={({ params }) => params.eventId} options={quiet({ animation: 'slide_from_bottom' as const, animationDuration: 320 })} />
+              <Stack.Screen name="CrashPad" getComponent={lazyScreens.CrashPad} getId={({ params }) => params.eventId} listeners={Platform.OS === 'ios' && !reducedMotion ? eventSheetListeners : undefined} options={quiet({ animation: 'slide_from_bottom' as const, animationDuration: 320 })} />
               <Stack.Screen name="EventCamera" getComponent={lazyScreens.EventCamera} options={quiet({ animation: 'fade' as const, animationDuration: 220 })} />
             </>
           ) : (

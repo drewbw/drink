@@ -11,10 +11,10 @@ import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
 import { TabSwap } from '../components/LiquidPager';
 import { ORDER_SENT_MS, OrderSentMoment } from '../components/OrderSentMoment';
 import { CoffeeBuilder, coffeeAvailable, coffeeFor, coffeeMenuOpen, defaultCoffee, describeCoffee, fitCoffee, type CoffeeState } from '../components/CoffeeMenu';
-import { DrinkOptionsSheet } from '../components/DrinkOptionsSheet';
+import { DrinkOptionsSheet, type DrinkGlass } from '../components/DrinkOptionsSheet';
 import { Entrance, IconButton, WiggleIcon } from '../components/Motion';
 import { LoadFailure } from '../components/LoadFailure';
-import { buildBarMenu, coffeeStock, getCachedEventBar, getEventBar, ICE, inStock, drinkSpec, isReorderable, nameBuiltDrink, tintFor, TOP_POUR_KEYS, type BarItem } from '../lib/bar';
+import { buildBarMenu, coffeeStock, getCachedEventBar, getEventBar, ICE, inStock, drinkSpec, isReorderable, mixerLimitFor, nameBuiltDrink, tintFor, TOP_POUR_KEYS, type BarItem } from '../lib/bar';
 import { createDrinkRequest, getMyRecentDrinks, getSavedDrinks, newOrderKey, saveDrink, type DrinkStrength, type FulfilmentMode } from '../lib/drinks';
 import { getGuestFullMenu } from '../lib/events';
 import { supabase } from '../lib/supabase';
@@ -33,8 +33,6 @@ type Props = NativeStackScreenProps<RootStackParamList, 'DrinkRequest'>;
 type Mode = 'build' | 'cocktails' | 'coffee' | 'recent';
 const MENU_TABS = [{ value: 'build', label: 'Your mix' }, { value: 'cocktails', label: 'Cocktails' }, { value: 'coffee', label: 'Coffee' }, { value: 'recent', label: 'Recent' }] as const;
 type Recipe = { name: string; alcohol: string | null; mixer: string | null; mixer2?: string | null; strength: DrinkStrength };
-/** With a spirit, a drink takes one mixer (a tap swaps it); alcohol free takes up to two (a third swaps the oldest). */
-const MAX_MIXERS = 2;
 const POUR_RANK = new Map<string, number>(TOP_POUR_KEYS.map((key, index) => [key, index]));
 // Guests reach for these first, so the mixer shelf runs left to right in this order.
 const MIXER_ORDER = ['coke', 'lemonade', 'still-water', 'diet-coke', 'tonic-water', 'sparkling-water', 'soda-water', 'ginger-beer', 'ginger-ale', 'orange-juice', 'apple-juice', 'cranberry-juice', 'pineapple-juice'];
@@ -64,6 +62,7 @@ function DrinkRequestContent({ navigation, route }: Props) {
   useEffect(() => () => { if (hintTimer.current) clearTimeout(hintTimer.current); }, []);
   const [strength, setStrength] = useState<DrinkStrength>('standard');
   const [ice, setIce] = useState(true);
+  const [glass, setGlass] = useState<DrinkGlass>('rocks');
   const [fulfilment, setFulfilment] = useState<FulfilmentMode>('delivery');
   const [selected, setSelected] = useState<Recipe | null>(null);
   const [coffee, setCoffee] = useState<CoffeeState>(() => defaultCoffee());
@@ -123,7 +122,8 @@ function DrinkRequestContent({ navigation, route }: Props) {
   const pours = useMemo(() => [...menu.pours].sort((a, b) => (POUR_RANK.get(a.item_key) ?? 100) - (POUR_RANK.get(b.item_key) ?? 100)), [menu.pours]);
   const base = baseKey && baseKey !== 'soft' ? menu.pours.find((item) => item.item_key === baseKey) ?? null : null;
   const soft = baseKey === 'soft';
-  const mixerLimit = base ? 1 : MAX_MIXERS;
+  // Most spirits take one mixer (a tap swaps it); a few, and alcohol free, take two (a third swaps the oldest).
+  const mixerLimit = mixerLimitFor(base?.item_key);
   const beer = base?.item_key === 'beer';
   // One tile per mixer: the same one can be stocked as a mixer and as a water, or added twice.
   const mixers = useMemo(() => {
@@ -138,23 +138,22 @@ function DrinkRequestContent({ navigation, route }: Props) {
     .sort((a, b) => (MIXER_RANK.get(a.item.item_key) ?? 100 + a.index) - (MIXER_RANK.get(b.item.item_key) ?? 100 + b.index))
     .map(({ item }) => item);
   }, [menu]);
-  // With a spirit only the newest pick counts (one mixer); alcohol free keeps up to two.
   const chosenMixers = [...new Set(mixerPicks)].map((key) => mixers.find((item) => item.item_key === key)).filter((item): item is BarItem => Boolean(item)).slice(-mixerLimit);
   const mixer = chosenMixers[0] ?? null;
   const mixer2 = chosenMixers[1] ?? null;
   const pickBase = (key: string) => {
     setBaseKey(key);
-    // A spirit takes one mixer: keep the newest pick.
-    if (key !== 'soft') setMixerPicks((keys) => keys.slice(-1));
+    // Picking a base never picks a mixer; it only drops the older one when the new base takes just one.
+    setMixerPicks((keys) => keys.slice(-mixerLimitFor(key === 'soft' ? null : key)));
     void Haptics.selectionAsync();
   };
   const toggleMixer = (key: string) => {
     const current = chosenMixers.map((item) => item.item_key);
     let next: string[];
     if (current.includes(key)) next = current.filter((item) => item !== key);
-    else if (base) next = [key];
-    else if (current.length >= MAX_MIXERS) {
-      next = [...current.slice(current.length - MAX_MIXERS + 1), key];
+    else if (mixerLimit === 1) next = [key];
+    else if (current.length >= mixerLimit) {
+      next = [...current.slice(current.length - mixerLimit + 1), key];
       if (hintTimer.current) clearTimeout(hintTimer.current);
       setMixerHint(true);
       hintTimer.current = setTimeout(() => setMixerHint(false), 1800);
@@ -184,7 +183,8 @@ function DrinkRequestContent({ navigation, route }: Props) {
   const listed = (mode === 'cocktails' ? menu.cocktails : choices).filter((item) => [item.name, item.alcohol, item.mixer, (item as Recipe).mixer2].join(' ').toLowerCase().includes(query));
   const orderBeer = order?.alcohol?.toLowerCase() === 'beer' && !order.mixer;
   const isCoffee = mode === 'coffee';
-  const orderGlass = mode === 'build' ? 'rocks' : 'auto';
+  // Built drinks go in the glass the guest picked; cocktails keep the glass their recipe calls for.
+  const orderGlass = mode === 'build' ? glass : 'auto';
   const recipeTint = (recipe: Recipe) => menu.cocktails.find((item) => recipeKey(item) === recipeKey(recipe))?.tint
     ?? tintFor([...mixers, ...menu.pours].find((item) => item.name === (recipe.mixer || recipe.alcohol))?.item_key ?? 'bourbon');
   const isSelected = (item: Recipe) => Boolean(selected && selected.name === item.name && selected.alcohol === item.alcohol && selected.mixer === item.mixer && (selected.mixer2 ?? null) === (item.mixer2 ?? null));
@@ -238,8 +238,8 @@ function DrinkRequestContent({ navigation, route }: Props) {
       {loading ? <View style={styles.loading}><ActivityIndicator color={colors.ink} /></View> : <Entrance distance={8} style={styles.menuReveal}><TabSwap fill index={MENU_TABS.findIndex((tab) => tab.value === mode)}><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
         {mode === 'coffee' ? <CoffeeBuilder value={coffee} onChange={setCoffee} stock={coffeeShelf} /> : mode === 'build' ? <>
           <View style={styles.preview}>
-            <View style={styles.previewCopy}><Text style={styles.previewLabel}>YOUR MIX</Text><Text style={styles.drinkName}>{order?.name ?? 'Start with a favourite'}</Text><Text style={styles.meta}>{beer ? 'Served on its own' : `${ice ? 'Over ice' : 'No ice'} · Whiskey glass`}</Text></View>
-            <CocktailArtwork name={order?.name} shape={beer ? 'beer' : 'rocks'} height={126} tint={built ? recipeTint(built) : '#C69A59'} ice={ice && !beer} />
+            <View style={styles.previewCopy}><Text style={styles.previewLabel}>YOUR MIX</Text><Text style={styles.drinkName}>{order?.name ?? 'Start with a favourite'}</Text><Text style={styles.meta}>{beer ? 'Served on its own' : `${ice ? 'Over ice' : 'No ice'} · ${glass === 'highball' ? 'Tall glass' : 'Short glass'}`}</Text></View>
+            <CocktailArtwork name={order?.name} shape={beer ? 'beer' : glass} height={126} tint={built ? recipeTint(built) : '#C69A59'} ice={ice && !beer} />
           </View>
           <SectionHeading title="Choose your base" detail="Swipe to explore" />
           <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
@@ -247,10 +247,10 @@ function DrinkRequestContent({ navigation, route }: Props) {
             <IngredientTile label="Alcohol free" itemKey="soft" tint="#D8D8CF" selected={soft || (!baseKey && Boolean(mixer))} onPress={() => pickBase('soft')} />
           </ScrollView>
           {!beer ? <>
-            <SectionHeading title="Add a mixer" detail={mixerHint ? 'Up to 2 mixers' : mixer ? [mixer.name, mixer2?.name].filter(Boolean).join(' & ') : base ? 'Pick one, or none' : 'Pick up to 2'} />
+            <SectionHeading title="Add a mixer" detail={mixerHint ? 'Up to 2 mixers' : mixer ? [mixer.name, mixer2?.name].filter(Boolean).join(' & ') : base ? (mixerLimit === 1 ? 'Pick one, or none' : 'Up to 2, or none') : 'Pick up to 2'} />
             <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf} style={styles.shelfViewport}>
               {base ? <IngredientTile compact label="No mixer" itemKey={ice ? 'ice' : 'neat'} tint={tintFor(base.item_key)} selected={!mixer} onPress={() => { setMixerPicks([]); void Haptics.selectionAsync(); }} /> : null}
-              {mixers.map((item) => { const pick = chosenMixers.findIndex((chosen) => chosen.item_key === item.item_key); return <IngredientTile compact multi key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={pick >= 0} order={mixer2 && pick >= 0 ? pick + 1 : undefined} outOfStock={!inStock(item)} onPress={() => toggleMixer(item.item_key)} />; })}
+              {mixers.map((item) => { const pick = chosenMixers.findIndex((chosen) => chosen.item_key === item.item_key); return <IngredientTile compact multi={mixerLimit > 1} key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={pick >= 0} order={mixer2 && pick >= 0 ? pick + 1 : undefined} outOfStock={!inStock(item)} onPress={() => toggleMixer(item.item_key)} />; })}
             </ScrollView>
           </> : null}
         </> : <>
@@ -263,14 +263,14 @@ function DrinkRequestContent({ navigation, route }: Props) {
           {!listed.length ? <View style={styles.empty}><Text style={styles.recipeName}>{query ? 'No matching drinks' : mode === 'recent' ? 'Find your new usual.' : 'No cocktails available yet'}</Text><Text style={styles.meta}>{mode === 'recent' ? 'Your recent orders and saved drinks will be here.' : 'Choose Your mix to see what’s behind the bar.'}</Text></View> : null}
         </>}
         <View style={styles.footer}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Customise drink" accessibilityState={{ expanded: detailsOpen, disabled: !order || sending }} disabled={!order || sending} onPress={() => setDetailsOpen(true)} style={styles.orderOptions}><Text style={styles.optionsLabel}>Order options</Text><View style={styles.optionsSummary}><Text style={styles.optionsValue}>{[fulfilment === 'pickup' ? 'Pickup' : 'Delivery', !orderBeer && !isCoffee && ice ? 'Ice' : null, notes.trim() ? 'Note added' : null].filter(Boolean).join(' · ')}</Text><WiggleIcon name="chevron-down" size={14} color={colors.muted} /></View></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Customise drink" accessibilityState={{ expanded: detailsOpen, disabled: !order || sending }} disabled={!order || sending} onPress={() => setDetailsOpen(true)} style={styles.orderOptions}><Text style={styles.optionsLabel}>Order options</Text><View style={styles.optionsSummary}><Text style={styles.optionsValue}>{[fulfilment === 'pickup' ? 'Pickup' : 'Delivery', !orderBeer && !isCoffee && ice ? 'Ice' : null, mode === 'build' && !orderBeer ? (glass === 'highball' ? 'Tall glass' : 'Short glass') : null, notes.trim() ? 'Note added' : null].filter(Boolean).join(' · ')}</Text><WiggleIcon name="chevron-down" size={14} color={colors.muted} /></View></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Send order" accessibilityState={{ disabled: sending || loading || !available, busy: sending }} disabled={sending || loading || !available} onPress={() => { void send(); }} style={({ pressed }) => [styles.send, (sending || loading || (!available && !outOfStock)) && styles.disabled, pressed && styles.pressed]}>
           <View style={styles.sendCopy}><Text style={styles.sendText}>{sending ? 'Requesting…' : outOfStock ? 'Out of stock' : isCoffee ? 'Order coffee' : 'Request drink'}</Text></View>
           {sending ? <ActivityIndicator color={colors.ink} /> : outOfStock ? null : <View style={styles.sendArrow}><WiggleIcon name="arrow-forward" size={20} color={colors.ink} /></View>}
         </Pressable>
       </View>
       </ScrollView></TabSwap></Entrance>}
-      <DrinkOptionsSheet visible={detailsOpen} onClose={() => setDetailsOpen(false)} beer={orderBeer || isCoffee} alcoholic={Boolean(order?.alcohol)} ice={ice} onIce={setIce} strength={order?.strength ?? 'standard'} onStrength={(next) => { if (mode === 'build') setStrength(next); else setSelected((current) => current ? { ...current, strength: next } : current); }} fulfilment={fulfilment} onFulfilment={setFulfilment} notes={notes} onNotes={setNotes} />
+      <DrinkOptionsSheet visible={detailsOpen} onClose={() => setDetailsOpen(false)} beer={orderBeer || isCoffee} alcoholic={Boolean(order?.alcohol)} ice={ice} onIce={setIce} strength={order?.strength ?? 'standard'} onStrength={(next) => { if (mode === 'build') setStrength(next); else setSelected((current) => current ? { ...current, strength: next } : current); }} fulfilment={fulfilment} onFulfilment={setFulfilment} notes={notes} onNotes={setNotes} glass={mode === 'build' ? glass : undefined} onGlass={setGlass} />
     </KeyboardAvoidingView>
     {sent ? <OrderSentMoment name={sent.name} detail={sent.detail} /> : null}
   </SafeAreaView>;

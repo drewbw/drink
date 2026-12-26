@@ -14,7 +14,7 @@ const EXPIRES_DAY = 26;
 export function recapSeason(now = new Date()): number | null {
   return now.getMonth() === 11 && now.getDate() >= OPENS_DAY && now.getDate() < EXPIRES_DAY ? now.getFullYear() : null;
 }
-/** Development builds always show it, so the recap can be worked on in any month. */
+/** Development builds can open the recap in any month, to work on it (Home's card stays hidden there). */
 export function recapYear(now = new Date()): number | null {
   return recapSeason(now) ?? (__DEV__ ? now.getFullYear() : null);
 }

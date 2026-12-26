@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { SpringPressable } from './Motion';
+import { RiseIn } from './RiseIn';
 import { AppAlert as Alert } from '../lib/dialogs';
 import { copyReferralLink, getMyReferrals, REFERRAL_GOAL, REFERRAL_REWARD_DAYS, shareReferral, type ReferralSummary } from '../lib/referrals';
 import { colors, fonts } from '../theme';
@@ -26,7 +27,12 @@ function Segment({ filled, index, settled }: { filled: boolean; index: number; s
  * Your own profile: share your invite link and watch the bar fill. Friends are credited by installing
  * from the link (there is no code to type), and every 5 earns a free week of Platinum.
  */
-export function ReferralCard() {
+export function ReferralCard({ shown = true, order = 0, onReady }: {
+  /** The profile brings the cards in together: this one waits, already in place, until then. */
+  shown?: boolean; order?: number;
+  /** Its numbers are in (or can't be had): it won't change size any more. */
+  onReady?: () => void;
+}) {
   const [summary, setSummary] = useState<ReferralSummary | null>(null);
   const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -37,8 +43,11 @@ export function ReferralCard() {
     try { setSummary(await getMyReferrals()); setFailed(false); } catch { setFailed(true); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  const known = summary !== null || failed;
+  const ready = useRef(onReady); ready.current = onReady;
+  useEffect(() => { if (known) ready.current?.(); }, [known]);
   // After the first fill, later changes animate without the staggered entrance.
-  useEffect(() => { if (!summary) return; const timer = setTimeout(() => setSettled(true), 1200); return () => clearTimeout(timer); }, [summary]);
+  useEffect(() => { if (!summary || !shown) return; const timer = setTimeout(() => setSettled(true), 1200); return () => clearTimeout(timer); }, [shown, summary]);
   useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
 
   if (failed && !summary) return null;
@@ -61,7 +70,7 @@ export function ReferralCard() {
     void shareReferral(summary.code).catch(() => Alert.alert('Could not open sharing', 'Copy your invite link and send it to a friend instead.'));
   };
 
-  return <Animated.View layout={LinearTransition.duration(260)} style={s.card}>
+  return <RiseIn order={order} shown={shown} style={s.card}>
     <View style={s.head}>
       <Text style={s.title}>Invite friends</Text>
       <Text style={s.count}>{summary ? <><Text style={s.countStrong}>{progress}</Text>/{REFERRAL_GOAL}</> : ' '}</Text>
@@ -69,7 +78,7 @@ export function ReferralCard() {
     <Text style={s.subtitle}>Get {REFERRAL_REWARD_DAYS} days of Platinum for every {REFERRAL_GOAL} friends who download drink2 from your link.</Text>
 
     <View accessible accessibilityRole="progressbar" accessibilityLabel={`${progress} of ${REFERRAL_GOAL} friends joined, ${remaining} more for your next free week`} accessibilityValue={{ min: 0, max: REFERRAL_GOAL, now: progress }} style={s.segments}>
-      {Array.from({ length: REFERRAL_GOAL }, (_, index) => <Segment key={index} filled={index < progress} index={index} settled={settled} />)}
+      {Array.from({ length: REFERRAL_GOAL }, (_, index) => <Segment key={index} filled={shown && index < progress} index={index} settled={settled} />)}
     </View>
 
     <View style={s.field}>
@@ -88,7 +97,7 @@ export function ReferralCard() {
     </View>
 
     {footnote ? <Text style={s.foot}>{footnote}</Text> : null}
-  </Animated.View>;
+  </RiseIn>;
 }
 
 const s = StyleSheet.create({

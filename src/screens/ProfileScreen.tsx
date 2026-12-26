@@ -9,6 +9,7 @@ import { COUNTRIES, deviceCountry, rememberMyFlag, rememberMyPlatinumBadge, seed
 import { rememberPlatinumBadge, usePlatinum } from '../lib/platinum';
 import { PlatinumBadgeReveal } from '../components/PlatinumBadge';
 import { ProfileFooter } from '../components/ProfileFooter';
+import { RiseIn } from '../components/RiseIn';
 import { SmoothReveal, useProgressFill, VerifiedBadgeReveal } from '../components/ProfileReveal';
 import { ELITE, EliteBadge, EliteDiamond, EliteSheen } from '../components/EliteStatus';
 import { ProfileAvatar } from '../components/ProfileAvatar';
@@ -200,6 +201,21 @@ export function ProfileScreen({ navigation, route }: Props) {
     void load();
     return () => { if (reveal) clearTimeout(reveal); loadVersion.current += 1; };
   }, [load, replayBadges]));
+
+  // Everything under the stats arrives as one: it waits, already laid out but unseen, until the page has landed and
+  // its numbers, rank and cards are all in, then rises in a single cascade. Once shown it stays shown.
+  const [referralsReady, setReferralsReady] = useState(false);
+  const [waitedEnough, setWaitedEnough] = useState(false);
+  const [detailsShown, setDetailsShown] = useState(false);
+  const cardsReady = !isOwnProfile || (platinum !== null && (platinum.active || isGuest || referralsReady));
+  const detailsReady = Boolean(profile) && (waitedEnough || loadError !== null || (badgeReveal > 0 && statsLoaded && cardsReady));
+  useEffect(() => { if (detailsReady) setDetailsShown(true); }, [detailsReady]);
+  // On a slow connection, show what there is rather than leave the space empty.
+  useEffect(() => {
+    if (!profile?.id) return;
+    const timer = setTimeout(() => setWaitedEnough(true), 1600);
+    return () => clearTimeout(timer);
+  }, [profile?.id]);
 
   // Only an active Platinum member can choose to show the badge; the server checks membership too.
   const canShowPlatinumBadge = isOwnProfile && platinum?.active === true;
@@ -498,7 +514,8 @@ export function ProfileScreen({ navigation, route }: Props) {
                 </FadeWhen>
                 <Text style={styles.handle}>@{profile?.handle || 'choose_handle'}</Text>
                 {!isOwnProfile ? <ProfileFriendButton profileId={profile.id} onSignIn={() => navigation.navigate('SignIn')} /> : null}
-                {hasEliteRank ? <SmoothReveal style={styles.eliteReveal}><View style={styles.eliteCenter}><EliteBadge /></View></SmoothReveal> : null}
+                {/* Known with the profile, it is simply there; only a rank learned later glides open. */}
+                {profile.is_elite ? <View style={styles.eliteCenter}><EliteBadge /></View> : hasEliteRank ? <SmoothReveal style={styles.eliteReveal}><View style={styles.eliteCenter}><EliteBadge /></View></SmoothReveal> : null}
                 {!!profile?.bio && <Text style={styles.bio}>{profile.bio}</Text>}
                 {!!profile.location && <Text style={styles.bio}>{profile.location}</Text>}
                 <Text style={styles.joined}>MEMBER SINCE {new Date(profile.created_at).toLocaleDateString('en-NZ', { month: 'short', year: 'numeric' }).toUpperCase()}</Text>
@@ -517,12 +534,15 @@ export function ProfileScreen({ navigation, route }: Props) {
 
           {loadError ? <SpringPressable onPress={() => void load()}><Text style={styles.errorMessage}>{loadError} Tap to retry.</Text></SpringPressable> : null}
           <Reanimated.View layout={editMotion.current ? EDIT_LAYOUT : undefined}>
-          {visibleDivision ? <SmoothReveal delay={60} style={styles.division}><DivisionCard awarded={profile.is_elite} division={visibleDivision} isElite={hasEliteRank} /></SmoothReveal> : null}
+          {/* Its room is kept while the rank is on its way, so nothing below ever moves for it. */}
+          <View style={[styles.division, styles.divisionRoom]}>
+            {visibleDivision ? <RiseIn shown={detailsShown}><DivisionCard division={visibleDivision} isElite={hasEliteRank} shown={detailsShown} /></RiseIn> : null}
+          </View>
 
-          <View style={styles.menu}>
+          <RiseIn order={1} shown={detailsShown} style={styles.menu}>
             {isOwnProfile ? <MenuRow label="Friends" onPress={() => navigation.navigate('Friends')} value={friendCount ? String(friendCount) : undefined} /> : null}
             <MenuRow label="Events" onPress={() => isOwnProfile ? navigation.navigate('EventHistory') : void openStat('events')} value={eventCount ? String(eventCount) : undefined} />
-          </View>
+          </RiseIn>
 
           {isOwnProfile ? <ProfileFooter
             platinum={platinum}
@@ -530,6 +550,9 @@ export function ProfileScreen({ navigation, route }: Props) {
             name={displayName}
             handle={profile.handle}
             memberId={profile.id}
+            shown={detailsShown}
+            order={2}
+            onReferralsReady={() => setReferralsReady(true)}
             onPlatinum={() => navigation.navigate('Platinum')}
             onGuide={() => navigation.navigate('Guide')}
             onLogout={logout}
@@ -603,7 +626,7 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
   return <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible={kind !== null}>
     <View style={styles.activityBackdrop}>
       <Pressable accessibilityLabel="Close list" onPress={onClose} style={StyleSheet.absoluteFill} />
-      <MotionSurface style={[styles.activitySheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
+      <MotionSurface style={styles.activitySheet}>
         <View style={styles.activityGrip} />
         <View style={styles.activityHead}>
           <Text accessibilityRole="header" style={styles.activityTitle}>{kind ? ACTIVITY_TITLES[kind] : ''}</Text>
@@ -612,7 +635,7 @@ function ProfileActivitySheet({ error, kind, loading, loadingMore, moreError, on
         {loading ? <View style={styles.activityState}><ActivityIndicator color={colors.ink} /></View>
           : error ? <View style={styles.activityState}><Text style={styles.activityEmpty}>This list could not be loaded. Close it and try again.</Text></View>
             : rows.length ? <FlatList keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.activityList}
+              contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
               data={rows}
               keyExtractor={(row, index) => `${row.activity_kind}-${row.item_id ?? index}`}
               ListFooterComponent={moreError
@@ -641,11 +664,11 @@ function MenuRow({ label, onPress, value }: { label: string; onPress: () => void
 
 const ELITE_SERVES = 1000;
 
-function DivisionCard({ division, isElite }: { division: ProfileDivision; isElite: boolean; awarded?: boolean }) {
+function DivisionCard({ division, isElite, shown }: { division: ProfileDivision; isElite: boolean; shown: boolean }) {
   const previousAt = division.division_name === 'Mythic' ? 250 : division.division_name === 'Master' ? 100 : division.division_name === 'Champion' ? 50 : division.division_name === 'Pro' ? 25 : division.division_name === 'Apprentice' ? 10 : 0;
   const elite = isElite || division.division_name === 'Elite';
   const progress = elite ? 1 : Math.max(0, Math.min(1, (division.serves - previousAt) / Math.max(1, division.next_at - previousAt)));
-  const fill = useProgressFill(elite ? 1 : Math.max(.03, progress), 300);
+  const fill = useProgressFill(!shown ? 0 : elite ? 1 : Math.max(.03, progress), 220);
   return <View>
     <View style={styles.divisionHead}>
       <View style={styles.divisionTitle}>
@@ -716,7 +739,7 @@ const styles = StyleSheet.create({
   avatarImage: { width: '100%', height: '100%' },
   avatarEditOverlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' },
   avatarInitial: { color: colors.ink, fontFamily: fonts.regular, fontSize: 34, lineHeight: 47 },
-  division: { marginTop: 34 },
+  division: { marginTop: 34 }, divisionRoom: { minHeight: 36 },
   divisionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   divisionTitle: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   divisionName: { color: colors.ink, fontFamily: fonts.medium, fontSize: 15, letterSpacing: -.4 },
@@ -759,12 +782,12 @@ const styles = StyleSheet.create({
   menuLabel: { color: colors.ink, fontFamily: fonts.medium, fontSize: 18, letterSpacing: -.6 },
   menuValue: { color: colors.faint, fontFamily: fonts.medium, fontSize: 15, marginRight: 12 },
   activityBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
-  activitySheet: { height: '78%', borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 22, paddingBottom: 28 },
+  // A long list: a full-width sheet joined to the bottom edge, unlike the app's shorter floating ones.
+  activitySheet: { height: '78%', borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', backgroundColor: colors.canvas, paddingHorizontal: 22 },
   activityGrip: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: colors.line, marginTop: 10 },
   activityHead: { minHeight: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   activityTitle: { color: colors.ink, fontFamily: fonts.regular, fontSize: 28, letterSpacing: -1.2 },
   activityClose: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  activityList: { paddingBottom: 24 },
   activityScroll: { flex: 1 },
   activityFooter: { paddingVertical: 24, alignItems: 'center' },
   activityRow: { minHeight: 68, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.line },

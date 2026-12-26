@@ -33,7 +33,7 @@ import { CocktailTile, IngredientTile } from './DrinkMenu';
 import { CoffeeClosed, CoffeeCup, CoffeeGrid, CoffeeOptions, coffeeFor, coffeeMenuOpen, defaultCoffee, describeCoffee, fitCoffee, type CoffeeState } from './CoffeeMenu';
 import { LiquidSegmentedControl } from './LiquidSegmentedControl';
 import { useKeyboardInset } from './useKeyboardInset';
-import { buildBarMenu, coffeeStock, getEventBar, ICE, inStock, isReorderable, nameBuiltDrink, tintFor, type BarItem, type MenuDrink } from '../lib/bar';
+import { buildBarMenu, coffeeStock, getEventBar, ICE, inStock, isReorderable, mixerLimitFor, nameBuiltDrink, tintFor, type BarItem, type MenuDrink } from '../lib/bar';
 import { cancelDrinkRequest, createDrinkRequest, getMyRecentDrinks, newOrderKey, type DrinkRequest, type ManualServeDetails } from '../lib/drinks';
 import { RecentOrders, recentOrderKey, type RecentOrder } from './RecentOrders';
 import { FulfilmentPicker } from './FulfilmentPicker';
@@ -43,6 +43,7 @@ import type { FulfilmentMode } from '../lib/drinks';
 import { BASE_PRIORITY, MIXER_PRIORITY, sortOrderOptions, useOrderMemory } from '../lib/orderMemory';
 import { errorText } from '../lib/errors';
 import { supabase } from '../lib/supabase';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 import { withTimeout } from '../lib/network';
 import { createCoalescedRefresh } from '../lib/refresh';
@@ -340,7 +341,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
   const [mixerHint, setMixerHint] = useState(false);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (hintTimer.current) clearTimeout(hintTimer.current); }, []);
-  /** Same rules as the guest builder: with a spirit, one mixer (a tap swaps it); without, up to two (a third swaps the oldest). */
+  /** Same rules as the guest builder: most spirits take one mixer (a tap swaps it); a few, and alcohol free, take two (a third swaps the oldest). */
   const toggleMixer = (name: string) => {
     if (!pending?.built) return;
     const current = [pending.mixer, pending.mixer2].filter((value): value is string => Boolean(value));
@@ -349,7 +350,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
       next = current.filter((value) => value.toLowerCase() !== name.toLowerCase());
       // A built drink keeps at least one mixer here; Back goes to Neat or On the rocks.
       if (!next.length) { void Haptics.selectionAsync(); return; }
-    } else if (pending.alcohol) next = [name];
+    } else if (mixerLimitFor(pending.alcohol) === 1) next = [name];
     else if (current.length >= 2) {
       next = [current[1], name];
       if (hintTimer.current) clearTimeout(hintTimer.current);
@@ -437,7 +438,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
     }
   };
 
-  const menuHeight = Math.max(160, Math.min(490, windowHeight - insets.top - insets.bottom - 220 - (recent.length && !(mode === 'cocktails' && !cocktails.length) ? 92 : 0)));
+  const menuHeight = Math.max(160, Math.min(490, windowHeight - insets.top - sheetGap(insets.bottom) - 224 - (recent.length && !(mode === 'cocktails' && !cocktails.length) ? 92 : 0)));
   const noCocktails = mode === 'cocktails' && !cocktails.length;
   const canMix = Boolean(baseKey === 'custom-other-base' ? customBase.trim() : baseKey || !bases.length);
 
@@ -448,8 +449,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
         <Pressable accessible={false} onPress={dismissSheet} style={StyleSheet.absoluteFill} />
         {/* The surface owns its bottom alignment and its size so both animate together. */}
         <AnimatedSheet accessible={false} style={[styles.sheet, {
-          paddingBottom: 14 + (keyboard ? 0 : insets.bottom),
-          marginBottom: keyboard,
+          marginBottom: keyboard + sheetGap(insets.bottom, keyboard),
           transform: [{ translateY: sheetY }],
         }]}>
             {/* With native motion the modal's own UI-thread drag (follows the finger, springs off or back with its speed) owns the handle too. */}
@@ -485,7 +485,7 @@ export function ManualOrderSheet({ eventId, initialStock, onClose, onCreated, re
               <View style={{ marginTop: 12 }}><FulfilmentPicker value={fulfilment} onChange={setFulfilment} disabled={sending} /></View>
               {pending.coffee ? <View style={styles.coffeePanel}><CoffeeOptions value={pending.coffee} onChange={setCoffee} stock={coffeeShelf} /></View> : <>
               {pending.built && pending.mixer ? <View style={styles.mixerBlock}>
-                <View style={styles.mixerHead}><Text style={styles.optionLabel}>MIXERS</Text><Text style={styles.mixerHint}>{mixerHint ? 'Up to 2 mixers' : pending.mixer2 ? `${pending.mixer} & ${pending.mixer2.toLowerCase()}` : pending.alcohol ? 'Tap to swap' : 'Add a second, up to 2'}</Text></View>
+                <View style={styles.mixerHead}><Text style={styles.optionLabel}>MIXERS</Text><Text style={styles.mixerHint}>{mixerHint ? 'Up to 2 mixers' : pending.mixer2 ? `${pending.mixer} & ${pending.mixer2.toLowerCase()}` : mixerLimitFor(pending.alcohol) === 1 ? 'Tap to swap' : 'Add a second, up to 2'}</Text></View>
                 <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mixerShelf}>
                   {mixerChoices.map((item) => { const picks = [pending.mixer, pending.mixer2].filter(Boolean).map((name) => name!.toLowerCase()); const pick = picks.indexOf(item.name.toLowerCase()); return <IngredientTile compact multi key={item.item_key} label={item.name} itemKey={item.item_key} tint={tintFor(item.item_key)} selected={pick >= 0} order={pending.mixer2 && pick >= 0 ? pick + 1 : undefined} disabled={sending} onPress={() => toggleMixer(item.name)} />; })}
                 </ScrollView>
@@ -599,10 +599,10 @@ function serviceSummary(pending: Pending) {
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+  backdrop: { ...FLOATING_HOST, backgroundColor: colors.scrim },
   // No percentage max-height: the sheet is exactly as tall as its content, so a short bar does not
   // open a half-screen slab with a flat empty bottom.
-  sheet: { overflow: 'hidden', borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.canvas, paddingHorizontal: 20, paddingTop: 3 },
+  sheet: { ...FLOATING_SHEET, overflow: 'hidden', backgroundColor: colors.canvas, paddingHorizontal: 20, paddingTop: 3, paddingBottom: 18 },
   dragHandle: { height: 28, marginHorizontal: -20, alignItems: 'center', justifyContent: 'center' },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: colors.line },
 

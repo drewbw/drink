@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SmoothModal } from './SmoothModal';
 import { MotionSurface } from './MotionSurface';
-import { BrandGlass } from './BootScreen';
+import { POPUP_BACKDROP, POPUP_CARD, PopupButton, PopupMark } from './PopupCard';
 import { useReducedMotion } from '../lib/motionPreferences';
 import { colors, fonts } from '../theme';
 
@@ -49,11 +49,11 @@ export function ReleaseNotesSheet({ visible, title, notes, critical, busy, error
   });
   const later = () => { if (!critical && !busy) onLater(); };
   return <SmoothModal motion="popup" transparent statusBarTranslucent visible={visible} onEntered={reveal} onRequestClose={later}>
-    <View style={styles.backdrop}>
+    <View style={POPUP_BACKDROP}>
       <MotionSurface accessibilityViewIsModal style={styles.card}>
         <Animated.View style={[styles.header, fade(0)]}>
-          <View style={styles.mark}><BrandGlass size={22} color={colors.ink} /></View>
-          <Text accessibilityRole="header" style={styles.title} numberOfLines={2}>{title || (critical ? 'Update required' : 'New update')}</Text>
+          <PopupMark />
+          <Text accessibilityRole="header" style={styles.title} numberOfLines={3}>{title || (critical ? 'Update required' : 'New update')}</Text>
         </Animated.View>
         <Animated.Text style={[styles.label, fade(1)]}>{"What's new"}</Animated.Text>
         <ScrollView style={styles.list} contentContainerStyle={styles.listContent} bounces={false} showsVerticalScrollIndicator={false}>
@@ -64,13 +64,9 @@ export function ReleaseNotesSheet({ visible, title, notes, critical, busy, error
         </ScrollView>
         <Animated.View style={[styles.actions, fade(lines.length + 2)]}>
           {error ? <Text accessibilityRole="alert" style={styles.error}>{`Could not open ${Platform.OS === 'ios' ? 'the App Store' : 'Google Play'}. Check your connection and try again.`}</Text> : null}
-          <Pressable accessibilityRole="button" accessibilityLabel="Update now" accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={onUpdate} style={({ pressed }) => [styles.update, pressed && styles.pressed]}>
-            {busy ? <ActivityIndicator color={colors.inverse} /> : <Text style={styles.updateText}>{error ? 'Try again' : 'Update now'}</Text>}
-          </Pressable>
+          <PopupButton accessibilityLabel="Update now" busy={busy} label={error ? 'Try again' : 'Update now'} onPress={onUpdate} />
           {critical ? <Text style={styles.required}>This version of drink2 is no longer supported.</Text>
-            : <Pressable accessibilityRole="button" accessibilityLabel="Later" disabled={busy} onPress={later} hitSlop={6} style={({ pressed }) => [styles.later, pressed && styles.laterPressed]}>
-              <Text style={styles.laterText}>Later</Text>
-            </Pressable>}
+            : <PopupButton disabled={busy} kind="quiet" label="Later" onPress={later} />}
         </Animated.View>
       </MotionSurface>
     </View>
@@ -78,24 +74,16 @@ export function ReleaseNotesSheet({ visible, title, notes, critical, busy, error
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.scrim },
-  card: { width: '100%', maxWidth: 400, maxHeight: '86%', paddingHorizontal: 22, paddingTop: 24, paddingBottom: 12, borderRadius: 26, backgroundColor: colors.canvas },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  mark: { width: 44, height: 44, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  title: { flex: 1, color: colors.ink, fontFamily: fonts.semibold, fontSize: 22, letterSpacing: -0.6 },
-  label: { color: colors.faint, fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 0.9, textTransform: 'uppercase', marginTop: 22, marginBottom: 6 },
+  card: { ...POPUP_CARD, maxHeight: '86%' },
+  header: { alignItems: 'center' },
+  title: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 22, lineHeight: 30, letterSpacing: -.7, textAlign: 'center', marginTop: 18 },
+  label: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 21, textAlign: 'center', marginTop: 4, marginBottom: 14 },
   list: { flexGrow: 0, flexShrink: 1 },
   listContent: { paddingBottom: 2 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 8 },
-  bullet: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.faint, marginTop: 8 },
+  bullet: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.ink, marginTop: 8 },
   note: { flex: 1, color: colors.ink, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20 },
-  actions: { marginTop: 18 },
-  error: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, textAlign: 'center', marginBottom: 10 },
-  update: { width: '100%', minHeight: 54, borderRadius: 27, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  pressed: { opacity: 0.86 },
-  updateText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
-  later: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 2, borderRadius: 23 },
-  laterPressed: { backgroundColor: colors.surface },
-  laterText: { color: colors.muted, fontFamily: fonts.medium, fontSize: 12 },
-  required: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, textAlign: 'center', paddingVertical: 14 },
+  actions: { gap: 8, marginTop: 20 },
+  error: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, textAlign: 'center', marginBottom: 2 },
+  required: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, textAlign: 'center', paddingTop: 6 },
 });

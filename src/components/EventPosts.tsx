@@ -9,6 +9,7 @@ import Reanimated, { Easing as ReEasing, interpolate, useAnimatedProps, useAnima
 import { liveClient, useLiveRows, type PersonRow } from '../lib/liveRows';
 import { usePostSocial } from '../lib/eventPostSocial';
 import { AppAlert as Alert } from '../lib/dialogs';
+import { FLOATING_HOST, FLOATING_SHEET, sheetGap } from '../lib/floatingSheet';
 import { colors, fonts } from '../theme';
 import { EventPostItem } from './EventPostItem';
 import { SheetGrip, SmoothModal } from './SmoothModal';
@@ -175,7 +176,7 @@ export function AnnouncementSheet({ open, draft, posting, sent, onChange, onSend
   return <SmoothModal motion="sheet" scrimColor={colors.scrim} onRequestClose={onClose} statusBarTranslucent visible={open}>
     <View style={[s.sheetHost, { paddingBottom: keyboard }]}>
       <Pressable accessibilityLabel="Close announcement composer" disabled={posting} onPress={onClose} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, { paddingBottom: keyboard ? 26 : Math.max(insets.bottom, 14) + 8 }]}>
+      <View accessibilityViewIsModal style={[s.sheet, { marginBottom: sheetGap(insets.bottom, keyboard) }]}>
         <SheetGrip style={s.grip} />
         <View style={s.sheetHead}>
           <View style={s.headCopy}>
@@ -228,13 +229,13 @@ function PostedSuccess({ body }: { body: string }) {
 }
 
 const s = StyleSheet.create({
-  success: { ...StyleSheet.absoluteFill, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', gap: 18 },
+  success: { ...StyleSheet.absoluteFill, borderRadius: 34, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', gap: 18 },
   successCopy: { alignItems: 'center', gap: 4 },
   successTitle: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 19, letterSpacing: -.4 },
   successBody: { color: '#FFFFFFB3', fontFamily: fonts.regular, fontSize: 13 },
   feed: { marginTop: 20, marginBottom: 8 },
-  sheetHost: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 10, backgroundColor: colors.canvas },
+  sheetHost: FLOATING_HOST,
+  sheet: { ...FLOATING_SHEET, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 20, backgroundColor: colors.canvas },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#D9D9D3', marginBottom: 14 },
   sheetHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 14 },
   headCopy: { flex: 1 },

@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LIQUID } from '../lib/liquid';
 import { LABEL_DESIGNS, STICKER_EMOJI_SECTIONS, STICKER_STYLES, STICKER_TEXT_MAX, TEXT_DESIGNS, designKind, type MomentSticker } from '../lib/momentStickers';
 import { useReducedMotion } from '../lib/motionPreferences';
+import { FLOATING_SHEET, SHEET_EDGE, sheetGap } from '../lib/floatingSheet';
 import { fonts } from '../theme';
 import { TransformLayer } from './MomentPollSticker';
 import { STICKER_ART, StickerArt, isStickerArt, stickerArtWords } from './MomentStickerArt';
@@ -159,7 +160,7 @@ export function StickerPicker({ onPick, onClose, hasPoll }: { onPick: (choice: S
   const tray = useAnimatedStyle(() => ({ transform: [{ translateY: rise.value * height * .5 }] }));
   return <View style={s.pickerHost}>
     <Pressable accessibilityLabel="Close stickers" onPress={onClose} style={StyleSheet.absoluteFill} />
-    <Reanimated.View style={[s.tray, { maxHeight: height * .74, paddingBottom: Math.max(insets.bottom, 12) + 8 }, tray]}>
+    <Reanimated.View style={[s.tray, { maxHeight: height * .74, marginBottom: sheetGap(insets.bottom) }, tray]}>
       <View style={s.grip} />
       <ScrollView contentContainerStyle={s.trayContent} showsVerticalScrollIndicator={false}>
         <View style={s.tools}>
@@ -252,8 +253,8 @@ const s = StyleSheet.create({
   retroCopy: { position: 'absolute', top: 12, left: 19, right: 13, color: '#FF3C83' },
   textInput: { padding: 0, minWidth: 120 },
   feedLayer: { position: 'absolute', left: 0, right: 0, zIndex: 5, elevation: 5 },
-  pickerHost: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 40, elevation: 40, justifyContent: 'flex-end', backgroundColor: '#00000059' },
-  tray: { borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: '#1B1B19', paddingTop: 10 },
+  pickerHost: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 40, elevation: 40, justifyContent: 'flex-end', paddingHorizontal: SHEET_EDGE, backgroundColor: '#00000059' },
+  tray: { ...FLOATING_SHEET, overflow: 'hidden', backgroundColor: '#1B1B19', paddingTop: 10, paddingBottom: 10 },
   grip: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#FFFFFF40', marginBottom: 8 },
   trayContent: { paddingHorizontal: 18, paddingBottom: 6 },
   tools: { flexDirection: 'row', gap: 10, marginTop: 6 },

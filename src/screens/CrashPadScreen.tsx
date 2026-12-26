@@ -16,7 +16,7 @@ import { RoomEditorSheet, RoomPicker, RoomsLibrarySheet, useMyRooms } from '../c
 import { CrashPadSheet } from '../components/CrashPadSheet';
 import { CrashPadSign } from '../components/CrashPadSign';
 import { CrashPadThanks } from '../components/CrashPadThanks';
-import { EventCode } from '../components/EventCode';
+import { InviteQrSheet, InviteRow } from '../components/InviteQrSheet';
 import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
 import { TabSwap } from '../components/LiquidPager';
 import { LoadFailure } from '../components/LoadFailure';
@@ -283,7 +283,19 @@ function CrashPadContent({ navigation, route }: Props) {
     {thanksSheet}
     <EditSheet event={event} details={details} offered={stay.rooms} stay={stay} onClose={() => setEditing(false)} onSaved={(next, title) => { setDetails(next); setEvent((current) => current ? { ...current, title } : current); setEditing(false); void reloadStay(); }} visible={editing && isHost} />
     {isHost ? <AddressSheet initial={details?.address ?? ''} onClose={() => setAddressOpen(false)} onSave={(address) => void saveAddress(address)} visible={addressOpen} /> : null}
-    <InviteSheet code={event.join_code} ready={invitesReady} onClose={() => setInviting(false)} onSign={() => setSigning(true)} title={event.title} url={inviteUrl} visible={inviting} />
+    <InviteQrSheet
+      code={event.join_code}
+      invite={guestInvite}
+      loading={!invitesReady}
+      missing="QR unavailable. Share the guest code instead."
+      note="Only people in this Stayover can see the Wi-Fi, address, rooms and door code."
+      onClose={() => setInviting(false)}
+      role={inviting ? 'guest' : null}
+      shareLead={`Crash at mine: ${event.title}.`}
+      title="Stayover invite"
+    >
+      <InviteRow icon="print-outline" label="Printable sign" onPress={() => { void Haptics.selectionAsync(); setSigning(true); }} />
+    </InviteQrSheet>
     <CrashPadSign address={details?.address ?? null} code={event.join_code} contacts={[{ name: hostName, phone: details?.host_phone ?? '' }, { name: details?.emergency_name ?? '', phone: details?.emergency_phone ?? '' }]} hostName={hostName} onClose={() => setSigning(false)} title={event.title} url={inviteUrl} visible={signing} wifiName={details?.wifi_name ?? null} />
     {isHost ? <>
       <RoomsLibrarySheet occupancy={(id) => roomOccupancy(stay, id)} offered={stay.rooms.map((room) => room.id)} onClose={() => setRoomsOpen(false)} onRoomsChanged={() => void reloadStay()} onToggleOffered={toggleOffered} visible={roomsOpen} />
@@ -629,28 +641,6 @@ function EditSheet({ details, event, offered, stay, onClose, onSaved, visible }:
   </CrashPadSheet>;
 }
 
-function InviteSheet({ code, url, ready, onClose, onSign, title, visible }: { code: string; url: string | null; ready: boolean; onClose: () => void; onSign: () => void; title: string; visible: boolean }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 1600); return () => clearTimeout(timer); }, [copied]);
-  return <CrashPadSheet kicker="INVITE GUESTS" onClose={onClose} title="Scan to stay." visible={visible}>
-    {/* Once the invite links have loaded (or failed), a missing link is a dead end: say so instead of spinning forever. */}
-    {url ? <View style={styles.inviteQr}><QRCode backgroundColor={colors.inverse} color={colors.ink} quietZone={10} size={200} value={url} /></View> : <View style={styles.inviteQrLoading}>{ready
-      ? <><Ionicons color={colors.faint} name="qr-code-outline" size={26} /><Text style={styles.inviteHint}>The scan code isn’t available right now. Share the code below instead.</Text></>
-      : <ActivityIndicator color={colors.ink} />}</View>}
-    <EventCode code={code} />
-    <Text style={styles.inviteHint}>Only people in this Stayover can see the Wi-Fi, address, rooms and door code.</Text>
-    {url ? <View style={styles.inviteActions}>
-      <SpringPressable containerStyle={{ flex: 1 }} onPress={() => { copyText(url); setCopied(true); void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined); }} style={styles.inviteCopy}><Ionicons color={colors.ink} name={copied ? 'checkmark' : 'link-outline'} size={17} /><Text style={styles.inviteCopyText}>{copied ? 'Copied' : 'Copy link'}</Text></SpringPressable>
-      <SpringPressable containerStyle={{ flex: 1 }} onPress={() => void Share.share({ message: `Crash at mine: ${title}. ${url}` }).catch(() => undefined)} style={styles.inviteShare}><Ionicons color={colors.inverse} name="share-outline" size={17} /><Text style={styles.inviteShareText}>Share</Text></SpringPressable>
-    </View> : null}
-    <SpringPressable disabled={!url} onPress={() => { void Haptics.selectionAsync(); onSign(); }} style={[styles.signRow, !url && styles.dim]}>
-      <View style={styles.signIcon}><Ionicons color={colors.inverse} name="print-outline" size={18} /></View>
-      <View style={{ flex: 1 }}><Text style={styles.signTitle}>Printable sign</Text><Text style={styles.signBody}>A clean A4 sign with the QR and code. Print, share or save it.</Text></View>
-      <Ionicons color={colors.muted} name="chevron-forward" size={17} />
-    </SpringPressable>
-  </CrashPadSheet>;
-}
-
 const styles = StyleSheet.create({
   // Layout
   screen: { flex: 1, backgroundColor: colors.canvas },
@@ -754,16 +744,4 @@ const styles = StyleSheet.create({
   titleInput: { minHeight: 52, borderBottomWidth: 1, borderBottomColor: colors.ink, color: colors.ink, fontFamily: fonts.medium, fontSize: 17, paddingVertical: 10 },
   save: { minHeight: 56, borderRadius: 19, backgroundColor: colors.ink, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   saveText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 13 },
-  inviteQr: { alignSelf: 'center', marginTop: 16, marginBottom: 6, borderRadius: 20, overflow: 'hidden' },
-  inviteQrLoading: { alignSelf: 'center', width: 220, height: 220, alignItems: 'center', justifyContent: 'center', marginTop: 16, marginBottom: 6, borderRadius: 20, backgroundColor: colors.surface },
-  inviteHint: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, textAlign: 'center', marginTop: 14, paddingHorizontal: 12 },
-  inviteActions: { flexDirection: 'row', gap: 8, marginTop: 18 },
-  inviteCopy: { minHeight: 54, borderRadius: 18, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  inviteCopyText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 12 },
-  inviteShare: { minHeight: 54, borderRadius: 18, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  inviteShareText: { color: colors.inverse, fontFamily: fonts.semibold, fontSize: 12 },
-  signRow: { minHeight: 70, borderRadius: 20, backgroundColor: colors.surface, paddingLeft: 10, paddingRight: 14, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 },
-  signIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  signTitle: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
-  signBody: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10.5, lineHeight: 15, marginTop: 2 },
 });
