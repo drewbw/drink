@@ -37,7 +37,7 @@ export function ServiceUnavailable({ onRetry }: { onRetry: () => Promise<unknown
         <View style={styles.center}>
           <BrandWordmark height={22} />
           <Text accessibilityRole="header" style={styles.title}>Temporarily unavailable</Text>
-          <Text style={styles.message}>Sorry, drink2 isn’t available right now.{'\n'}Please check back soon.</Text>
+          <Text style={styles.message}>Due to unforeseen circumstances, drink2 is{'\n'}currently offline. We’ll be back soon.</Text>
         </View>
 
         <View style={styles.actions}>
@@ -63,7 +63,7 @@ const styles = StyleSheet.create({
   title: { fontFamily: fonts.semibold, fontSize: 17, color: colors.ink, marginTop: 36 },
   message: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, color: colors.muted, textAlign: 'center', marginTop: 8 },
   actions: { paddingBottom: 12, gap: 4 },
-  primary: { height: 52, borderRadius: 14, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  primary: { height: 56, borderRadius: 28, backgroundColor: colors.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   primaryText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.inverse },
   secondary: { height: 52, alignItems: 'center', justifyContent: 'center' },
   secondaryText: { fontFamily: fonts.medium, fontSize: 15, color: colors.ink },
